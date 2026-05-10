@@ -1,5 +1,5 @@
 // 三栏布局：左侧导航与会话、主内容 Outlet、可收起右侧栏。
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 
 import type { Conversation } from '../types';
@@ -53,6 +53,11 @@ export function Layout() {
   const createConversation = useChatStore((s) => s.createConversation);
   const updateConversationTitle = useChatStore((s) => s.updateConversationTitle);
   const deleteConversation = useChatStore((s) => s.deleteConversation);
+  const loadConversations = useChatStore((s) => s.loadConversations);
+
+  useEffect(() => {
+    void loadConversations();
+  }, [loadConversations]);
 
   const onRename = (c: Conversation) => {
     const next = window.prompt('会话名称', c.title);
@@ -121,7 +126,7 @@ export function Layout() {
       >
         <aside
           style={{
-            width: 252,
+            width: 272,
             flexShrink: 0,
             background: C.panel,
             borderRight: `1px solid ${C.border}`,

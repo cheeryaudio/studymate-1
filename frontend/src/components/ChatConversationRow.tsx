@@ -1,4 +1,6 @@
-// 侧栏单条会话：选中、重命名、删除（与 Layout 配色一致）
+// 侧栏单条会话：标题一行 +「改名」「删除」文字按钮（避免依赖特殊符号字体）
+import type { CSSProperties } from 'react';
+
 import type { Conversation } from '../types';
 
 const chrome = {
@@ -6,8 +8,9 @@ const chrome = {
   muted: '#94a3b8',
   accent: '#6366f1',
   panelActive: '#242736',
-  delete: '#b45353',
-  deleteDisabled: '#4a5568',
+  border: '#2d3148',
+  delete: '#f87171',
+  deleteDisabled: '#575c6b',
 } as const;
 
 export interface ChatConversationRowProps {
@@ -18,6 +21,17 @@ export interface ChatConversationRowProps {
   onRename: (c: Conversation) => void;
   onDelete: (c: Conversation) => void;
 }
+
+const miniBtn: CSSProperties = {
+  padding: '2px 8px',
+  borderRadius: 4,
+  border: `1px solid ${chrome.border}`,
+  background: 'rgba(0,0,0,0.2)',
+  color: chrome.muted,
+  cursor: 'pointer',
+  fontSize: 11,
+  lineHeight: 1.4,
+};
 
 export function ChatConversationRow({
   conversation: c,
@@ -30,24 +44,20 @@ export function ChatConversationRow({
   return (
     <div
       style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 4,
-        marginBottom: 4,
+        marginBottom: 6,
         borderRadius: 8,
         background: isSelected ? chrome.panelActive : 'transparent',
         borderLeft: isSelected ? `3px solid ${chrome.accent}` : '3px solid transparent',
-        paddingRight: 4,
+        padding: '4px 6px 6px 8px',
       }}
     >
       <button
         type="button"
         onClick={() => void onSelect(c.id)}
         style={{
-          flex: 1,
-          minWidth: 0,
+          width: '100%',
           textAlign: 'left',
-          padding: '8px 6px 8px 10px',
+          padding: '6px 4px',
           borderRadius: 6,
           border: 'none',
           cursor: 'pointer',
@@ -57,58 +67,48 @@ export function ChatConversationRow({
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
+          display: 'block',
         }}
         title={c.title}
       >
         {c.title}
       </button>
-      <button
-        type="button"
-        aria-label="重命名"
-        title="重命名"
-        onClick={(e) => {
-          e.stopPropagation();
-          onRename(c);
-        }}
+      <div
         style={{
-          flexShrink: 0,
-          width: 28,
-          height: 28,
-          padding: 0,
-          border: 'none',
-          borderRadius: 6,
-          background: 'transparent',
-          color: chrome.muted,
-          cursor: 'pointer',
-          fontSize: 14,
+          display: 'flex',
+          justifyContent: 'flex-end',
+          gap: 6,
+          marginTop: 2,
+          paddingRight: 2,
         }}
       >
-        ✎
-      </button>
-      <button
-        type="button"
-        aria-label="删除"
-        title="删除"
-        disabled={deleteDisabled}
-        onClick={(e) => {
-          e.stopPropagation();
-          onDelete(c);
-        }}
-        style={{
-          flexShrink: 0,
-          width: 28,
-          height: 28,
-          padding: 0,
-          border: 'none',
-          borderRadius: 6,
-          background: 'transparent',
-          color: deleteDisabled ? chrome.deleteDisabled : chrome.delete,
-          cursor: deleteDisabled ? 'not-allowed' : 'pointer',
-          fontSize: 14,
-        }}
-      >
-        🗑
-      </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRename(c);
+          }}
+          style={miniBtn}
+        >
+          改名
+        </button>
+        <button
+          type="button"
+          disabled={deleteDisabled}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete(c);
+          }}
+          style={{
+            ...miniBtn,
+            color: deleteDisabled ? chrome.deleteDisabled : chrome.delete,
+            borderColor: deleteDisabled ? chrome.deleteDisabled : '#7f1d1d',
+            cursor: deleteDisabled ? 'not-allowed' : 'pointer',
+          }}
+        >
+          删除
+        </button>
+      </div>
     </div>
   );
 }

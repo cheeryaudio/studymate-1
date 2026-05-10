@@ -7,7 +7,7 @@ import { useLayoutShell } from '../components/Layout';
 import { researchApi, tasksApi } from '../api/client';
 import { useChatStore } from '../stores/chatStore';
 import { usePapersStore } from '../stores/papersStore';
-import type { ChatMode, Paper, SearchResult, Task } from '../types';
+import type { ChatMode, Conversation, Paper, SearchResult, Task } from '../types';
 import { renderMarkdown } from '../utils/renderMarkdown';
 
 const C = {
@@ -252,10 +252,21 @@ export function ChatPage() {
   const conversations = useChatStore((s) => s.conversations);
   const currentConversationId = useChatStore((s) => s.currentConversationId);
 
-  const currentConv = useMemo(
-    () => conversations.find((c) => c.id === currentConversationId) ?? null,
-    [conversations, currentConversationId],
-  );
+  const currentConv = useMemo((): Conversation | null => {
+    if (!currentConversationId || currentMode === 'research') return null;
+    const row = conversations.find((c) => c.id === currentConversationId);
+    if (row) return row;
+    const m0 = messages[0];
+    const fbTime =
+      m0?.conversation_id === currentConversationId ? m0.created_at : '';
+    return {
+      id: currentConversationId,
+      title: '当前会话',
+      created_at: fbTime,
+      message_count: messages.length,
+      updated_at: fbTime,
+    };
+  }, [conversations, currentConversationId, currentMode, messages]);
 
   const [input, setInput] = useState('');
   const [researchMessages, setResearchMessages] = useState<
@@ -379,7 +390,7 @@ export function ChatPage() {
         @keyframes sm-progress { 0% { transform: translateX(-40%); } 100% { transform: translateX(120%); } }
       `}</style>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {currentMode !== 'research' && currentConv ? (
+        {currentMode !== 'research' && currentConversationId && currentConv ? (
           <ChatConversationHeader title={currentConv.title} createdAtIso={currentConv.created_at} />
         ) : null}
         <div

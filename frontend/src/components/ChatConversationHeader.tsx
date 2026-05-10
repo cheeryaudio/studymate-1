@@ -14,6 +14,11 @@ export interface ChatConversationHeaderProps {
 }
 
 export function ChatConversationHeader({ title, createdAtIso }: ChatConversationHeaderProps) {
+  const t = (createdAtIso || '').trim();
+  const timeLine = t
+    ? `创建于 ${formatConversationCreatedAt(createdAtIso)}`
+    : '创建时间：列表尚未返回时间（请点左侧刷新或重新进入「对话」页）';
+
   return (
     <div
       style={{
@@ -24,9 +29,7 @@ export function ChatConversationHeader({ title, createdAtIso }: ChatConversation
       }}
     >
       <div style={{ fontWeight: 600, fontSize: 15, color: chrome.text, marginBottom: 4 }}>{title}</div>
-      <div style={{ fontSize: 12, color: chrome.muted }}>
-        创建于 {formatConversationCreatedAt(createdAtIso)}
-      </div>
+      <div style={{ fontSize: 12, color: chrome.muted }}>{timeLine}</div>
     </div>
   );
 }
