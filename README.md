@@ -25,29 +25,48 @@ npm install
 npm run dev
 ```
 
-### Qdrant（Docker）
+### Qdrant（Docker，推荐混合模式）
 
-在项目根目录 `scholarmind/`：
+若 **Docker 内无外网**（LLM 在容器里连不上公网），推荐：**只把 Qdrant 放 Docker**，后端与前端在宿主机跑。
 
-```bash
-docker compose up qdrant
-```
-
-控制台：<http://localhost:6333/dashboard>
-
-### 全栈 Compose
-
-根目录复制环境变量（可将 `backend/.env.example` 合并为根目录 `.env`），然后：
+根目录 `scholarmind/`：
 
 ```bash
-docker compose up --build
+docker compose down
+docker compose up -d qdrant
 ```
+
+`backend/.env` 中：
+
+```env
+QDRANT_URL=http://localhost:6333
+```
+
+终端一（后端）：
+
+```bash
+cd backend
+uv run uvicorn app.main:app --reload
+```
+
+终端二（前端）：
+
+```bash
+cd frontend
+npm run dev
+```
+
+Qdrant 控制台：<http://localhost:6333/dashboard>
+
+### 全栈 Compose（可选）
+
+若环境允许容器访问外网，仍可用旧方式把前后端一并放进 Compose；当前仓库默认 `docker-compose.yml` **仅含 Qdrant**，全栈需自行恢复或另写 override。
 
 ## 目录说明
 
 - `backend/app`：FastAPI 应用、ORM、Agent 与 RAG 骨架
 - `frontend/src`：Web 界面与 API 客户端
-- `docker-compose.yml`：Qdrant + 后端
+- `docker-compose.yml`：仅 Qdrant（混合开发时后端/前端本机运行）
 
 ## 配置
 
