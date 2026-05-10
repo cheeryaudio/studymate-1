@@ -1,12 +1,15 @@
 # FastAPI 应用入口：路由注册、CORS、中间件、生命周期与后台任务。
 
-
-
-from contextlib import asynccontextmanager
-
 from pathlib import Path
 
+from dotenv import load_dotenv
 
+# 将 .env 中未在 Settings 声明的变量（如 NO_PROXY）写入 os.environ，供 httpx 等识别
+_backend_env = Path(__file__).resolve().parent.parent / ".env"
+if _backend_env.is_file():
+    load_dotenv(_backend_env, override=False)
+
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
