@@ -1,0 +1,96 @@
+# Qdrant + 后端 FastAPI + 前端 nginx（同域 /api 反代）
+
+# 拉取镜像超时：可设环境变量 DOCKER_BASE_REGISTRY（默认 DaoCloud 加速）
+
+# 例：$env:DOCKER_BASE_REGISTRY="docker.m.daocloud.io"
+
+# 恢复官方源：$env:DOCKER_BASE_REGISTRY="docker.io"
+
+
+
+x-build-args: &build-args
+
+  BASE_REGISTRY: ${DOCKER_BASE_REGISTRY:-docker.m.daocloud.io}
+
+
+
+services:
+
+  qdrant:
+
+    image: ${DOCKER_BASE_REGISTRY:-docker.m.daocloud.io}/qdrant/qdrant:latest
+
+    ports:
+
+      - '6333:6333'
+
+      - '6334:6334'
+
+    volumes:
+
+      - ./qdrant_storage:/qdrant/storage
+
+    restart: unless-stopped
+
+
+
+  backend:
+
+    build:
+
+      context: ./backend
+
+      args:
+
+        <<: *build-args
+
+    extra_hosts:
+
+      - 'host.docker.internal:host-gateway'
+
+    ports:
+
+      - '8000:8000'
+
+    volumes:
+
+      - ./backend/storage:/app/storage
+
+      - ./backend/.env:/app/.env
+
+    environment:
+
+      - DATABASE_URL=sqlite+aiosqlite:///./storage/db/scholarmind.db
+
+      - QDRANT_URL=http://qdrant:6333
+
+      - STORAGE_BASE_PATH=./storage
+
+    depends_on:
+
+      - qdrant
+
+    restart: unless-stopped
+
+
+
+  frontend:
+
+    build:
+
+      context: ./frontend
+
+      args:
+
+        <<: *build-args
+
+    ports:
+
+      - '80:80'
+
+    depends_on:
+
+      - backend
+
+    restart: unless-stopped
+

@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Environment
+.env
+!.env.example
+
+# Storage & local DB（保留 .gitkeep）
+backend/storage/**
+!backend/storage/.gitkeep
+
+# Qdrant 本地数据（Docker 挂载）
+qdrant_storage/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.swp
