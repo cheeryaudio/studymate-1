@@ -15,6 +15,10 @@ class CreateConversationResponse(BaseModel):
     created_at: datetime
 
 
+class UpdateConversationBody(BaseModel):
+    title: str = Field(..., min_length=1, max_length=512)
+
+
 class ConversationListItem(BaseModel):
     id: str
     title: Optional[str] = None

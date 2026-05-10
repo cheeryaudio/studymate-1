@@ -19,6 +19,8 @@ interface ChatState {
   loadConversations: () => Promise<void>;
   selectConversation: (id: string) => Promise<void>;
   createConversation: () => Promise<string>;
+  updateConversationTitle: (id: string, title: string) => Promise<void>;
+  deleteConversation: (id: string) => Promise<void>;
   sendMessage: (content: string) => Promise<void>;
   setMode: (mode: ChatMode) => void;
   abortStream: () => void;
@@ -52,7 +54,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return conversation_id;
   },
 
-  setMode: (mode) => set({ currentMode: mode }),
+  updateConversationTitle: async (id: string, title: string) => {
+    await chatApi.updateConversationTitle(id, title);
+    await get().loadConversations();
+  },
+
+  deleteConversation: async (id: string) => {
+    if (get().currentConversationId === id && get().isStreaming) {
+      get().abortStream();
+    }
+    await chatApi.deleteConversation(id);
+    const wasCurrent = get().currentConversationId === id;
+    await get().loadConversations();
+    if (wasCurrent) {
+      set({ currentConversationId: null, messages: [] });
+    }
+  },
+
+  setMode: (mode) =>
+    set({
+      currentMode: mode,
+      // 搜索模式每次进入时清空当前会话，避免沿用侧边栏旧会话 ID（库重置或无效 ID 会导致「会话不存在」）。
+      ...(mode === 'search'
+        ? { currentConversationId: null, messages: [] }
+        : {}),
+    }),
 
   abortStream: () => {
     streamAbortController?.abort();

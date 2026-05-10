@@ -280,6 +280,16 @@ export const chatApi = {
     return (data.items || []).map((x) => normalizeMessage(x));
   },
 
+  async updateConversationTitle(id: string, title: string): Promise<void> {
+    await axiosInstance.patch(`/api/chat/conversations/${encodeURIComponent(id)}`, {
+      title: title.trim(),
+    });
+  },
+
+  async deleteConversation(id: string): Promise<void> {
+    await axiosInstance.delete(`/api/chat/conversations/${encodeURIComponent(id)}`);
+  },
+
   /**
    * 返回启动函数：(onToken, onDone, onError) => AbortController
    * 内部使用 fetch + ReadableStream 解析 SSE。

@@ -2,7 +2,10 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 
+import type { Conversation } from '../types';
+import { ChatConversationRow } from './ChatConversationRow';
 import { useChatStore } from '../stores/chatStore';
+import { toast } from '../stores/toastStore';
 
 const C = {
   bg: '#0f1117',
@@ -45,8 +48,41 @@ export function Layout() {
 
   const conversations = useChatStore((s) => s.conversations);
   const currentId = useChatStore((s) => s.currentConversationId);
+  const isStreaming = useChatStore((s) => s.isStreaming);
   const selectConversation = useChatStore((s) => s.selectConversation);
   const createConversation = useChatStore((s) => s.createConversation);
+  const updateConversationTitle = useChatStore((s) => s.updateConversationTitle);
+  const deleteConversation = useChatStore((s) => s.deleteConversation);
+
+  const onRename = (c: Conversation) => {
+    const next = window.prompt('会话名称', c.title);
+    if (next === null) return;
+    const t = next.trim();
+    if (!t) {
+      toast.error('名称不能为空');
+      return;
+    }
+    void (async () => {
+      try {
+        await updateConversationTitle(c.id, t);
+        toast.success('已重命名');
+      } catch {
+        toast.error('重命名失败');
+      }
+    })();
+  };
+
+  const onDelete = (c: Conversation) => {
+    if (!window.confirm(`确定删除会话「${c.title}」？将同时删除其中的消息。`)) return;
+    void (async () => {
+      try {
+        await deleteConversation(c.id);
+        toast.success('已删除');
+      } catch {
+        toast.error('删除失败');
+      }
+    })();
+  };
 
   const navItem = (to: string, label: string, icon: string) => (
     <NavLink
@@ -85,7 +121,7 @@ export function Layout() {
       >
         <aside
           style={{
-            width: 220,
+            width: 252,
             flexShrink: 0,
             background: C.panel,
             borderRight: `1px solid ${C.border}`,
@@ -140,31 +176,15 @@ export function Layout() {
             }}
           >
             {conversations.map((c) => (
-              <button
+              <ChatConversationRow
                 key={c.id}
-                type="button"
-                onClick={() => void selectConversation(c.id)}
-                style={{
-                  width: '100%',
-                  textAlign: 'left',
-                  padding: '8px 10px',
-                  marginBottom: 4,
-                  borderRadius: 8,
-                  border: 'none',
-                  cursor: 'pointer',
-                  background: currentId === c.id ? '#242736' : 'transparent',
-                  color: C.text,
-                  fontSize: 13,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  borderLeft:
-                    currentId === c.id ? `3px solid ${C.accent}` : '3px solid transparent',
-                }}
-                title={c.title}
-              >
-                {c.title}
-              </button>
+                conversation={c}
+                isSelected={currentId === c.id}
+                deleteDisabled={currentId === c.id && isStreaming}
+                onSelect={(id) => void selectConversation(id)}
+                onRename={onRename}
+                onDelete={onDelete}
+              />
             ))}
           </div>
         </aside>

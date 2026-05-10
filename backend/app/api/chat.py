@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import AsyncGenerator
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ from app.schemas.chat import (
     CreateConversationResponse,
     MessageOut,
     MessagesListResponse,
+    UpdateConversationBody,
 )
 
 router = APIRouter()
@@ -43,6 +44,15 @@ def _llm_configured() -> bool:
 
 def _sse_bytes(payload: dict) -> bytes:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+
+
+def _conversation_list_item(conv: Conversation, message_count: int) -> ConversationListItem:
+    return ConversationListItem(
+        id=conv.id,
+        title=conv.title,
+        created_at=conv.created_at,
+        message_count=int(message_count),
+    )
 
 
 @router.post("/conversations", response_model=CreateConversationResponse)
@@ -83,15 +93,47 @@ async def list_conversations(
     result = await session.execute(stmt)
     items: list[ConversationListItem] = []
     for conv, mc in result.all():
-        items.append(
-            ConversationListItem(
-                id=conv.id,
-                title=conv.title,
-                created_at=conv.created_at,
-                message_count=int(mc),
-            )
-        )
+        items.append(_conversation_list_item(conv, int(mc)))
     return ConversationListResponse(items=items)
+
+
+@router.patch("/conversations/{conv_id}", response_model=ConversationListItem)
+async def update_conversation(
+    conv_id: str,
+    body: UpdateConversationBody,
+    session: AsyncSession = Depends(get_db),
+) -> ConversationListItem:
+    """修改会话标题。"""
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="标题不能为空")
+    r = await session.execute(select(Conversation).where(Conversation.id == conv_id))
+    conv = r.scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    conv.title = title
+    conv.updated_at = datetime.now(timezone.utc)
+    await session.commit()
+    await session.refresh(conv)
+    mc = await session.scalar(
+        select(func.count()).select_from(Message).where(Message.conversation_id == conv_id)
+    )
+    return _conversation_list_item(conv, int(mc or 0))
+
+
+@router.delete("/conversations/{conv_id}", status_code=204)
+async def delete_conversation(
+    conv_id: str,
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    """删除会话及其消息。"""
+    r = await session.execute(select(Conversation).where(Conversation.id == conv_id))
+    conv = r.scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    await session.delete(conv)
+    await session.commit()
+    return Response(status_code=204)
 
 
 @router.get("/conversations/{conv_id}/messages", response_model=MessagesListResponse)

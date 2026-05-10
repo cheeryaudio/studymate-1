@@ -1,8 +1,10 @@
-# 仅向量库 Qdrant 走 Docker。后端 / 前端请在宿主机运行（uvicorn + npm run dev），
-# 以便 LLM 等外网调用走宿主机网络；backend/.env 中 QDRANT_URL 使用 http://localhost:6333。
+# Qdrant + 后端 + 前端。后端连 compose 内 qdrant；经 HTTP(S)_PROXY 访问外网（arXiv 等），
+# NO_PROXY 排除 Qdrant、本机与 DeepSeek 直连。可选镜像加速：$env:DOCKER_BASE_REGISTRY="docker.m.daocloud.io"
 #
-# 启动：docker compose up -d qdrant
-# 控制台：http://localhost:6333/dashboard
+# 启动：docker compose up --build -d
+
+x-build-args: &build-args
+  BASE_REGISTRY: ${DOCKER_BASE_REGISTRY:-docker.m.daocloud.io}
 
 services:
   qdrant:
@@ -12,4 +14,38 @@ services:
       - "6334:6334"
     volumes:
       - ./qdrant_storage:/qdrant/storage
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      args:
+        <<: *build-args
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/storage:/app/storage
+      - ./backend/.env:/app/.env
+    environment:
+      - DATABASE_URL=sqlite+aiosqlite:///./storage/db/scholarmind.db
+      - QDRANT_URL=http://qdrant:6333
+      - STORAGE_BASE_PATH=./storage
+      - HTTP_PROXY=http://host.docker.internal:10808
+      - HTTPS_PROXY=http://host.docker.internal:10808
+      - NO_PROXY=qdrant,localhost,127.0.0.1,deepseek.com,api.deepseek.com
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - qdrant
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        <<: *build-args
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
     restart: unless-stopped

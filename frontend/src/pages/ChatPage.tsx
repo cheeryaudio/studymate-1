@@ -1,6 +1,7 @@
 // 对话主界面：消息列表、Markdown、模式切换、流式输入与侧栏联动。
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
+import { ChatConversationHeader } from '../components/ChatConversationHeader';
 import { StreamOutput } from '../components/StreamOutput';
 import { useLayoutShell } from '../components/Layout';
 import { researchApi, tasksApi } from '../api/client';
@@ -248,6 +249,13 @@ export function ChatPage() {
   const setMode = useChatStore((s) => s.setMode);
   const abortStream = useChatStore((s) => s.abortStream);
   const loadConversations = useChatStore((s) => s.loadConversations);
+  const conversations = useChatStore((s) => s.conversations);
+  const currentConversationId = useChatStore((s) => s.currentConversationId);
+
+  const currentConv = useMemo(
+    () => conversations.find((c) => c.id === currentConversationId) ?? null,
+    [conversations, currentConversationId],
+  );
 
   const [input, setInput] = useState('');
   const [researchMessages, setResearchMessages] = useState<
@@ -370,16 +378,21 @@ export function ChatPage() {
         @keyframes sm-blink { 50% { opacity: 0.2; } }
         @keyframes sm-progress { 0% { transform: translateX(-40%); } 100% { transform: translateX(120%); } }
       `}</style>
-      <div
-        style={{
-          flex: 1,
-          overflowY: 'auto',
-          padding: 24,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 12,
-        }}
-      >
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        {currentMode !== 'research' && currentConv ? (
+          <ChatConversationHeader title={currentConv.title} createdAtIso={currentConv.created_at} />
+        ) : null}
+        <div
+          style={{
+            flex: 1,
+            overflowY: 'auto',
+            padding: 24,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+            minHeight: 0,
+          }}
+        >
         {showEmptyWelcome ? (
           <div style={{ margin: 'auto', maxWidth: 520, textAlign: 'center' }}>
             <h1 style={{ fontSize: 22, fontWeight: 600, color: C.text, marginBottom: 8 }}>
@@ -524,6 +537,7 @@ export function ChatPage() {
           </>
         )}
         <div ref={bottomRef} />
+        </div>
       </div>
 
       <div

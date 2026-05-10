@@ -1,13 +1,22 @@
 # FastAPI 应用入口：路由注册、CORS、中间件、生命周期与后台任务。
 
+import os
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
-# 将 .env 中未在 Settings 声明的变量（如 NO_PROXY）写入 os.environ，供 httpx 等识别
+# 仅将「未在 Settings 中声明」的 .env 变量写入 os.environ（如 NO_PROXY），供 httpx 等使用。
+# 若对 LLM_* 等整文件 load_dotenv，这些键会留在 os.environ 中；pydantic-settings 优先读环境变量，
+# 导致设置页保存 .env 后重载仍显示旧值。
 _backend_env = Path(__file__).resolve().parent.parent / ".env"
 if _backend_env.is_file():
-    load_dotenv(_backend_env, override=False)
+    from app.config import Settings
+
+    for _k, _v in dotenv_values(_backend_env).items():
+        if not _k or _v is None:
+            continue
+        if _k not in Settings.model_fields:
+            os.environ.setdefault(_k, str(_v))
 
 from contextlib import asynccontextmanager
 
