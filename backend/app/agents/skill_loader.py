@@ -280,13 +280,23 @@ def skill_playbook_enabled() -> bool:
     return bool(getattr(get_settings(), "CHAT_SKILL_PLAYBOOK", True))
 
 
+_PAPER_ID_RE = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    re.I,
+)
+
+
 def build_skill_variables(user_message: str) -> dict[str, str]:
     topic = extract_library_search_topic(user_message) or user_message.strip()
-    return {
+    vars_out: dict[str, str] = {
         "$user_message": user_message.strip(),
         "$topic": topic,
         "$query": topic,
     }
+    pid = _PAPER_ID_RE.search(user_message or "")
+    if pid:
+        vars_out["$paper_id"] = pid.group(0)
+    return vars_out
 
 
 def resolve_playbook_args(

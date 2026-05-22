@@ -47,3 +47,37 @@ export function paperChatPrompt(paper: Paper): { message: string; mode: ChatMode
       };
   }
 }
+
+/** 阅读器划词后向 Agent 提问 */
+export function readerSelectionChatPrompt(paper: Paper, excerpt: string): { message: string; mode: ChatMode } {
+  const title = (paper.title || '').trim() || '(无标题)';
+  const clip = excerpt.trim().slice(0, 800);
+  return {
+    message: `我正在阅读《${title}》（paper_id: ${paper.id}）。请解释以下选中段落，并结合文献库全文检索说明其与全文的关联：\n\n「${clip}」`,
+    mode: 'agent',
+  };
+}
+
+export const READER_QUICK_PROMPTS: { label: string; build: (paper: Paper) => { message: string; mode: ChatMode } }[] = [
+  {
+    label: '总结贡献与方法',
+    build: (p) => ({
+      message: `请基于文献库，总结《${(p.title || '').trim() || p.id}》（paper_id: ${p.id}）的主要贡献、核心方法与实验设置。`,
+      mode: 'agent',
+    }),
+  },
+  {
+    label: '与库内相关工作对比',
+    build: (p) => ({
+      message: `《${(p.title || '').trim() || p.id}》（paper_id: ${p.id}）与我的文献库中同主题论文相比，有何异同与可借鉴之处？`,
+      mode: 'agent',
+    }),
+  },
+  {
+    label: '局限与后续方向',
+    build: (p) => ({
+      message: `针对《${(p.title || '').trim() || p.id}》（paper_id: ${p.id}），指出主要局限，并给出 2–3 个可继续研究的方向。`,
+      mode: 'agent',
+    }),
+  },
+];

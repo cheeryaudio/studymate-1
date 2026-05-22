@@ -3,7 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { getPaperPdfUrl, papersApi, translateApi } from '../api/client';
 import { PdfJsViewer } from '../components/PdfJsViewer';
+import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
+import {
+  READER_QUICK_PROMPTS,
+  paperChatPrompt,
+  readerSelectionChatPrompt,
+} from '../utils/paperChatPrompts';
 import type {
   Paper,
   PaperStatus,
@@ -58,6 +64,7 @@ type SelectionState = {
 export function PaperReaderPage() {
   const { paperId = '' } = useParams();
   const navigate = useNavigate();
+  const setChatIntent = useChatStore((s) => s.setChatIntent);
   const contentRef = useRef<HTMLDivElement | null>(null);
 
   const [paper, setPaper] = useState<Paper | null>(null);
@@ -119,6 +126,19 @@ export function PaperReaderPage() {
       x: Math.min(rect.left + rect.width / 2, window.innerWidth - 180),
       y: Math.max(rect.top - 44, 12),
     });
+  };
+
+  const goChat = (message: string, mode: 'ask' | 'agent' | 'plan' = 'ask') => {
+    setChatIntent(message, mode);
+    navigate('/chat');
+  };
+
+  const askAgentAboutSelection = () => {
+    if (!selection?.text || !paper) return;
+    const { message, mode } = readerSelectionChatPrompt(paper, selection.text);
+    setSelection(null);
+    window.getSelection()?.removeAllRanges();
+    goChat(message, mode);
   };
 
   const translateSelection = async () => {
@@ -195,7 +215,7 @@ export function PaperReaderPage() {
             {loading
               ? '加载文献信息…'
               : hasPdf
-                ? `PDF 原文 · 缩放 ${Math.round(scale * 100)}% · 在原文上划词翻译`
+                ? `PDF 原文 · 缩放 ${Math.round(scale * 100)}% · 划词可翻译或向 Agent 提问`
                 : '尚未下载 PDF，请先在文献库下载'}
           </div>
         </div>
@@ -295,11 +315,18 @@ export function PaperReaderPage() {
                 </div>
               ) : null}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const { message, mode } = paperChatPrompt(paper);
+                    goChat(message, mode);
+                  }}
+                  style={primarySmallBtn()}
+                >
+                  在对话中继续
+                </button>
                 <Link to="/papers" style={linkBtn()}>
                   文献库
-                </Link>
-                <Link to="/chat" style={linkBtn()}>
-                  对话提问
                 </Link>
                 {paper.status === 'vectorized' ? (
                   <Link to="/graph" style={linkBtn()}>
@@ -311,6 +338,24 @@ export function PaperReaderPage() {
                     原文链接
                   </a>
                 ) : null}
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <div style={smallLabel()}>快捷提问</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                  {READER_QUICK_PROMPTS.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        const { message, mode } = item.build(paper);
+                        goChat(message, mode);
+                      }}
+                      style={linkBtn()}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
               </div>
               {paperTasks.length > 0 ? (
                 <div style={{ marginTop: 12 }}>
@@ -400,31 +445,70 @@ export function PaperReaderPage() {
       </div>
 
       {selection ? (
-        <button
-          type="button"
-          disabled={selectionBusy}
+        <div
+          role="toolbar"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => void translateSelection()}
           style={{
             position: 'fixed',
             left: selection.x,
             top: selection.y,
             transform: 'translateX(-50%)',
             zIndex: 1000,
-            border: 'none',
+            display: 'flex',
+            gap: 6,
             borderRadius: 999,
-            background: C.accent,
-            color: '#fff',
-            padding: '8px 12px',
-            cursor: selectionBusy ? 'not-allowed' : 'pointer',
+            padding: 4,
+            background: C.card,
+            border: `1px solid ${C.border}`,
             boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
           }}
         >
-          {selectionBusy ? '翻译中...' : '翻译选中'}
-        </button>
+          <button
+            type="button"
+            disabled={selectionBusy || !paper}
+            onClick={() => void translateSelection()}
+            style={floatActionBtn(selectionBusy)}
+          >
+            {selectionBusy ? '翻译中...' : '翻译选中'}
+          </button>
+          <button
+            type="button"
+            disabled={!paper}
+            onClick={askAgentAboutSelection}
+            style={floatActionBtn(false, C.accent)}
+          >
+            向 Agent 提问
+          </button>
+        </div>
       ) : null}
     </div>
   );
+}
+
+function primarySmallBtn(): React.CSSProperties {
+  return {
+    border: 'none',
+    borderRadius: 8,
+    background: C.accent,
+    color: '#fff',
+    padding: '6px 10px',
+    fontSize: 12,
+    fontWeight: 600,
+    cursor: 'pointer',
+  };
+}
+
+function floatActionBtn(disabled: boolean, bg = C.panel): React.CSSProperties {
+  return {
+    border: 'none',
+    borderRadius: 999,
+    background: bg,
+    color: '#fff',
+    padding: '8px 12px',
+    fontSize: 12,
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    opacity: disabled ? 0.6 : 1,
+  };
 }
 
 function ghostBtn(color: string): React.CSSProperties {
