@@ -82,7 +82,7 @@ class Settings(BaseSettings):
 
     CHAT_TOOL_ROUTER: str = Field(
         default="hybrid",
-        description="对话工具路由：hybrid=LLM 选工具失败则关键词；llm=优先 LLM；keyword=仅关键词",
+        description="仅 Plan 模式拆步用：hybrid=LLM 选工具失败则关键词；Ask/Agent 走 agent_loop",
     )
     CHAT_USE_AGENT_LOOP: bool = Field(
         default=True,

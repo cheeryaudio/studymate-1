@@ -14,7 +14,6 @@ import type {
   PaperCandidate,
   PaperCandidateBatch,
   PaperStatus,
-  PaperText,
   PaperTranslation,
   ProvidersStatus,
   RagMeta,
@@ -174,16 +173,6 @@ function normalizeTask(raw: Record<string, unknown>): Task {
     created_at: String(raw.created_at ?? ''),
     started_at: raw.started_at != null ? String(raw.started_at) : undefined,
     finished_at: raw.finished_at != null ? String(raw.finished_at) : undefined,
-  };
-}
-
-function normalizePaperText(raw: Record<string, unknown>): PaperText {
-  return {
-    paper_id: String(raw.paper_id ?? ''),
-    title: String(raw.title ?? ''),
-    content: String(raw.content ?? ''),
-    char_count: Number(raw.char_count ?? 0),
-    has_references_truncated: Boolean(raw.has_references_truncated),
   };
 }
 
@@ -556,49 +545,6 @@ export const chatApi = {
   },
 };
 
-export const researchApi = {
-  suggestAngles(
-    topic: string,
-    onToken: (chunk: string) => void,
-    onDone: () => void,
-    onError: (msg: string) => void,
-    context?: string,
-  ): AbortController {
-    return createSsePostStream(
-      '/api/research/suggest-angles',
-      { topic, context: context ?? undefined },
-      { onToken, onDone, onError },
-    );
-  },
-
-  summarizeLibrary(
-    focus: string | undefined,
-    onToken: (chunk: string) => void,
-    onDone: () => void,
-    onError: (msg: string) => void,
-  ): AbortController {
-    return createSsePostStream(
-      '/api/research/summarize-library',
-      { focus: focus?.trim() || undefined },
-      { onToken, onDone, onError },
-    );
-  },
-
-  designExperiment(
-    hypothesis: string,
-    constraints: string | undefined,
-    onToken: (chunk: string) => void,
-    onDone: () => void,
-    onError: (msg: string) => void,
-  ): AbortController {
-    return createSsePostStream(
-      '/api/research/design-experiment',
-      { hypothesis, constraints: constraints?.trim() || undefined },
-      { onToken, onDone, onError },
-    );
-  },
-};
-
 export const papersApi = {
   async getPapers(params?: {
     status?: PaperStatus;
@@ -640,14 +586,6 @@ export const papersApi = {
       { params: { limit } },
     );
     return (data.items || []).map((x) => normalizeTask(x));
-  },
-
-  async getPaperText(id: string): Promise<PaperText> {
-    const { data } = await axiosInstance.get<Record<string, unknown>>(
-      `/api/papers/${encodeURIComponent(id)}/text`,
-      { timeout: 60_000 },
-    );
-    return normalizePaperText(data);
   },
 
   async getPaperTranslation(id: string, target_lang = 'zh'): Promise<PaperTranslation> {
@@ -778,32 +716,6 @@ export const tasksApi = {
       `/api/tasks/vectorize/${encodeURIComponent(paper_id)}`,
     );
     return data;
-  },
-
-  async triggerPreprocess(paper_id: string): Promise<TaskCreateResponse> {
-    const { data } = await axiosInstance.post<TaskCreateResponse>('/api/tasks/preprocess', {
-      paper_id,
-    });
-    return data;
-  },
-
-  async createSearchTask(
-    query: string,
-    sources: string[],
-    max_results = 10,
-  ): Promise<TaskCreateResponse> {
-    const { data } = await axiosInstance.post<TaskCreateResponse>(
-      '/api/tasks/search',
-      { query, sources, max_results },
-    );
-    return data;
-  },
-
-  async getTask(id: string): Promise<Task> {
-    const { data } = await axiosInstance.get<Record<string, unknown>>(
-      `/api/tasks/${id}`,
-    );
-    return normalizeTask(data);
   },
 
   async deleteTask(id: string): Promise<{ success: boolean }> {

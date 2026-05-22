@@ -328,7 +328,3 @@ class Orchestrator:
         processed = sum(1 for f in flags if f == "ok")
         failed = sum(1 for f in flags if f != "ok")
         return {"processed": processed, "failed": failed}
-
-
-# 兼容旧名称
-AgentOrchestrator = Orchestrator

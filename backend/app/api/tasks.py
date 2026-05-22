@@ -231,7 +231,7 @@ async def create_search_task(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
 ) -> SearchTaskQueuedResponse:
-    """创建检索任务并入队后台执行（Orchestrator 全流水线）。"""
+    """创建检索任务并入队后台执行（Orchestrator 全流水线）。优先在对话中使用 run_fulltext_search_pipeline。"""
     task_id = str(uuid.uuid4())
     task = AgentTask(
         id=task_id,

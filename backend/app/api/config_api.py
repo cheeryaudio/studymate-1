@@ -401,11 +401,11 @@ def _validate_provider_update(body: ProviderUpdateBody) -> None:
 
 
 
-@router.get("", response_model=LegacyConfigResponse)
+@router.get("", response_model=LegacyConfigResponse, deprecated=True)
 
 async def get_public_config_legacy() -> LegacyConfigResponse:
 
-    """遗留：聚合运行配置（不含明文密钥）。"""
+    """遗留：聚合运行配置（不含明文密钥）。请使用 GET /api/config/providers。"""
 
     s = get_settings()
 

@@ -179,7 +179,8 @@ if settings.APP_ENV == "development":
 
 app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 
-app.include_router(research.router, prefix="/api/research", tags=["research"])
+# 已弃用：请使用 /api/chat Agent 工具链（research-angles / summarize-library 等 skill）
+app.include_router(research.router, prefix="/api/research", tags=["research"], deprecated=True)
 
 app.include_router(papers.router, prefix="/api/papers", tags=["papers"])
 

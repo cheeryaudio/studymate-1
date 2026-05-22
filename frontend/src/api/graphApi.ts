@@ -25,13 +25,6 @@ export const graphApi = {
     return data;
   },
 
-  async deleteEntity(entity_id: string): Promise<{ success: boolean }> {
-    const { data } = await axiosInstance.delete<{ success: boolean }>(
-      `/api/graph/entity/${encodeURIComponent(entity_id)}`,
-    );
-    return data;
-  },
-
   async updateEntity(
     entity_id: string,
     body: { name?: string; aliases?: string[]; description?: string },

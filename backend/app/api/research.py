@@ -1,4 +1,5 @@
-# Research 助手：切入点建议 / 文献库概览 / 实验设计（SSE 流式）。
+# Research 助手 API（已弃用）：请改用 /api/chat Agent 与对应 SKILL。
+# 切入点 / 文献库概览 / 实验设计 请通过「AI 快捷」或对话触发。
 
 from __future__ import annotations
 

@@ -365,8 +365,14 @@ export function GraphPage() {
           <span style={{ fontSize: 12, color: '#94a3b8' }}>
             节点 {nodesCount} / 边 {linksCount}
           </span>
-          <button type="button" onClick={() => void handleExtract()} style={extractBtn} disabled={extracting}>
-            {extracting ? '提交中...' : '提取图谱'}
+          <button
+            type="button"
+            title="向量化后 scheduler 会自动抽图谱；仅当需要强制重建时使用"
+            onClick={() => void handleExtract()}
+            style={extractBtnSecondary}
+            disabled={extracting}
+          >
+            {extracting ? '提交中...' : '高级：手动重建'}
           </button>
         </div>
       </div>
@@ -376,7 +382,7 @@ export function GraphPage() {
           {isLoading ? (
             <div style={emptyStyle}>图谱加载中...</div>
           ) : !filteredData || filteredData.nodes.length === 0 ? (
-            <div style={emptyStyle}>暂无图谱数据，请先提取</div>
+            <div style={emptyStyle}>暂无图谱数据；向量化后自动抽取，或在上方用对话发起</div>
           ) : (
             <KnowledgeGraph
               nodes={filteredData.nodes}
@@ -575,14 +581,15 @@ function toggleBtn(active: boolean): React.CSSProperties {
   };
 }
 
-const extractBtn: React.CSSProperties = {
-  border: '1px solid #6366f1',
-  background: '#242736',
-  color: '#e2e8f0',
+const extractBtnSecondary: React.CSSProperties = {
+  border: '1px solid #4a5568',
+  background: 'transparent',
+  color: '#94a3b8',
   borderRadius: 8,
   height: 34,
   padding: '0 12px',
   cursor: 'pointer',
+  fontSize: 12,
 };
 
 const panelBlock: React.CSSProperties = {

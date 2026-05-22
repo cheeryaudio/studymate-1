@@ -1,4 +1,5 @@
-# 轻量工具注册表：为聊天 Agent 模式统一描述可调用能力。
+# 轻量工具注册表：供 Plan 模式拆步（build_plan_steps）使用。
+# Ask/Agent 实际工具在 agent_executor.TOOL_SPECS + agent_loop，不在此 registry 执行。
 
 from __future__ import annotations
 
