@@ -29,7 +29,7 @@ from app.models.paper import Paper, PaperStatus
 
 from app.providers import get_llm_provider
 
-from app.rag.retriever import Retriever
+from app.rag.library_rag import vector_context_block
 
 from app.schemas.research import (
 
@@ -109,13 +109,11 @@ async def suggest_angles(body: SuggestAnglesBody) -> StreamingResponse:
 
 
 
-        ctx, _raw = await Retriever().retrieve_with_context(topic, top_k=8)
+        ctx_block = await vector_context_block(topic, top_k=8)
 
-        ctx_block = (
+        if ctx_block.startswith("（暂未"):
 
-            ctx if ctx.strip() else "（暂未从向量库检索到相关片段，请直接基于主题给建议。）"
-
-        )
+            ctx_block = "（暂未从向量库检索到相关片段，请直接基于主题给建议。）"
 
         extra = ""
 
@@ -357,9 +355,9 @@ async def design_experiment(body: DesignExperimentBody) -> StreamingResponse:
 
 
 
-        ctx, _raw = await Retriever().retrieve_with_context(hyp, top_k=6)
+        ctx = await vector_context_block(hyp, top_k=6)
 
-        if not ctx.strip():
+        if ctx.startswith("（暂未"):
 
             ctx = "（暂未从向量库检索到片段，以下为通用实验设计模板。）"
 

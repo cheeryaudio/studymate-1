@@ -6,9 +6,11 @@ import { useNavigate } from 'react-router-dom';
 import { papersApi, tasksApi } from '../api/client';
 import PdfModal from '../components/PdfModal';
 import { useLayoutShell } from '../components/Layout';
+import { useChatStore } from '../stores/chatStore';
 import { usePapersStore } from '../stores/papersStore';
 import { toast } from '../stores/toastStore';
 import type { Paper, PaperStatus } from '../types';
+import { librarySearchChatPrompt, paperChatPrompt } from '../utils/paperChatPrompts';
 
 const C = {
   bg: '#0f1117',
@@ -51,6 +53,7 @@ function sourceLabel(src: string): string {
 
 export function PapersPage() {
   const navigate = useNavigate();
+  const setChatIntent = useChatStore((s) => s.setChatIntent);
   const { setRightPanel } = useLayoutShell();
   const papers = usePapersStore((s) => s.papers);
   const total = usePapersStore((s) => s.total);
@@ -106,7 +109,7 @@ export function PapersPage() {
   useEffect(() => {
     setRightPanel(
       <div style={{ padding: 12, fontSize: 13, color: C.muted, borderTop: `1px solid ${C.border}` }}>
-        上方为全局任务与待定文献；本页可用筛选与分页批量管理文献。
+        检索与分析请用「在对话中继续」；手动下载/向量化见卡片内「高级」。
       </div>,
     );
     return () => setRightPanel(null);
@@ -133,6 +136,17 @@ export function PapersPage() {
   const toggleEx = (id: string) =>
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
 
+  const goLibraryChat = () => {
+    setChatIntent(librarySearchChatPrompt(q), 'ask');
+    navigate('/chat');
+  };
+
+  const goPaperChat = (paper: Paper) => {
+    const { message, mode } = paperChatPrompt(paper);
+    setChatIntent(message, mode);
+    navigate('/chat');
+  };
+
   return (
     <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       {pdfPaper ? <PdfModal paper={pdfPaper} onClose={() => setPdfPaper(null)} /> : null}
@@ -148,8 +162,26 @@ export function PapersPage() {
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
         <div>
           <h1 style={{ fontSize: 20, fontWeight: 600, color: C.text, margin: '0 0 8px' }}>文献库</h1>
-          <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>浏览、筛选与更新文献处理状态</p>
+          <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
+            检索与深度分析请优先在对话中进行；本页用于浏览与高级手动任务。
+          </p>
         </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          onClick={goLibraryChat}
+          style={{
+            border: `1px solid ${C.accent}`,
+            borderRadius: 10,
+            background: 'transparent',
+            color: C.accent,
+            cursor: 'pointer',
+            padding: '10px 14px',
+            fontWeight: 600,
+          }}
+        >
+          在对话中检索
+        </button>
         <button
           type="button"
           onClick={() => setShowImport(true)}
@@ -165,6 +197,7 @@ export function PapersPage() {
         >
           导入文献
         </button>
+        </div>
       </div>
       {preprocessingCount > 0 && (
         <div
@@ -337,6 +370,7 @@ export function PapersPage() {
                 <PaperActions
                   paper={p}
                   busy={busy[p.id]}
+                  onContinueInChat={() => goPaperChat(p)}
                   onDownload={() => void submitPaperTask(p.id, 'download', () => tasksApi.triggerDownload(p.id))}
                   onAnalyze={() => void submitPaperTask(p.id, 'analyze', () => tasksApi.triggerAnalyze(p.id))}
                   onVectorize={() =>
@@ -457,6 +491,7 @@ export function PapersPage() {
 function PaperActions({
   paper: p,
   busy,
+  onContinueInChat,
   onDownload,
   onAnalyze,
   onVectorize,
@@ -467,6 +502,7 @@ function PaperActions({
 }: {
   paper: Paper;
   busy?: BusyKey;
+  onContinueInChat: () => void;
   onDownload: () => void;
   onAnalyze: () => void;
   onVectorize: () => void;
@@ -493,6 +529,7 @@ function PaperActions({
     </button>
   );
 
+  const manualBody = (() => {
   if (st === 'found') {
     const loading = busy === 'download';
     return row(
@@ -580,6 +617,37 @@ function PaperActions({
     );
   }
   return null;
+  })();
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <button
+        type="button"
+        onClick={onContinueInChat}
+        style={{
+          alignSelf: 'flex-start',
+          border: 'none',
+          borderRadius: 8,
+          background: C.accent,
+          color: '#fff',
+          cursor: 'pointer',
+          padding: '6px 12px',
+          fontSize: 12,
+          fontWeight: 600,
+        }}
+      >
+        在对话中继续
+      </button>
+      {manualBody ? (
+        <details style={{ fontSize: 12, color: C.muted }}>
+          <summary style={{ cursor: 'pointer', color: C.muted, userSelect: 'none' }}>
+            高级：手动任务
+          </summary>
+          <div style={{ marginTop: 8 }}>{manualBody}</div>
+        </details>
+      ) : null}
+    </div>
+  );
 }
 
 function ImportPapersModal({

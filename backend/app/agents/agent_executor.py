@@ -326,10 +326,10 @@ async def _tool_search_local(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 async def _tool_query_rag(ctx: AgentContext, args: dict) -> ToolResult:
-    from app.api.chat import _rag_answer
+    from app.rag.library_rag import answer_library_question
 
     question = (args.get("question") or ctx.user_message).strip()
-    chunks, sources, rag_meta = await _rag_answer(
+    chunks, sources, rag_meta = await answer_library_question(
         ctx.session,
         ctx.conversation_id,
         question,

@@ -1,5 +1,5 @@
 // 设置页：一键系统自检结果展示。
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { configApi } from '../api/client';
 import { toast } from '../stores/toastStore';
 import type { ReadinessCheckItem } from '../types';
