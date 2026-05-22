@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { papersApi } from '../api/client';
 import { graphApi } from '../api/graphApi';
 import { KnowledgeGraph } from '../components/KnowledgeGraph';
+import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
 import type { EntityDetail, GraphData, GraphEntityType, GraphNode, Paper } from '../types';
 
@@ -27,6 +28,7 @@ const TYPE_COLORS: Record<GraphEntityType, string> = {
 
 export function GraphPage() {
   const navigate = useNavigate();
+  const setChatIntent = useChatStore((s) => s.setChatIntent);
   const [mode, setMode] = useState<'global' | 'paper'>('global');
   const [papers, setPapers] = useState<Paper[]>([]);
   const [selectedPaperId, setSelectedPaperId] = useState<string>('');
@@ -253,8 +255,52 @@ export function GraphPage() {
   const nodesCount = filteredData?.nodes.length || 0;
   const linksCount = filteredData?.links.length || 0;
 
+  const selectedTitle =
+    papers.find((p) => p.id === selectedPaperId)?.title?.trim() || '当前文献';
+
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div
+        style={{
+          flexShrink: 0,
+          padding: '10px 20px',
+          background: '#242736',
+          borderBottom: '1px solid #2d3148',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 10,
+          fontSize: 12,
+          color: '#94a3b8',
+        }}
+      >
+        <span>图谱用于浏览已向量化文献的结构；抽取与更新请优先在对话中发起。</span>
+        <button
+          type="button"
+          style={chatShortcutBtn()}
+          onClick={() => {
+            setChatIntent('为全部已向量化文献抽取知识图谱', 'agent');
+            navigate('/chat');
+          }}
+        >
+          对话：全库抽图谱
+        </button>
+        {selectedPaperId ? (
+          <button
+            type="button"
+            style={chatShortcutBtn()}
+            onClick={() => {
+              setChatIntent(`为文献《${selectedTitle}》抽取知识图谱`, 'agent');
+              navigate('/chat');
+            }}
+          >
+            对话：本篇抽图谱
+          </button>
+        ) : null}
+        <button type="button" style={chatShortcutBtn()} onClick={() => navigate('/chat')}>
+          打开对话
+        </button>
+      </div>
       <div
         style={{
           height: 56,
@@ -601,3 +647,16 @@ const emptyStyle: React.CSSProperties = {
   justifyContent: 'center',
   color: '#94a3b8',
 };
+
+function chatShortcutBtn(): React.CSSProperties {
+  return {
+    border: '1px solid #6366f1',
+    background: 'transparent',
+    color: '#6366f1',
+    borderRadius: 8,
+    padding: '5px 10px',
+    cursor: 'pointer',
+    fontSize: 12,
+    fontWeight: 600,
+  };
+}

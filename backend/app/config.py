@@ -108,18 +108,6 @@ class Settings(BaseSettings):
         default=8,
         description="单条技能 playbook 最多执行的工具步数",
     )
-    CHAT_USE_SKILLS: bool = Field(
-        default=True,
-        description="启用 SKILL.md 预设技能（关键词匹配，免 LLM 重规划）",
-    )
-    CHAT_SKILL_PLAYBOOK: bool = Field(
-        default=True,
-        description="技能匹配且含 playbook 时确定性执行工具链",
-    )
-    CHAT_SKILL_MAX_PLAYBOOK_STEPS: int = Field(
-        default=8,
-        description="单技能 playbook 最多执行工具步数",
-    )
 
     SEMANTIC_SCHOLAR_API_KEY: str = Field(
         default="",

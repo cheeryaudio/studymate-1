@@ -908,6 +908,24 @@ async def chat_stream(
                     yield _sse_bytes({"type": "token", "content": assistant_text})
 
                 elif mode == "plan":
+                    lib_stats = await get_library_stats(session)
+                    route_decision: ToolRouteDecision = await resolve_tool(
+                        body.message,
+                        mode,
+                        library_stats=lib_stats,
+                    )
+                    selected_tool = route_decision.tool
+                    yield _sse_bytes(
+                        {
+                            "type": "tool_route",
+                            "content": {
+                                "tool": selected_tool,
+                                "method": route_decision.method,
+                                "reason": route_decision.reason,
+                                "confidence": route_decision.confidence,
+                            },
+                        }
+                    )
                     tool = _TOOL_REGISTRY.get(selected_tool)
                     assistant_text = "我先把需求拆成可执行计划，请确认后我再继续执行安全步骤。"
                     chunks.append(assistant_text)
@@ -1005,8 +1023,6 @@ async def chat_stream(
                                 st,
                                 payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
                             )
-                        elif ev.type == "skill_match" and isinstance(ev.content, dict):
-                            yield _sse_bytes({"type": "skill_match", "content": ev.content})
                         elif ev.type == "skill_match" and isinstance(ev.content, dict):
                             yield _sse_bytes({"type": "skill_match", "content": ev.content})
                         elif ev.type in ("rag_meta", "sources", "paper_candidates"):

@@ -424,6 +424,7 @@ export function ChatPage() {
   const isStreaming = useChatStore((s) => s.isStreaming);
   const currentMode = useChatStore((s) => s.currentMode);
   const setMode = useChatStore((s) => s.setMode);
+  const takeChatIntent = useChatStore((s) => s.takeChatIntent);
   const sendMessage = useChatStore((s) => s.sendMessage);
   const abortStream = useChatStore((s) => s.abortStream);
   const cancelCandidateDownload = useChatStore((s) => s.cancelCandidateDownload);
@@ -459,6 +460,14 @@ export function ChatPage() {
   useEffect(() => {
     void loadConversations();
   }, [loadConversations]);
+
+  useEffect(() => {
+    const intent = takeChatIntent();
+    if (!intent) return;
+    setMode(intent.mode);
+    setInput(intent.message);
+    requestAnimationFrame(() => taRef.current?.focus());
+  }, [takeChatIntent, setMode]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });

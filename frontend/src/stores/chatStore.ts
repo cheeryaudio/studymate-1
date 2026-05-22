@@ -32,6 +32,8 @@ interface ChatState {
   streamingAgentEvents: AgentEvent[];
   lastSources: SearchResult[];
   currentMode: ChatMode;
+  /** 从快捷指令页跳转时预填输入框 */
+  chatIntent: { message: string; mode: ChatMode } | null;
 
   loadConversations: () => Promise<void>;
   selectConversation: (id: string) => Promise<void>;
@@ -43,6 +45,8 @@ interface ChatState {
   confirmCandidateDownloads: (batchId: string) => Promise<void>;
   confirmAgentPlan: (planId: string) => Promise<void>;
   setMode: (mode: ChatMode) => void;
+  setChatIntent: (message: string, mode?: ChatMode) => void;
+  takeChatIntent: () => { message: string; mode: ChatMode } | null;
   abortStream: () => void;
 }
 
@@ -91,6 +95,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamingAgentEvents: [],
   lastSources: [],
   currentMode: 'ask',
+  chatIntent: null,
 
   loadConversations: async () => {
     const list = await chatApi.getConversations();
@@ -132,6 +137,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
       get().abortStream();
     }
     set({ currentMode: mode });
+  },
+
+  setChatIntent: (message, mode = 'ask') => {
+    set({ chatIntent: { message: message.trim(), mode } });
+  },
+
+  takeChatIntent: () => {
+    const intent = get().chatIntent;
+    if (!intent) return null;
+    set({ chatIntent: null });
+    return intent;
   },
 
   abortStream: () => {
