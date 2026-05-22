@@ -1,5 +1,5 @@
-# Qdrant + 后端 + 前端。后端连 compose 内 qdrant；经 HTTP(S)_PROXY 访问外网（arXiv 等），
-# NO_PROXY 排除 Qdrant、本机与 DeepSeek 直连。可选镜像加速：$env:DOCKER_BASE_REGISTRY="docker.m.daocloud.io"
+# Qdrant + 后端 + 前端。后端连 compose 内 qdrant；经 HTTP(S)_PROXY 访问外网。
+# NO_PROXY 排除 Qdrant、本机、DeepSeek、宿主机，以及 arXiv / PubMed / Semantic Scholar（学术 API 直连，避免经代理 SSL 失败）。可选镜像加速：$env:DOCKER_BASE_REGISTRY="docker.m.daocloud.io"
 #
 # 启动：docker compose up --build -d
 
@@ -32,13 +32,15 @@ services:
       - STORAGE_BASE_PATH=./storage
       - HTTP_PROXY=http://host.docker.internal:10808
       - HTTPS_PROXY=http://host.docker.internal:10808
-      - NO_PROXY=qdrant,localhost,127.0.0.1,deepseek.com,api.deepseek.com
+      - NO_PROXY=qdrant,localhost,127.0.0.1,deepseek.com,api.deepseek.com,host.docker.internal,export.arxiv.org,arxiv.org,eutils.ncbi.nlm.nih.gov,api.semanticscholar.org,api.unpaywall.org,www.ncbi.nlm.nih.gov
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
       - qdrant
     restart: unless-stopped
 
+  # 前端无源码挂载：改 TS/React 后需重建镜像才会更新浏览器里的静态文件。
+  # 例：docker compose build frontend && docker compose up -d frontend
   frontend:
     build:
       context: ./frontend

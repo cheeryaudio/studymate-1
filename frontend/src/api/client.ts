@@ -3,17 +3,32 @@ import axios, { type AxiosError } from 'axios';
 
 import { toast } from '../stores/toastStore';
 import type {
+  AgentEvent,
+  AgentPlan,
+  AgentTodoItem,
   ChatMode,
   Conversation,
   Message,
   PaginatedResponse,
   Paper,
+  PaperCandidate,
+  PaperCandidateBatch,
   PaperStatus,
+  PaperText,
+  PaperTranslation,
   ProvidersStatus,
+  RagMeta,
   SearchResult,
+  SkillMatchInfo,
+  ToolRouteInfo,
+  ReadinessResponse,
   SystemStats,
   Task,
   TaskCreateResponse,
+  TranslateMode,
+  TranslationSettings,
+  TranslateSelectionResult,
+  FreeTranslateProvider,
 } from '../types';
 
 function trimTrailingSlashes(s: string): string {
@@ -44,6 +59,13 @@ export function getApiBaseUrl(): string {
   return '';
 }
 
+/** 同源或完整 API 根下，已下载文献 PDF 预览地址（供 fetch / iframe） */
+export function getPaperPdfUrl(paperId: string): string {
+  const base = trimTrailingSlashes(getApiBaseUrl());
+  const path = `/api/papers/${encodeURIComponent(paperId)}/pdf`;
+  return base ? `${base}${path}` : path;
+}
+
 const API_BASE_URL = getApiBaseUrl();
 
 export const axiosInstance = axios.create({
@@ -51,6 +73,22 @@ export const axiosInstance = axios.create({
   timeout: 10_000,
   headers: { 'Content-Type': 'application/json' },
 });
+
+function extractApiErrorDetail(data: { detail?: unknown } | undefined): string | null {
+  const d = data?.detail;
+  if (typeof d === 'string' && d.trim()) return d.trim();
+  if (Array.isArray(d)) {
+    const parts = d
+      .map((x) => {
+        if (typeof x === 'string') return x;
+        if (x && typeof x === 'object' && 'msg' in x) return String((x as { msg?: unknown }).msg);
+        return '';
+      })
+      .filter(Boolean);
+    if (parts.length) return parts.join('；');
+  }
+  return null;
+}
 
 axiosInstance.interceptors.response.use(
   (res) => res,
@@ -68,7 +106,10 @@ axiosInstance.interceptors.response.use(
       return Promise.reject(err);
     }
     const s = err.response.status;
-    if (s === 401) {
+    const detail = extractApiErrorDetail(err.response.data);
+    if (detail) {
+      toast.error(detail);
+    } else if (s === 401) {
       toast.error('API Key 无效，请检查配置');
     } else if (s === 429) {
       toast.error('请求频率超限，请稍后重试');
@@ -136,6 +177,42 @@ function normalizeTask(raw: Record<string, unknown>): Task {
   };
 }
 
+function normalizePaperText(raw: Record<string, unknown>): PaperText {
+  return {
+    paper_id: String(raw.paper_id ?? ''),
+    title: String(raw.title ?? ''),
+    content: String(raw.content ?? ''),
+    char_count: Number(raw.char_count ?? 0),
+    has_references_truncated: Boolean(raw.has_references_truncated),
+  };
+}
+
+function normalizePaperTranslation(raw: Record<string, unknown>): PaperTranslation {
+  return {
+    paper_id: String(raw.paper_id ?? ''),
+    status: raw.status as PaperTranslation['status'],
+    source_lang: String(raw.source_lang ?? 'auto'),
+    target_lang: String(raw.target_lang ?? 'zh'),
+    mode: (raw.mode as TranslateMode) || 'free',
+    content: raw.content != null ? String(raw.content) : undefined,
+    char_count:
+      raw.char_count != null && raw.char_count !== '' ? Number(raw.char_count) : undefined,
+    error_message:
+      raw.error_message != null ? String(raw.error_message) : undefined,
+    updated_at: raw.updated_at != null ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizeTranslateSelection(raw: Record<string, unknown>): TranslateSelectionResult {
+  return {
+    source_text: String(raw.source_text ?? ''),
+    translated_text: String(raw.translated_text ?? ''),
+    source_lang: String(raw.source_lang ?? 'auto'),
+    target_lang: String(raw.target_lang ?? 'zh'),
+    mode: (raw.mode as TranslateMode) || 'free',
+  };
+}
+
 function parseSearchResult(x: unknown): SearchResult | null {
   if (!x || typeof x !== 'object') return null;
   const o = x as Record<string, unknown>;
@@ -143,10 +220,101 @@ function parseSearchResult(x: unknown): SearchResult | null {
   const text = o.text != null ? String(o.text) : '';
   const sc = o.score;
   const score = typeof sc === 'number' ? sc : Number(sc ?? 0);
+  const title = o.title != null ? String(o.title) : undefined;
   return {
     paper_id,
     text,
     score: Number.isFinite(score) ? score : 0,
+    title,
+  };
+}
+
+function parseRagMeta(x: unknown): RagMeta | null {
+  if (!x || typeof x !== 'object') return null;
+  const o = x as Record<string, unknown>;
+  const hint = o.hint != null ? String(o.hint) : '';
+  return {
+    hits: Number(o.hits ?? 0),
+    vectorized_papers: Number(o.vectorized_papers ?? 0),
+    total_papers: Number(o.total_papers ?? 0),
+    used_fallback: Boolean(o.used_fallback),
+    embed_ok: o.embed_ok !== undefined ? Boolean(o.embed_ok) : undefined,
+    search_ok: o.search_ok !== undefined ? Boolean(o.search_ok) : undefined,
+    rerank_ok: o.rerank_ok !== undefined ? Boolean(o.rerank_ok) : undefined,
+    hint,
+    error: o.error != null ? String(o.error) : undefined,
+  };
+}
+
+function normalizePaperCandidateBatch(raw: unknown): PaperCandidateBatch | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  const candidatesRaw = Array.isArray(o.candidates) ? o.candidates : [];
+  const candidates = candidatesRaw
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+    .map((x): PaperCandidate => ({
+      id: String(x.id),
+      paper_id: String(x.paper_id),
+      status: x.status as PaperCandidate['status'],
+      task_id: x.task_id != null ? String(x.task_id) : undefined,
+      title: String(x.title ?? ''),
+      authors: parseAuthors(x.authors as string | string[] | null),
+      abstract: x.abstract != null ? String(x.abstract) : undefined,
+      doi: x.doi != null ? String(x.doi) : undefined,
+      arxiv_id: x.arxiv_id != null ? String(x.arxiv_id) : undefined,
+      url: x.url != null ? String(x.url) : undefined,
+      source: x.source != null ? String(x.source) : undefined,
+      relevance_score:
+        x.relevance_score != null && x.relevance_score !== ''
+          ? Number(x.relevance_score)
+          : undefined,
+    }));
+  return {
+    id: String(o.id),
+    conversation_id: String(o.conversation_id),
+    assistant_message_id: String(o.assistant_message_id),
+    query: String(o.query ?? ''),
+    status: o.status as PaperCandidateBatch['status'],
+    candidates,
+  };
+}
+
+function normalizeAgentPlan(raw: unknown): AgentPlan | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  const stepsRaw = Array.isArray(o.steps) ? o.steps : [];
+  const steps = stepsRaw
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+    .map((x): AgentTodoItem => ({
+      id: String(x.id),
+      title: String(x.title ?? ''),
+      detail: x.detail != null ? String(x.detail) : undefined,
+      status: x.status as AgentTodoItem['status'],
+      tool_name: x.tool_name != null ? String(x.tool_name) : undefined,
+      requires_confirmation: Boolean(x.requires_confirmation),
+    }));
+  return {
+    id: String(o.id),
+    conversation_id: String(o.conversation_id),
+    assistant_message_id: String(o.assistant_message_id),
+    mode: 'plan',
+    goal: String(o.goal ?? ''),
+    status: o.status as AgentPlan['status'],
+    steps,
+  };
+}
+
+function normalizeAgentEvent(raw: unknown): AgentEvent | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  const payload = o.payload && typeof o.payload === 'object' ? o.payload as Record<string, unknown> : {};
+  return {
+    id: String(o.id),
+    event_type: o.event_type as AgentEvent['event_type'],
+    title: String(o.title ?? ''),
+    status: o.status as AgentEvent['status'],
+    payload,
+    created_at: o.created_at != null ? String(o.created_at) : undefined,
   };
 }
 
@@ -170,6 +338,11 @@ function normalizeMessage(raw: Record<string, unknown>): Message {
     content: String(raw.content ?? ''),
     created_at: String(raw.created_at ?? ''),
     sources,
+    candidate_batch: normalizePaperCandidateBatch(raw.candidate_batch),
+    agent_plan: normalizeAgentPlan(raw.agent_plan),
+    agent_events: Array.isArray(raw.agent_events)
+      ? raw.agent_events.map((x) => normalizeAgentEvent(x)).filter((x): x is AgentEvent => !!x)
+      : undefined,
   };
 }
 
@@ -178,6 +351,12 @@ export type StreamHandlers = {
   onDone: () => void;
   onError: (msg: string) => void;
   onSources?: (items: SearchResult[]) => void;
+  onRagMeta?: (meta: RagMeta) => void;
+  onToolRoute?: (info: ToolRouteInfo) => void;
+  onSkillMatch?: (info: SkillMatchInfo) => void;
+  onPaperCandidates?: (batch: PaperCandidateBatch) => void;
+  onAgentPlan?: (plan: AgentPlan) => void;
+  onAgentEvent?: (event: AgentEvent) => void;
 };
 
 function createSsePostStream(path: string, body: unknown, handlers: StreamHandlers): AbortController {
@@ -223,6 +402,49 @@ function createSsePostStream(path: string, body: unknown, handlers: StreamHandle
               .map((s) => parseSearchResult(s))
               .filter((x): x is SearchResult => x != null);
             handlers.onSources?.(items);
+          } else if (data.type === 'rag_meta') {
+            const meta = parseRagMeta(data.content);
+            if (meta) handlers.onRagMeta?.(meta);
+          } else if (data.type === 'skill_match' && data.content && typeof data.content === 'object') {
+            const o = data.content as Record<string, unknown>;
+            handlers.onSkillMatch?.({
+              skill_id: String(o.skill_id ?? ''),
+              name: String(o.name ?? ''),
+              description: o.description != null ? String(o.description) : undefined,
+              mode: String(o.mode ?? 'playbook'),
+              matched_triggers: Array.isArray(o.matched_triggers)
+                ? o.matched_triggers.map((t) => String(t))
+                : undefined,
+              steps: Array.isArray(o.steps) ? o.steps.map((t) => String(t)) : undefined,
+            });
+          } else if (data.type === 'tool_route' && data.content && typeof data.content === 'object') {
+            const o = data.content as Record<string, unknown>;
+            const method = String(o.method ?? 'keyword');
+            if (
+              method === 'llm' ||
+              method === 'keyword' ||
+              method === 'keyword_fallback'
+            ) {
+              handlers.onToolRoute?.({
+                tool: String(o.tool ?? ''),
+                method,
+                reason: o.reason != null ? String(o.reason) : undefined,
+                confidence: typeof o.confidence === 'number' ? o.confidence : undefined,
+              });
+            }
+          } else if (data.type === 'paper_candidates') {
+            const batch = normalizePaperCandidateBatch(data.content);
+            if (batch) handlers.onPaperCandidates?.(batch);
+          } else if (data.type === 'agent_plan' || data.type === 'todo_update') {
+            const plan = normalizeAgentPlan(data.content);
+            if (plan) handlers.onAgentPlan?.(plan);
+          } else if (
+            data.type === 'tool_call' ||
+            data.type === 'tool_result' ||
+            data.type === 'confirmation_required'
+          ) {
+            const event = normalizeAgentEvent(data.content);
+            if (event) handlers.onAgentEvent?.(event);
           } else if (data.type === 'done') {
             sawDone = true;
             handlers.onDone();
@@ -298,9 +520,39 @@ export const chatApi = {
     conversation_id: string;
     message: string;
     mode: ChatMode;
+    /** 仅 mode=search 时有效，与后端 SearchAgent sources 一致 */
+    sources?: string[];
   }): (handlers: StreamHandlers) => AbortController {
     return (handlers) =>
       createSsePostStream('/api/chat/stream', params, handlers);
+  },
+
+  async cancelCandidateDownload(batchId: string, paperId: string): Promise<PaperCandidateBatch> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      `/api/chat/candidate-batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(paperId)}/cancel`,
+      {},
+    );
+    const batch = normalizePaperCandidateBatch(data);
+    if (!batch) throw new Error('候选批次响应无效');
+    return batch;
+  },
+
+  async confirmCandidateDownloads(batchId: string): Promise<PaperCandidateBatch> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      `/api/chat/candidate-batches/${encodeURIComponent(batchId)}/confirm`,
+      {},
+    );
+    const batch = normalizePaperCandidateBatch(data);
+    if (!batch) throw new Error('候选批次响应无效');
+    return batch;
+  },
+
+  async confirmAgentPlan(planId: string): Promise<Message> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      `/api/chat/plans/${encodeURIComponent(planId)}/confirm`,
+      {},
+    );
+    return normalizeMessage(data);
   },
 };
 
@@ -382,6 +634,30 @@ export const papersApi = {
     return normalizePaper(data);
   },
 
+  async getPaperTasks(paperId: string, limit = 15): Promise<Task[]> {
+    const { data } = await axiosInstance.get<{ items: Record<string, unknown>[] }>(
+      `/api/papers/${encodeURIComponent(paperId)}/tasks`,
+      { params: { limit } },
+    );
+    return (data.items || []).map((x) => normalizeTask(x));
+  },
+
+  async getPaperText(id: string): Promise<PaperText> {
+    const { data } = await axiosInstance.get<Record<string, unknown>>(
+      `/api/papers/${encodeURIComponent(id)}/text`,
+      { timeout: 60_000 },
+    );
+    return normalizePaperText(data);
+  },
+
+  async getPaperTranslation(id: string, target_lang = 'zh'): Promise<PaperTranslation> {
+    const { data } = await axiosInstance.get<Record<string, unknown>>(
+      `/api/papers/${encodeURIComponent(id)}/translation`,
+      { params: { target_lang } },
+    );
+    return normalizePaperTranslation(data);
+  },
+
   async updatePaperStatus(
     id: string,
     status: PaperStatus,
@@ -400,6 +676,74 @@ export const papersApi = {
     );
     return data;
   },
+
+  async importPapers(files: File[]): Promise<Paper[]> {
+    const form = new FormData();
+    files.forEach((file) => form.append('files', file));
+    const { data } = await axiosInstance.post<{ items: Record<string, unknown>[] }>(
+      '/api/papers/import',
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' } },
+    );
+    return (data.items || []).map((x) => normalizePaper(x));
+  },
+
+  async fixStuckPapers(): Promise<{ triggered: number; paper_ids: string[] }> {
+    const { data } = await axiosInstance.post<{ triggered: number; paper_ids: string[] }>(
+      '/api/papers/admin/fix-stuck',
+      {},
+    );
+    return data;
+  },
+
+  async triggerPreprocess(paper_id: string): Promise<TaskCreateResponse> {
+    const { data } = await axiosInstance.post<TaskCreateResponse>('/api/tasks/preprocess', {
+      paper_id,
+    });
+    return data;
+  },
+};
+
+export const translateApi = {
+  async translateSelection(params: {
+    text: string;
+    source_lang?: string;
+    target_lang?: string;
+    mode?: TranslateMode;
+  }): Promise<TranslateSelectionResult> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      '/api/translate/selection',
+      {
+        text: params.text,
+        source_lang: params.source_lang ?? 'auto',
+        target_lang: params.target_lang ?? 'zh',
+        mode: params.mode ?? 'free',
+      },
+      { timeout: 60_000 },
+    );
+    return normalizeTranslateSelection(data);
+  },
+
+  async translateFullText(params: {
+    paper_id: string;
+    source_lang?: string;
+    target_lang?: string;
+    mode?: TranslateMode;
+    force?: boolean;
+  }): Promise<PaperTranslation> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      '/api/translate/full',
+      {
+        paper_id: params.paper_id,
+        source_lang: params.source_lang ?? 'auto',
+        target_lang: params.target_lang ?? 'zh',
+        mode: params.mode ?? 'free',
+        force: params.force ?? false,
+      },
+      { timeout: 180_000 },
+    );
+    return normalizePaperTranslation(data);
+  },
 };
 
 export const tasksApi = {
@@ -413,6 +757,34 @@ export const tasksApi = {
       { params },
     );
     return (data.items || []).map((x) => normalizeTask(x));
+  },
+
+  async triggerDownload(paper_id: string): Promise<TaskCreateResponse> {
+    const { data } = await axiosInstance.post<TaskCreateResponse>('/api/tasks/download', {
+      paper_id,
+    });
+    return data;
+  },
+
+  async triggerAnalyze(paper_id: string): Promise<TaskCreateResponse> {
+    const { data } = await axiosInstance.post<TaskCreateResponse>('/api/tasks/analyze', {
+      paper_id,
+    });
+    return data;
+  },
+
+  async triggerVectorize(paper_id: string): Promise<TaskCreateResponse> {
+    const { data } = await axiosInstance.post<TaskCreateResponse>(
+      `/api/tasks/vectorize/${encodeURIComponent(paper_id)}`,
+    );
+    return data;
+  },
+
+  async triggerPreprocess(paper_id: string): Promise<TaskCreateResponse> {
+    const { data } = await axiosInstance.post<TaskCreateResponse>('/api/tasks/preprocess', {
+      paper_id,
+    });
+    return data;
   },
 
   async createSearchTask(
@@ -432,6 +804,20 @@ export const tasksApi = {
       `/api/tasks/${id}`,
     );
     return normalizeTask(data);
+  },
+
+  async deleteTask(id: string): Promise<{ success: boolean }> {
+    const { data } = await axiosInstance.delete<{ success: boolean }>(
+      `/api/tasks/${encodeURIComponent(id)}`,
+    );
+    return data;
+  },
+
+  async retryTask(id: string): Promise<{ task_id: string; message: string }> {
+    const { data } = await axiosInstance.post<{ task_id: string; message: string }>(
+      `/api/tasks/${encodeURIComponent(id)}/retry`,
+    );
+    return data;
   },
 };
 
@@ -463,6 +849,41 @@ export const configApi = {
     return data;
   },
 
+  async getTranslationSettings(): Promise<TranslationSettings> {
+    const { data } = await axiosInstance.get<TranslationSettings>('/api/config/translation');
+    return data;
+  },
+
+  async updateTranslationSettings(payload: {
+    provider: FreeTranslateProvider;
+    libretranslate_base_url?: string;
+    libretranslate_api_key?: string;
+    baidu_app_id?: string;
+    baidu_secret_key?: string;
+  }): Promise<{ success: boolean; message: string }> {
+    const { data } = await axiosInstance.post<{ success: boolean; message: string }>(
+      '/api/config/translation/update',
+      payload,
+    );
+    return data;
+  },
+
+  async testTranslation(provider?: FreeTranslateProvider): Promise<{
+    success: boolean;
+    translated_text?: string;
+    error?: string;
+  }> {
+    const { data } = await axiosInstance.post<{
+      success: boolean;
+      translated_text?: string;
+      error?: string;
+    }>('/api/config/translation/test', {
+      text: 'Hello world',
+      provider: provider ?? undefined,
+    });
+    return data;
+  },
+
   async testProvider(
     provider_type: 'llm' | 'embed' | 'rerank',
   ): Promise<{ success: boolean; latency_ms: number; error?: string }> {
@@ -471,6 +892,14 @@ export const configApi = {
       latency_ms: number;
       error?: string;
     }>('/api/config/test', { provider_type });
+    return data;
+  },
+
+  async getReadiness(): Promise<ReadinessResponse> {
+    const { data } = await axiosInstance.get<ReadinessResponse>(
+      '/api/config/readiness',
+      { timeout: 120_000 },
+    );
     return data;
   },
 };

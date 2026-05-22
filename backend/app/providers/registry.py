@@ -5,6 +5,8 @@ from functools import lru_cache
 from app.config import get_settings, resolve_embed_api_base, resolve_llm_api_base
 from app.providers.base import BaseEmbedProvider, BaseLLMProvider, BaseRerankProvider
 from app.providers.cohere_rerank import CohereRerankProvider
+from app.providers.http_rerank import HttpJsonRerankProvider
+from app.providers.ollama_rerank import OllamaRerankProvider, normalize_ollama_host
 from app.providers.openai_compat import OpenAICompatEmbedProvider, OpenAICompatLLMProvider
 
 
@@ -50,18 +52,73 @@ def get_embed_provider() -> BaseEmbedProvider:
     )
 
 
+def _rerank_api_key(s) -> str:
+    return (s.RERANK_API_KEY or "").strip()
+
+
+def _siliconflow_rerank_base(s) -> str:
+    u = (s.RERANK_BASE_URL or "").strip().rstrip("/")
+    return u or "https://api.siliconflow.cn/v1"
+
+
+def _ollama_rerank_host(s) -> str:
+    u = (s.RERANK_BASE_URL or "").strip()
+    return normalize_ollama_host(u) if u else normalize_ollama_host("http://localhost:11434")
+
+
 @lru_cache
 def get_rerank_provider() -> BaseRerankProvider:
     s = get_settings()
-    if s.RERANK_PROVIDER == "none":
+    p = (s.RERANK_PROVIDER or "none").strip().lower()
+    key = _rerank_api_key(s)
+    model = (s.RERANK_MODEL or "").strip()
+
+    if p == "none":
         return NoOpRerankProvider()
-    if s.RERANK_PROVIDER == "local":
+    if p == "local":
         return LocalPassthroughRerankProvider()
-    if s.RERANK_PROVIDER == "cohere":
-        key = s.RERANK_API_KEY
+    if p == "cohere":
         if not key:
             raise ValueError("RERANK_PROVIDER=cohere 时必须设置 RERANK_API_KEY")
-        return CohereRerankProvider(api_key=key, model=s.RERANK_MODEL or "rerank-multilingual-v3.0")
+        return CohereRerankProvider(api_key=key, model=model or "rerank-multilingual-v3.0")
+    if p == "jina":
+        if not key:
+            raise ValueError("RERANK_PROVIDER=jina 时必须设置 RERANK_API_KEY")
+        return HttpJsonRerankProvider(
+            base_url="https://api.jina.ai/v1",
+            api_key=key,
+            model=model or "jina-reranker-v2-base-multilingual",
+        )
+    if p == "voyageai":
+        if not key:
+            raise ValueError("RERANK_PROVIDER=voyageai 时必须设置 RERANK_API_KEY")
+        return HttpJsonRerankProvider(
+            base_url="https://api.voyageai.com/v1",
+            api_key=key,
+            model=model or "rerank-2",
+        )
+    if p == "siliconflow":
+        if not key:
+            raise ValueError("RERANK_PROVIDER=siliconflow 时必须设置 RERANK_API_KEY")
+        return HttpJsonRerankProvider(
+            base_url=_siliconflow_rerank_base(s),
+            api_key=key,
+            model=model or "BAAI/bge-reranker-v2-m3",
+        )
+    if p == "ollama":
+        return OllamaRerankProvider(
+            base_url=_ollama_rerank_host(s),
+            model=model or "llama3",
+        )
+    if p == "custom":
+        base = (s.RERANK_BASE_URL or "").strip().rstrip("/")
+        if not base:
+            raise ValueError("RERANK_PROVIDER=custom 时必须设置 RERANK_BASE_URL")
+        return HttpJsonRerankProvider(
+            base_url=base,
+            api_key=key or None,
+            model=model or "rerank",
+        )
     raise ValueError(f"未知 RERANK_PROVIDER: {s.RERANK_PROVIDER}")
 
 

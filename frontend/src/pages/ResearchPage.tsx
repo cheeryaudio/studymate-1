@@ -1,8 +1,10 @@
 // 研究助手独立页：切入点 / 文献库概览 / 实验设计（SSE 流式）。
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import { StreamOutput } from '../components/StreamOutput';
-import { researchApi } from '../api/client';
+import { papersApi, researchApi } from '../api/client';
+import type { Paper } from '../types';
 
 type CardStream = {
   visible: boolean;
@@ -87,8 +89,12 @@ const BTN_GHOST: React.CSSProperties = {
 };
 
 export function ResearchPage() {
+  const navigate = useNavigate();
   const [topic, setTopic] = useState('');
   const [angles, setAngles] = useState<CardStream>(() => emptyCard());
+  const [readerPapers, setReaderPapers] = useState<Paper[]>([]);
+  const [readerPaperId, setReaderPaperId] = useState('');
+  const [readerLoading, setReaderLoading] = useState(false);
 
   const [focus, setFocus] = useState('');
   const [lib, setLib] = useState<CardStream>(() => emptyCard());
@@ -104,6 +110,21 @@ export function ResearchPage() {
   const buf1 = useRef('');
   const buf2 = useRef('');
   const buf3 = useRef('');
+
+  useEffect(() => {
+    setReaderLoading(true);
+    papersApi
+      .getPapers({ page: 1, page_size: 100 })
+      .then((res) => {
+        const readable = res.items.filter((p) => !!(p.local_path && String(p.local_path).trim()));
+        setReaderPapers(readable);
+        setReaderPaperId((prev) => prev || readable[0]?.id || '');
+      })
+      .catch(() => {
+        /* axios 拦截器已提示 */
+      })
+      .finally(() => setReaderLoading(false));
+  }, []);
 
   const runAngles = () => {
     const t = topic.trim();
@@ -216,9 +237,51 @@ export function ResearchPage() {
   return (
     <div style={VAR_WRAPPER as React.CSSProperties}>
       <h1 style={{ fontSize: 20, fontWeight: 700, marginBottom: 20, color: '#e2e8f0' }}>
-        🧪 研究助手
+        研究助手
       </h1>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <section style={CARD}>
+          <div style={CARD_TITLE}>文献阅读与翻译</div>
+          <p style={{ margin: '0 0 12px', color: '#94a3b8', fontSize: 13, lineHeight: 1.6 }}>
+            选择文献进入 PDF 原文阅读器，支持在原文上划词翻译和全文翻译保存。
+          </p>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              value={readerPaperId}
+              onChange={(e) => setReaderPaperId(e.target.value)}
+              disabled={readerLoading || readerPapers.length === 0}
+              style={{
+                ...INPUT,
+                marginBottom: 0,
+                flex: '1 1 320px',
+                minWidth: 260,
+              }}
+            >
+              {readerPapers.length === 0 ? (
+                <option value="">{readerLoading ? '加载文献中...' : '暂无可阅读 PDF 文献'}</option>
+              ) : (
+                readerPapers.map((paper) => (
+                  <option key={paper.id} value={paper.id}>
+                    {paper.title || '(无标题)'}
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              style={{
+                ...BTN_PRIMARY,
+                opacity: readerPaperId ? 1 : 0.55,
+                cursor: readerPaperId ? 'pointer' : 'not-allowed',
+              }}
+              disabled={!readerPaperId}
+              onClick={() => navigate(`/papers/${encodeURIComponent(readerPaperId)}/read`)}
+            >
+              打开阅读器
+            </button>
+          </div>
+        </section>
+
         <section style={CARD}>
           <div style={CARD_TITLE}>研究切入点建议</div>
           <input

@@ -10,6 +10,7 @@ from urllib.parse import quote
 import httpx
 
 from app.agents.base import BaseAgent
+from app.config import get_settings
 
 _ATOM = "{http://www.w3.org/2005/Atom}"
 
@@ -19,7 +20,7 @@ class SearchAgent(BaseAgent):
 
     async def run(self, input: dict) -> dict:
         query = str(input["query"])
-        sources = input.get("sources") or ["arxiv"]
+        sources = input.get("sources") or ["arxiv", "pubmed"]
         max_results = int(input.get("max_results", 10))
 
         jobs: list[asyncio.Task[Any]] = []
@@ -59,9 +60,10 @@ class SearchAgent(BaseAgent):
         )
         out: list[dict[str, Any]] = []
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
                 r = await client.get(url)
                 r.raise_for_status()
+                self.log(f"arXiv HTTP {r.status_code}, 内容长度 {len(r.text)}")
                 root = ET.fromstring(r.text)
         except Exception as e:
             self.log(f"arXiv 检索失败: {e}")
@@ -109,9 +111,17 @@ class SearchAgent(BaseAgent):
             "fields": "title,authors,abstract,externalIds,url,year",
         }
         out: list[dict[str, Any]] = []
+        settings = get_settings()
+        api_key = (settings.SEMANTIC_SCHOLAR_API_KEY or "").strip()
+        headers: dict[str, str] = {}
+        if api_key:
+            headers["x-api-key"] = api_key
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                r = await client.get(url, params=params)
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                r = await client.get(url, params=params, headers=headers)
+                if r.status_code == 429:
+                    self.log("Semantic Scholar 限速(429)，跳过")
+                    return out
                 if r.status_code != 200:
                     self.log(f"Semantic Scholar HTTP {r.status_code}")
                     return out

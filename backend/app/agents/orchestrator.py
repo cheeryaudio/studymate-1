@@ -18,6 +18,11 @@ from app.agents.vectorize_agent import VectorizeAgent
 from app.database import AsyncSessionLocal
 from app.models.paper import Paper, PaperSource, PaperStatus
 from app.models.task import AgentTask, TaskStatus, TaskType
+from app.rag.paper_identity import (
+    expanded_search_limit,
+    filter_new_paper_metas,
+    find_existing_paper,
+)
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -60,6 +65,13 @@ class Orchestrator:
     @staticmethod
     async def _run_paper_pipeline(db: AsyncSession, meta: dict[str, Any]) -> dict[str, Any]:
         """单篇：建 Paper → download → analyze → 按分数 pending_review / rejected。独立 session 内执行。"""
+        existing = await find_existing_paper(db, meta)
+        if existing is not None:
+            return {
+                "paper_id": existing.id,
+                "outcome": "skipped_existing",
+                "title": existing.title,
+            }
         paper = _paper_from_meta(meta)
         db.add(paper)
         await db.flush()
@@ -73,6 +85,7 @@ class Orchestrator:
                 "arxiv_id": paper.arxiv_id,
                 "url": paper.url,
                 "doi": paper.doi,
+                "source": paper.source.value if paper.source else str(meta.get("source") or "arxiv"),
             },
             related_paper_id=pid,
         )
@@ -150,11 +163,26 @@ class Orchestrator:
 
         try:
             sa = SearchAgent(self.db)
-            payload = {"query": query, "sources": sources, "max_results": max_results}
+            payload = {
+                "query": query,
+                "sources": sources,
+                "max_results": expanded_search_limit(max_results),
+            }
             st = await sa.create_task("search", payload, None)
             search_out = await sa.execute(st)
-            papers: list[dict[str, Any]] = list(search_out.get("papers") or [])
+            raw_papers: list[dict[str, Any]] = list(search_out.get("papers") or [])
+            papers, skipped_existing = await filter_new_paper_metas(
+                self.db,
+                raw_papers,
+                limit=max_results,
+            )
+            source_counts: dict[str, int] = {}
+            for p in papers:
+                src = str(p.get("source") or "unknown")
+                source_counts[src] = source_counts.get(src, 0) + 1
+            stats["source_counts"] = source_counts
             stats["found"] = len(papers)
+            stats["skipped_existing"] = len(skipped_existing)
 
             sem = asyncio.Semaphore(8)
 
@@ -173,7 +201,12 @@ class Orchestrator:
                 for r in results
                 if isinstance(r, dict)
                 and r.get("outcome")
-                not in ("rejected_download", "rejected_analyze")
+                not in ("rejected_download", "rejected_analyze", "skipped_existing")
+            )
+            stats["skipped_existing"] = int(stats.get("skipped_existing") or 0) + sum(
+                1
+                for r in results
+                if isinstance(r, dict) and r.get("outcome") == "skipped_existing"
             )
             stats["pending_review"] = sum(
                 1 for r in results if isinstance(r, dict) and r.get("outcome") == "pending_review"
@@ -191,7 +224,7 @@ class Orchestrator:
                 p2 = await self.db.get(AgentTask, api_task_id)
                 if p2:
                     p2.status = TaskStatus.success
-                    p2.output_data = {**search_out, **stats}
+                    p2.output_data = {**search_out, "papers": papers, **stats}
                     p2.finished_at = datetime.now(timezone.utc)
                     await self.db.commit()
 

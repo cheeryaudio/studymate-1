@@ -20,6 +20,7 @@ class TaskType(str, enum.Enum):
     analyze = "analyze"
     preprocess = "preprocess"
     vectorize = "vectorize"
+    graph = "graph"
 
 
 class TaskStatus(str, enum.Enum):

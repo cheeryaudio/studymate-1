@@ -46,8 +46,10 @@ from app.models.task import AgentTask, TaskStatus
 from app.providers import ProviderError, get_embed_provider, get_llm_provider, get_rerank_provider
 
 from app.provider_table import EMBED_PROVIDERS, LLM_PROVIDERS
+from app.providers.ollama_rerank import normalize_ollama_host
 from app.providers.registry import clear_provider_caches
 
+from app.providers.translation import translate_with_free_provider
 from app.schemas.config import (
 
     ConfigTestBody,
@@ -71,6 +73,18 @@ from app.schemas.config import (
     SystemStatsTasksBlock,
 
     SystemStatsVectorBlock,
+
+    TranslationSettingsOut,
+
+    TranslationSettingsUpdateBody,
+
+    TranslationTestBody,
+
+    TranslationTestResponse,
+
+    ReadinessCheckItem,
+
+    ReadinessResponse,
 
 )
 
@@ -154,6 +168,25 @@ def _mask_key(key: Optional[str]) -> Optional[str]:
 
 
 
+def _default_rerank_model(provider: str) -> str:
+    p = provider.strip().lower()
+    if p == "none":
+        return ""
+    if p == "cohere":
+        return "rerank-multilingual-v3.0"
+    if p == "jina":
+        return "jina-reranker-v2-base-multilingual"
+    if p == "voyageai":
+        return "rerank-2"
+    if p == "siliconflow":
+        return "BAAI/bge-reranker-v2-m3"
+    if p == "ollama":
+        return "llama3"
+    if p == "custom":
+        return ""
+    return "rerank-multilingual-v3.0"
+
+
 def _env_updates_for(body: ProviderUpdateBody) -> dict[str, str]:
 
     p = body.provider.strip().lower()
@@ -200,11 +233,27 @@ def _env_updates_for(body: ProviderUpdateBody) -> dict[str, str]:
 
     if body.provider_type == "rerank":
 
+        m = body.model.strip()
+
+        if p == "none":
+
+            m_out = ""
+
+        elif not m:
+
+            m_out = _default_rerank_model(p)
+
+        else:
+
+            m_out = m
+
         out = {
 
             "RERANK_PROVIDER": p,
 
-            "RERANK_MODEL": body.model.strip() or "rerank-multilingual-v3.0",
+            "RERANK_MODEL": m_out,
+
+            "RERANK_BASE_URL": body.base_url.strip(),
 
         }
 
@@ -312,15 +361,39 @@ def _validate_provider_update(body: ProviderUpdateBody) -> None:
 
     if body.provider_type == "rerank":
 
-        allowed = {"cohere", "none", "local"}
+        allowed = {
 
-        if body.provider.strip().lower() not in allowed:
+            "none",
+
+            "cohere",
+
+            "jina",
+
+            "voyageai",
+
+            "siliconflow",
+
+            "ollama",
+
+            "custom",
+
+            "local",
+
+        }
+
+        pr = body.provider.strip().lower()
+
+        if pr not in allowed:
 
             raise HTTPException(
 
                 400, detail=f"Rerank 供应商须为: {', '.join(sorted(allowed))}"
 
             )
+
+        if pr == "custom" and not body.base_url.strip():
+
+            raise HTTPException(400, detail="Rerank 自定义供应商必须填写 Base URL")
 
         return
 
@@ -392,15 +465,59 @@ async def get_providers() -> ProvidersResponse:
 
     rr_key = bool(s.RERANK_API_KEY and str(s.RERANK_API_KEY).strip())
 
+    rr_prov = (s.RERANK_PROVIDER or "none").strip().lower()
+
     rerank_model_display = (
 
-        s.RERANK_MODEL
+        ""
 
-        if s.RERANK_PROVIDER == "cohere"
+        if rr_prov == "none"
 
-        else ("local" if s.RERANK_PROVIDER == "local" else "none")
+        else (s.RERANK_MODEL or _default_rerank_model(rr_prov) or "—")
 
     )
+
+    if rr_prov == "none":
+
+        rr_base = None
+
+    elif rr_prov == "cohere":
+
+        rr_base = "https://api.cohere.ai/v1"
+
+    elif rr_prov == "jina":
+
+        rr_base = "https://api.jina.ai/v1"
+
+    elif rr_prov == "voyageai":
+
+        rr_base = "https://api.voyageai.com/v1"
+
+    elif rr_prov == "siliconflow":
+
+        rr_base = (s.RERANK_BASE_URL or "").strip() or "https://api.siliconflow.cn/v1"
+
+    elif rr_prov == "ollama":
+
+        rr_base = normalize_ollama_host(
+
+            (s.RERANK_BASE_URL or "").strip() or "http://localhost:11434"
+
+        )
+
+    elif rr_prov == "custom":
+
+        rr_base = (s.RERANK_BASE_URL or "").strip() or None
+
+    elif rr_prov == "local":
+
+        rr_base = (s.RERANK_BASE_URL or "").strip() or None
+
+    else:
+
+        rr_base = (s.RERANK_BASE_URL or "").strip() or None
+
+    rr_key_display = rr_key or rr_prov in ("none", "ollama", "local")
 
     return ProvidersResponse(
 
@@ -446,13 +563,13 @@ async def get_providers() -> ProvidersResponse:
 
             model=str(rerank_model_display),
 
-            base_url="https://api.cohere.ai" if s.RERANK_PROVIDER == "cohere" else None,
+            base_url=rr_base,
 
-            key_configured=rr_key,
+            key_configured=rr_key_display,
 
             api_key_preview=_mask_key(s.RERANK_API_KEY),
 
-            effective_api_base=None,
+            effective_api_base=rr_base if rr_prov not in ("none", "local") else None,
 
             connection_mode="official_api",
 
@@ -503,7 +620,76 @@ async def update_providers(body: ProviderUpdateBody) -> ProviderUpdateResponse:
     return ProviderUpdateResponse()
 
 
+def _translation_settings_out() -> TranslationSettingsOut:
+    s = get_settings()
+    prov = (s.FREE_TRANSLATE_PROVIDER or "bing").strip().lower()
+    if prov not in {"google", "bing", "baidu", "libretranslate"}:
+        prov = "bing"
+    return TranslationSettingsOut(
+        provider=prov,  # type: ignore[arg-type]
+        libretranslate_base_url=(s.FREE_TRANSLATE_BASE_URL or "").strip()
+        or "https://libretranslate.com",
+        libretranslate_api_key_configured=bool(
+            (s.FREE_TRANSLATE_API_KEY or "").strip()
+        ),
+        libretranslate_api_key_preview=_mask_key(s.FREE_TRANSLATE_API_KEY),
+        baidu_app_id_configured=bool((s.BAIDU_FANYI_APP_ID or "").strip()),
+        baidu_app_id_preview=_mask_key(s.BAIDU_FANYI_APP_ID),
+        baidu_secret_configured=bool((s.BAIDU_FANYI_SECRET_KEY or "").strip()),
+    )
 
+
+@router.get("/translation", response_model=TranslationSettingsOut)
+async def get_translation_settings() -> TranslationSettingsOut:
+    """返回免费翻译引擎与 LibreTranslate / 百度官方 API 配置。"""
+    return _translation_settings_out()
+
+
+@router.post("/translation/update", response_model=ProviderUpdateResponse)
+async def update_translation_settings(
+    body: TranslationSettingsUpdateBody,
+) -> ProviderUpdateResponse:
+    prov = body.provider.strip().lower()
+    if prov not in {"google", "bing", "baidu", "libretranslate"}:
+        raise HTTPException(
+            status_code=400,
+            detail="provider 须为 google、bing、baidu 或 libretranslate",
+        )
+    updates: dict[str, str] = {
+        "FREE_TRANSLATE_PROVIDER": prov,
+        "FREE_TRANSLATE_BASE_URL": (body.libretranslate_base_url or "").strip()
+        or "https://libretranslate.com",
+    }
+    if body.libretranslate_api_key.strip():
+        updates["FREE_TRANSLATE_API_KEY"] = body.libretranslate_api_key.strip()
+    if body.baidu_app_id.strip():
+        updates["BAIDU_FANYI_APP_ID"] = body.baidu_app_id.strip()
+    if body.baidu_secret_key.strip():
+        updates["BAIDU_FANYI_SECRET_KEY"] = body.baidu_secret_key.strip()
+    try:
+        merge_env_updates(_ENV_PATH, updates)
+        reload_settings()
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"写入 .env 失败: {e}") from e
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"配置格式无效: {e}") from e
+    return ProviderUpdateResponse(message="翻译配置已更新")
+
+
+@router.post("/translation/test", response_model=TranslationTestResponse)
+async def test_translation_settings(body: TranslationTestBody) -> TranslationTestResponse:
+    text = (body.text or "Hello world").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="测试文本不能为空")
+    try:
+        translated = await translate_with_free_provider(
+            text,
+            target_lang="zh",
+            provider=body.provider,  # type: ignore[arg-type]
+        )
+        return TranslationTestResponse(success=True, translated_text=translated)
+    except Exception as e:
+        return TranslationTestResponse(success=False, error=str(e))
 
 
 @router.get("/stats", response_model=SystemStatsResponse)
@@ -865,5 +1051,112 @@ async def test_provider(body: ConfigTestBody) -> ConfigTestResponse:
             )
 
         return ConfigTestResponse(success=False, latency_ms=_latency(), error=str(e))
+
+
+@router.get("/readiness", response_model=ReadinessResponse)
+async def get_readiness(session: AsyncSession = Depends(get_db)) -> ReadinessResponse:
+    """一键检测数据库、Qdrant、LLM、Embedding 及可选 Rerank/翻译。"""
+    checks: list[ReadinessCheckItem] = []
+
+    t0 = time.perf_counter()
+    try:
+        n = int(await session.scalar(select(func.count()).select_from(Paper)) or 0)
+        checks.append(
+            ReadinessCheckItem(
+                id="database",
+                label="数据库",
+                ok=True,
+                detail=f"可读写，当前文献 {n} 篇",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        )
+    except Exception as e:
+        checks.append(
+            ReadinessCheckItem(
+                id="database",
+                label="数据库",
+                ok=False,
+                detail=str(e),
+            )
+        )
+
+    s = get_settings()
+    v_ok = False
+    v_detail = ""
+    t1 = time.perf_counter()
+    try:
+        from qdrant_client import AsyncQdrantClient
+
+        client = AsyncQdrantClient(url=s.QDRANT_URL, timeout=5.0)
+        try:
+            await client.get_collections()
+            v_ok = True
+            v_detail = f"已连接 {s.QDRANT_URL}，集合 {s.QDRANT_COLLECTION}"
+        finally:
+            await client.close()
+    except Exception as e:
+        v_detail = str(e)
+    checks.append(
+        ReadinessCheckItem(
+            id="qdrant",
+            label="向量库 Qdrant",
+            ok=v_ok,
+            detail=v_detail,
+            latency_ms=int((time.perf_counter() - t1) * 1000),
+        )
+    )
+
+    for ptype, label in (("llm", "LLM"), ("embed", "Embedding")):
+        r = await test_provider(ConfigTestBody(provider_type=ptype))  # type: ignore[arg-type]
+        checks.append(
+            ReadinessCheckItem(
+                id=ptype,
+                label=label,
+                ok=r.success,
+                detail=r.error,
+                latency_ms=r.latency_ms,
+            )
+        )
+
+    rr_provider = (s.RERANK_PROVIDER or "none").strip().lower()
+    if rr_provider and rr_provider != "none":
+        r = await test_provider(ConfigTestBody(provider_type="rerank"))
+        checks.append(
+            ReadinessCheckItem(
+                id="rerank",
+                label="Rerank",
+                ok=r.success,
+                required=False,
+                detail=r.error,
+                latency_ms=r.latency_ms,
+            )
+        )
+
+    t2 = time.perf_counter()
+    try:
+        translated = await translate_with_free_provider("Hello", target_lang="zh")
+        checks.append(
+            ReadinessCheckItem(
+                id="translation",
+                label="划词/免费翻译",
+                ok=bool(translated.strip()),
+                required=False,
+                detail=f"引擎 {s.FREE_TRANSLATE_PROVIDER}",
+                latency_ms=int((time.perf_counter() - t2) * 1000),
+            )
+        )
+    except Exception as e:
+        checks.append(
+            ReadinessCheckItem(
+                id="translation",
+                label="划词/免费翻译",
+                ok=False,
+                required=False,
+                detail=str(e),
+            )
+        )
+
+    ready = all(c.ok for c in checks if c.required)
+    return ReadinessResponse(ready=ready, checks=checks)
 
 

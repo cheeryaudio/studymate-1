@@ -28,12 +28,61 @@ export interface Paper {
   updated_at: string;
 }
 
+export type TranslateMode = 'free' | 'llm';
+
+export type FreeTranslateProvider = 'google' | 'bing' | 'baidu' | 'libretranslate';
+
+export interface TranslationSettings {
+  provider: FreeTranslateProvider;
+  libretranslate_base_url: string;
+  libretranslate_api_key_configured: boolean;
+  libretranslate_api_key_preview?: string;
+  baidu_app_id_configured: boolean;
+  baidu_app_id_preview?: string;
+  baidu_secret_configured: boolean;
+}
+
+export interface PaperText {
+  paper_id: string;
+  title: string;
+  content: string;
+  char_count: number;
+  has_references_truncated: boolean;
+}
+
+export interface PaperTranslation {
+  paper_id: string;
+  status: 'pending' | 'running' | 'done' | 'failed';
+  source_lang: string;
+  target_lang: string;
+  mode: TranslateMode;
+  content?: string;
+  char_count?: number;
+  error_message?: string;
+  updated_at?: string;
+}
+
+export interface TranslateSelectionResult {
+  source_text: string;
+  translated_text: string;
+  source_lang: string;
+  target_lang: string;
+  mode: TranslateMode;
+}
+
 export interface Task {
   id: string;
-  task_type: 'search' | 'download' | 'analyze' | 'preprocess' | 'vectorize';
+  task_type: 'search' | 'download' | 'analyze' | 'preprocess' | 'vectorize' | 'graph';
   status: 'pending' | 'running' | 'success' | 'failed';
   input_data?: Record<string, unknown>;
-  output_data?: Record<string, unknown>;
+  output_data?: {
+    download?: {
+      phase?: string;
+      downloaded_bytes?: number;
+      total_bytes?: number | null;
+      percent?: number | null;
+    };
+  } & Record<string, unknown>;
   error_message?: string;
   related_paper_id?: string;
   created_at: string;
@@ -45,6 +94,91 @@ export interface SearchResult {
   paper_id: string;
   text: string;
   score: number;
+  title?: string;
+}
+
+/** 对话 RAG 检索状态（SSE rag_meta） */
+export interface ToolRouteInfo {
+  tool: string;
+  method: 'llm' | 'keyword' | 'keyword_fallback' | string;
+  reason?: string;
+  confidence?: number;
+}
+
+/** 预设技能匹配（SSE skill_match） */
+export interface SkillMatchInfo {
+  skill_id: string;
+  name: string;
+  description?: string;
+  mode: 'playbook' | 'guide' | string;
+  matched_triggers?: string[];
+  steps?: string[];
+}
+
+export interface RagMeta {
+  hits: number;
+  vectorized_papers: number;
+  total_papers: number;
+  used_fallback: boolean;
+  embed_ok?: boolean;
+  search_ok?: boolean;
+  rerank_ok?: boolean;
+  hint: string;
+  error?: string;
+}
+
+export interface PaperCandidate {
+  id: string;
+  paper_id: string;
+  status: 'pending' | 'cancelled' | 'queued';
+  task_id?: string;
+  title: string;
+  authors: string[];
+  abstract?: string;
+  doi?: string;
+  arxiv_id?: string;
+  url?: string;
+  source?: string;
+  relevance_score?: number;
+}
+
+export interface PaperCandidateBatch {
+  id: string;
+  conversation_id: string;
+  assistant_message_id: string;
+  query: string;
+  status: 'pending' | 'queued' | 'empty';
+  candidates: PaperCandidate[];
+}
+
+export type AgentMode = 'ask' | 'plan' | 'agent';
+
+export interface AgentTodoItem {
+  id: string;
+  title: string;
+  detail?: string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  tool_name?: string;
+  requires_confirmation: boolean;
+}
+
+export interface AgentPlan {
+  id: string;
+  conversation_id: string;
+  assistant_message_id: string;
+  mode: 'plan';
+  goal: string;
+  status: 'pending' | 'approved' | 'completed' | 'failed';
+  steps: AgentTodoItem[];
+}
+
+export interface AgentEvent {
+  id: string;
+  event_type: 'tool_call' | 'tool_result' | 'confirmation_required';
+  title: string;
+  status: 'pending' | 'running' | 'success' | 'failed';
+  payload: Record<string, unknown>;
+  created_at?: string;
 }
 
 export interface Message {
@@ -55,6 +189,9 @@ export interface Message {
   created_at: string;
   /** 仅来自流式 chat 的文献引用，历史接口无此字段 */
   sources?: SearchResult[];
+  candidate_batch?: PaperCandidateBatch;
+  agent_plan?: AgentPlan;
+  agent_events?: AgentEvent[];
 }
 
 export interface ResearchAngle {
@@ -65,8 +202,18 @@ export interface ResearchAngle {
 }
 
 export interface SSEEvent {
-  type: 'token' | 'done' | 'error' | 'sources';
-  content: string | SearchResult[];
+  type:
+    | 'token'
+    | 'done'
+    | 'error'
+    | 'sources'
+    | 'paper_candidates'
+    | 'agent_plan'
+    | 'todo_update'
+    | 'tool_call'
+    | 'tool_result'
+    | 'confirmation_required';
+  content: string | SearchResult[] | PaperCandidateBatch | AgentPlan | AgentEvent;
 }
 
 export interface Conversation {
@@ -77,7 +224,7 @@ export interface Conversation {
   updated_at: string;
 }
 
-export type ChatMode = 'chat' | 'search' | 'analyze' | 'research';
+export type ChatMode = AgentMode;
 
 export interface PaginatedResponse<T> {
   items: T[];
@@ -131,3 +278,19 @@ export interface SystemStats {
     total: number;
   };
 }
+
+export interface ReadinessCheckItem {
+  id: string;
+  label: string;
+  ok: boolean;
+  required?: boolean;
+  detail?: string | null;
+  latency_ms?: number | null;
+}
+
+export interface ReadinessResponse {
+  ready: boolean;
+  checks: ReadinessCheckItem[];
+}
+
+export type { EntityDetail, GraphData, GraphEntityType, GraphLink, GraphNode } from './graph';

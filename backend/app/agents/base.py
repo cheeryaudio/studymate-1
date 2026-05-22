@@ -31,7 +31,8 @@ class BaseAgent(ABC):
         task.error_message = None
         await self.db.commit()
         try:
-            payload = task.input_data or {}
+            payload = dict(task.input_data or {})
+            payload["_task_id"] = task.id
             result = await self.run(payload)
             task.status = TaskStatus.success
             task.output_data = result

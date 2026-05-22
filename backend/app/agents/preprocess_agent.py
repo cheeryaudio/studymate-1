@@ -2,55 +2,15 @@
 from __future__ import annotations
 
 import json
-import re
+from datetime import datetime, timezone
 from pathlib import Path
 
-from pypdf import PdfReader
 from sqlalchemy import select
 
 from app.agents.base import BaseAgent
 from app.models.paper import Paper, PaperStatus
 from app.utils.file_manager import get_to_vectorize_path
-
-
-def _strip_urls_emails(text: str) -> str:
-    text = re.sub(r"https?://\S+", "", text)
-    text = re.sub(r"\S+@\S+\.\S+", "", text)
-    return text
-
-
-def _clean_page_text(raw: str) -> str:
-    lines = raw.splitlines()
-    while lines and len(lines[0].strip()) <= 5:
-        lines.pop(0)
-    while lines and len(lines[-1].strip()) <= 5:
-        lines.pop()
-    body = "\n".join(lines)
-    body = _strip_urls_emails(body)
-    return re.sub(r"\s+", " ", body).strip()
-
-
-def _sentence_chunks(text: str, chunk_size: int = 512, overlap: int = 64) -> list[str]:
-    if not text.strip():
-        return []
-    parts = re.split(r"(?<=[。！？.!?])\s+", text)
-    sents = [p.strip() for p in parts if p and p.strip()]
-    if not sents:
-        return [text[:chunk_size]]
-    out: list[str] = []
-    cur = ""
-    for s in sents:
-        if not cur:
-            cur = s
-        elif len(cur) + 1 + len(s) <= chunk_size:
-            cur = f"{cur} {s}"
-        else:
-            out.append(cur)
-            tail = cur[-overlap:] if len(cur) > overlap else cur
-            cur = f"{tail} {s}".strip()
-    if cur:
-        out.append(cur)
-    return out
+from app.utils.pdf_text import extract_pdf_text, sentence_chunks, write_body_cache
 
 
 class PreprocessAgent(BaseAgent):
@@ -69,20 +29,17 @@ class PreprocessAgent(BaseAgent):
         if not pdf_path.is_file():
             raise FileNotFoundError(str(pdf_path))
 
-        reader = PdfReader(str(pdf_path))
+        extracted = extract_pdf_text(pdf_path)
+        write_body_cache(paper_id, extracted)
         all_chunks: list[dict] = []
         cid = 0
-        for page_idx, page in enumerate(reader.pages):
-            raw = page.extract_text() or ""
-            cleaned = _clean_page_text(raw)
-            if not cleaned:
-                continue
-            for piece in _sentence_chunks(cleaned):
+        for page in extracted.pages:
+            for piece in sentence_chunks(page.text):
                 all_chunks.append(
                     {
                         "id": cid,
                         "text": piece,
-                        "page": page_idx + 1,
+                        "page": page.page,
                         "char_start": 0,
                     }
                 )
@@ -94,6 +51,7 @@ class PreprocessAgent(BaseAgent):
         out_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
         paper.status = PaperStatus.pending_vectorize
+        paper.updated_at = datetime.now(timezone.utc)
         await self.db.commit()
 
         return {"paper_id": paper_id, "chunks": len(all_chunks)}

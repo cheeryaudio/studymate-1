@@ -156,3 +156,45 @@ class SystemStatsResponse(BaseModel):
     conversations: SystemStatsConversationsBlock
 
 
+class TranslationSettingsOut(BaseModel):
+    provider: Literal["google", "bing", "baidu", "libretranslate"] = "bing"
+    libretranslate_base_url: str = "https://libretranslate.com"
+    libretranslate_api_key_configured: bool = False
+    libretranslate_api_key_preview: Optional[str] = None
+    baidu_app_id_configured: bool = False
+    baidu_app_id_preview: Optional[str] = None
+    baidu_secret_configured: bool = False
+
+
+class TranslationSettingsUpdateBody(BaseModel):
+    provider: Literal["google", "bing", "baidu", "libretranslate"] = "bing"
+    libretranslate_base_url: str = ""
+    libretranslate_api_key: str = ""
+    baidu_app_id: str = ""
+    baidu_secret_key: str = ""
+
+
+class TranslationTestBody(BaseModel):
+    provider: Optional[Literal["google", "bing", "baidu", "libretranslate"]] = None
+    text: str = "Hello world"
+
+
+class TranslationTestResponse(BaseModel):
+    success: bool
+    translated_text: Optional[str] = None
+    error: Optional[str] = None
+
+
+class ReadinessCheckItem(BaseModel):
+    id: str
+    label: str
+    ok: bool
+    required: bool = True
+    detail: Optional[str] = None
+    latency_ms: Optional[int] = None
+
+
+class ReadinessResponse(BaseModel):
+    ready: bool
+    checks: list[ReadinessCheckItem]
+

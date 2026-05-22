@@ -1,0 +1,51 @@
+/* pdf.js 文本层：透明文字叠在画布上，支持划词选中 */
+.pdf-js-viewer {
+  --pdf-selection: rgba(99, 102, 241, 0.35);
+}
+
+.pdf-js-viewer__pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 12px 32px;
+}
+
+.pdf-js-viewer__page {
+  position: relative;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+  background: #fff;
+}
+
+.pdf-js-viewer__page canvas {
+  display: block;
+  vertical-align: top;
+}
+
+.pdf-js-viewer .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+}
+
+.pdf-js-viewer .textLayer span,
+.pdf-js-viewer .textLayer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+
+.pdf-js-viewer .textLayer ::selection {
+  background: var(--pdf-selection);
+}
+
+.pdf-js-viewer .textLayer br::selection {
+  background: transparent;
+}

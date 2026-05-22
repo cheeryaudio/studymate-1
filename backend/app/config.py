@@ -60,12 +60,71 @@ class Settings(BaseSettings):
     EMBED_API_KEY: Optional[str] = None
     EMBED_MODEL: str = "text-embedding-3-small"
 
-    RERANK_PROVIDER: Literal["cohere", "local", "none"] = "none"
+    RERANK_PROVIDER: str = "none"
     RERANK_API_KEY: Optional[str] = None
     RERANK_MODEL: str = "rerank-multilingual-v3.0"
+    RERANK_BASE_URL: Optional[str] = None
+
+    FREE_TRANSLATE_PROVIDER: str = Field(
+        default="bing",
+        description="免费翻译默认引擎：google | bing | baidu | libretranslate",
+    )
+    FREE_TRANSLATE_BASE_URL: str = Field(
+        default="https://libretranslate.com",
+        description="LibreTranslate 兼容免费翻译接口根地址；可改为自建服务",
+    )
+    FREE_TRANSLATE_API_KEY: Optional[str] = None
+    BAIDU_FANYI_APP_ID: Optional[str] = None
+    BAIDU_FANYI_SECRET_KEY: Optional[str] = None
 
     QDRANT_URL: str = "http://localhost:6333"
     QDRANT_COLLECTION: str = "scholarmind_chunks"
+
+    CHAT_TOOL_ROUTER: str = Field(
+        default="hybrid",
+        description="对话工具路由：hybrid=LLM 选工具失败则关键词；llm=优先 LLM；keyword=仅关键词",
+    )
+    CHAT_USE_AGENT_LOOP: bool = Field(
+        default=True,
+        description="Ask/Agent 模式使用多步 Agent 循环（工具驱动整套系统）",
+    )
+    CHAT_AGENT_MAX_STEPS: int = Field(
+        default=8,
+        description="单次对话 Agent 最多工具调用轮数",
+    )
+    AGENT_DISPLAY_NAME: str = Field(
+        default="Allen",
+        description="对话 AI 显示名称；人格详见 app/agents/identity/identity.md",
+    )
+    CHAT_USE_SKILLS: bool = Field(
+        default=True,
+        description="启用 SKILL.md 预设技能（关键词匹配，减少 LLM 重复规划）",
+    )
+    CHAT_SKILL_PLAYBOOK: bool = Field(
+        default=True,
+        description="匹配到含 playbook 的技能时确定性执行工具链（不逐步问 LLM 选工具）",
+    )
+    CHAT_SKILL_MAX_PLAYBOOK_STEPS: int = Field(
+        default=8,
+        description="单条技能 playbook 最多执行的工具步数",
+    )
+    CHAT_USE_SKILLS: bool = Field(
+        default=True,
+        description="启用 SKILL.md 预设技能（关键词匹配，免 LLM 重规划）",
+    )
+    CHAT_SKILL_PLAYBOOK: bool = Field(
+        default=True,
+        description="技能匹配且含 playbook 时确定性执行工具链",
+    )
+    CHAT_SKILL_MAX_PLAYBOOK_STEPS: int = Field(
+        default=8,
+        description="单技能 playbook 最多执行工具步数",
+    )
+
+    SEMANTIC_SCHOLAR_API_KEY: str = Field(
+        default="",
+        description="可选，提升 Semantic Scholar 配额；申请：https://www.semanticscholar.org/product/api",
+    )
 
 
 OPENAI_COMPAT_DEFAULT_BASE = "https://api.openai.com/v1"

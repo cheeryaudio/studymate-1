@@ -3,11 +3,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ChatConversationHeader } from '../components/ChatConversationHeader';
 import { StreamOutput } from '../components/StreamOutput';
-import { useLayoutShell } from '../components/Layout';
-import { researchApi, tasksApi } from '../api/client';
 import { useChatStore } from '../stores/chatStore';
-import { usePapersStore } from '../stores/papersStore';
-import type { ChatMode, Conversation, Paper, SearchResult, Task } from '../types';
+import type {
+  AgentEvent,
+  AgentMode,
+  AgentPlan,
+  Conversation,
+  PaperCandidateBatch,
+  RagMeta,
+  SearchResult,
+  SkillMatchInfo,
+  ToolRouteInfo,
+} from '../types';
 import { renderMarkdown } from '../utils/renderMarkdown';
 
 const C = {
@@ -24,12 +31,111 @@ const C = {
   err: '#ef4444',
 };
 
-const PLACEHOLDERS: Record<ChatMode, string> = {
-  chat: '输入消息，Enter 发送，Shift+Enter 换行…',
-  search: '输入研究关键词，我来帮你找文献…',
-  analyze: '描述你想分析的文献或问题…',
-  research: '输入研究主题或假设，生成切入点建议…',
+const ASSISTANT_NAME = 'Allen';
+
+const MODE_META: Record<AgentMode, { label: string; desc: string; placeholder: string }> = {
+  ask: {
+    label: 'Ask',
+    desc: `${ASSISTANT_NAME}：科研馆员助手，自动选工具查库、入库、外搜、分析（多步）`,
+    placeholder: `跟 ${ASSISTANT_NAME} 说：库里有没有 attention 的论文？帮我把它们向量化…`,
+  },
+  plan: {
+    label: 'Plan',
+    desc: `${ASSISTANT_NAME} 先列计划，确认后再执行敏感步骤`,
+    placeholder: '描述目标，我先拆成 To-do 再等你确认…',
+  },
+  agent: {
+    label: 'Agent',
+    desc: `${ASSISTANT_NAME} 驱动整套系统：下载、分析、RAG、图谱、任务队列`,
+    placeholder: '用自然语言说你想做什么，例如：搜 3 篇 RL 论文下载并分析…',
+  },
 };
+
+const TOOL_LABELS: Record<string, string> = {
+  agent_loop: 'Agent 多步编排',
+  get_library_overview: '文献库概览',
+  list_papers: '列出文献',
+  search_local_library: '搜索本地库',
+  query_library_rag: 'RAG 语义检索',
+  search_external_papers: '外网检索候选',
+  confirm_pending_downloads: '确认下载',
+  queue_paper_download: '排队下载',
+  analyze_paper: '分析论文',
+  ingest_paper: '入库向量化',
+  list_tasks: '查看任务',
+  summarize_library: '总结文献库',
+  suggest_research_angles: '研究切入点',
+  extract_knowledge_graph: '知识图谱抽取',
+  run_fulltext_search_pipeline: '检索+流水线',
+  ask_rag: '检索本地文献库',
+  prepare_download_candidates: '外网检索候选论文',
+  general_chat: '一般对话',
+};
+
+function SkillMatchBanner({ skill }: { skill: SkillMatchInfo }) {
+  const modeLabel = skill.mode === 'playbook' ? '预设流程（免逐步规划）' : '技能指引';
+  const steps =
+    skill.steps?.length ? skill.steps.join(' → ') : null;
+  return (
+    <div
+      style={{
+        marginBottom: 8,
+        fontSize: 11,
+        color: C.muted,
+        lineHeight: 1.45,
+      }}
+    >
+      <span style={{ color: C.ok }}>{modeLabel}</span>
+      {' · '}
+      <span style={{ color: C.text }}>{skill.name}</span>
+      {steps ? <span style={{ display: 'block', marginTop: 2 }}>{steps}</span> : null}
+      {skill.description ? (
+        <span style={{ display: 'block', marginTop: 2 }}>{skill.description}</span>
+      ) : null}
+    </div>
+  );
+}
+
+function ToolRouteBanner({ route }: { route: ToolRouteInfo }) {
+  const label = TOOL_LABELS[route.tool] ?? route.tool;
+  const via = route.method === 'llm' ? 'LLM 路由' : '关键词回退';
+  return (
+    <div
+      style={{
+        marginBottom: 8,
+        fontSize: 11,
+        color: C.muted,
+        lineHeight: 1.45,
+      }}
+    >
+      <span style={{ color: C.accent }}>{via}</span>
+      {' → '}
+      <span style={{ color: C.text }}>{label}</span>
+      {route.reason ? <span style={{ display: 'block', marginTop: 2 }}>{route.reason}</span> : null}
+    </div>
+  );
+}
+
+function RagMetaBanner({ meta }: { meta: RagMeta }) {
+  const warn = meta.hits === 0 || meta.vectorized_papers === 0;
+  return (
+    <div
+      style={{
+        marginBottom: 10,
+        padding: '8px 10px',
+        borderRadius: 8,
+        fontSize: 12,
+        lineHeight: 1.5,
+        color: warn ? C.warn : C.muted,
+        background: warn ? 'rgba(245, 158, 11, 0.12)' : 'rgba(99, 102, 241, 0.1)',
+        border: `1px solid ${warn ? 'rgba(245, 158, 11, 0.35)' : 'rgba(99, 102, 241, 0.25)'}`,
+      }}
+    >
+      {meta.hint}
+      {meta.error ? <div style={{ marginTop: 4, color: C.err }}>{meta.error}</div> : null}
+    </div>
+  );
+}
 
 function SourcesBlock({ sources }: { sources: SearchResult[] }) {
   const [open, setOpen] = useState(false);
@@ -50,7 +156,7 @@ function SourcesBlock({ sources }: { sources: SearchResult[] }) {
           gap: 6,
         }}
       >
-        📎 引用来源 ({sources.length}) {open ? '▼' : '▶'}
+        引用来源 ({sources.length}) {open ? '收起' : '展开'}
       </button>
       {open ? (
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -66,7 +172,10 @@ function SourcesBlock({ sources }: { sources: SearchResult[] }) {
                   }}
                 />
               </div>
-              <div style={{ fontSize: 12, color: C.muted }}>{s.text.slice(0, 80)}{s.text.length > 80 ? '…' : ''}</div>
+              {s.title ? (
+                <div style={{ fontSize: 13, color: C.text, fontWeight: 600, marginBottom: 4 }}>{s.title}</div>
+              ) : null}
+              <div style={{ fontSize: 12, color: C.muted }}>{s.text.slice(0, 120)}{s.text.length > 120 ? '…' : ''}</div>
               <div style={{ fontSize: 11, color: C.placeholder, marginTop: 4 }}>{s.paper_id}</div>
             </div>
           ))}
@@ -76,184 +185,258 @@ function SourcesBlock({ sources }: { sources: SearchResult[] }) {
   );
 }
 
-function ChatRightPanel() {
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const pendingPapers = usePapersStore((s) => s.pendingPapers);
-  const loadPending = usePapersStore((s) => s.loadPendingPapers);
-  const updatePaperStatus = usePapersStore((s) => s.updatePaperStatus);
-
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      try {
-        const t = await tasksApi.getTasks({ limit: 5 });
-        if (alive) setTasks(t);
-      } catch {
-        if (alive) setTasks([]);
-      }
-      try {
-        await loadPending();
-      } catch {
-        /* ignore */
-      }
-    };
-    void tick();
-    const id = window.setInterval(() => void tick(), 3000);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, [loadPending]);
-
-  const taskIcon = (st: Task['status']) => {
-    if (st === 'pending') return '⏳';
-    if (st === 'running') return '▶';
-    if (st === 'success') return '✓';
-    return '✗';
-  };
-
+function ChatModeSelector({
+  mode,
+  disabled,
+  onChange,
+}: {
+  mode: AgentMode;
+  disabled: boolean;
+  onChange: (mode: AgentMode) => void;
+}) {
   return (
-    <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <section>
-        <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>任务动态</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {tasks.length === 0 ? (
-            <div style={{ fontSize: 13, color: C.placeholder }}>暂无任务</div>
-          ) : (
-            tasks.map((t) => (
-              <div
-                key={t.id}
-                style={{
-                  padding: 10,
-                  borderRadius: 8,
-                  background: C.card,
-                  border: `1px solid ${C.border}`,
-                  fontSize: 12,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: C.text }}>{t.task_type}</span>
-                  <span>{taskIcon(t.status)}</span>
-                </div>
-                <div style={{ color: C.muted, marginTop: 4 }}>
-                  {t.status === 'running' ? (
-                    <div
-                      style={{
-                        height: 3,
-                        borderRadius: 2,
-                        background: `linear-gradient(90deg, ${C.accent}, transparent)`,
-                        animation: 'sm-progress 1.2s ease infinite',
-                      }}
-                    />
-                  ) : (
-                    t.status
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-
-      <section>
-        <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>待定文献</div>
-        {pendingPapers.length === 0 ? (
-          <div style={{ fontSize: 13, color: C.placeholder }}>暂无待定</div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {pendingPapers.map((p: Paper) => (
-              <div
-                key={p.id}
-                style={{
-                  padding: 10,
-                  borderRadius: 8,
-                  background: C.card,
-                  border: `1px solid ${C.border}`,
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: 13,
-                    color: C.text,
-                    marginBottom: 6,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                  title={p.title}
-                >
-                  {p.title || '(无标题)'}
-                </div>
-                <div style={{ fontSize: 11, color: C.muted, marginBottom: 8 }}>
-                  评分: {p.relevance_score != null ? p.relevance_score.toFixed(2) : '—'}
-                </div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    type="button"
-                    style={btnPrimary}
-                    onClick={() => void updatePaperStatus(p.id, 'preprocessing')}
-                  >
-                    确认
-                  </button>
-                  <button
-                    type="button"
-                    style={btnGhost}
-                    onClick={() => void updatePaperStatus(p.id, 'rejected')}
-                  >
-                    拒绝
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section style={{ fontSize: 11, color: C.placeholder }}>
-        快捷：在文献库可批量管理；此处轮询每 3s 刷新。
-      </section>
+    <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+      {(Object.keys(MODE_META) as AgentMode[]).map((m) => (
+        <button
+          key={m}
+          type="button"
+          disabled={disabled}
+          onClick={() => onChange(m)}
+          title={MODE_META[m].desc}
+          style={{
+            padding: '6px 12px',
+            borderRadius: 999,
+            border: `1px solid ${mode === m ? C.accent : C.border}`,
+            background: mode === m ? '#242736' : 'transparent',
+            color: mode === m ? C.text : C.muted,
+            cursor: disabled ? 'not-allowed' : 'pointer',
+            fontSize: 13,
+            fontWeight: mode === m ? 600 : 400,
+          }}
+        >
+          {MODE_META[m].label}
+        </button>
+      ))}
+      <span style={{ color: C.placeholder, fontSize: 12 }}>{MODE_META[mode].desc}</span>
     </div>
   );
 }
 
-const btnPrimary: React.CSSProperties = {
-  flex: 1,
-  padding: '6px 8px',
-  borderRadius: 6,
-  border: 'none',
-  background: C.accent,
-  color: '#fff',
-  cursor: 'pointer',
-  fontSize: 12,
-};
+function ToolCallBlock({ events }: { events: AgentEvent[] }) {
+  if (!events.length) return null;
+  return (
+    <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+      <div style={{ color: C.text, fontWeight: 600, marginBottom: 8 }}>Agent 事件</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {events.map((e) => (
+          <div
+            key={e.id}
+            style={{
+              padding: 9,
+              borderRadius: 8,
+              border: `1px solid ${C.border}`,
+              background: C.card,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: C.text }}>{e.title || e.event_type}</span>
+              <span style={{ color: e.status === 'failed' ? C.err : e.status === 'success' ? C.ok : C.warn }}>
+                {e.status}
+              </span>
+            </div>
+            {e.payload?.tool_name ? (
+              <div style={{ color: C.muted, marginTop: 4 }}>工具：{String(e.payload.tool_name)}</div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
-const btnGhost: React.CSSProperties = {
-  flex: 1,
-  padding: '6px 8px',
-  borderRadius: 6,
-  border: `1px solid ${C.border}`,
-  background: 'transparent',
-  color: C.muted,
-  cursor: 'pointer',
-  fontSize: 12,
-};
+function AgentPlanBlock({
+  plan,
+  busy,
+  onConfirm,
+}: {
+  plan: AgentPlan;
+  busy: boolean;
+  onConfirm: () => void;
+}) {
+  const pending = plan.status === 'pending';
+  return (
+    <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+      <div style={{ color: C.text, fontWeight: 600, marginBottom: 8 }}>执行计划</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {plan.steps.map((step, idx) => (
+          <div key={step.id} style={{ display: 'flex', gap: 8, color: C.muted, fontSize: 13 }}>
+            <span style={{ color: step.status === 'completed' ? C.ok : C.placeholder }}>{idx + 1}.</span>
+            <div>
+              <div style={{ color: C.text }}>
+                {step.title}
+                {step.requires_confirmation ? <span style={{ color: C.warn }}>（需确认）</span> : null}
+              </div>
+              {step.detail ? <div style={{ marginTop: 2 }}>{step.detail}</div> : null}
+            </div>
+          </div>
+        ))}
+      </div>
+      <button
+        type="button"
+        disabled={busy || !pending}
+        onClick={onConfirm}
+        style={{
+          marginTop: 10,
+          width: '100%',
+          border: 'none',
+          borderRadius: 10,
+          padding: '9px 12px',
+          background: pending ? C.accent : C.border,
+          color: '#fff',
+          cursor: busy || !pending ? 'not-allowed' : 'pointer',
+          fontWeight: 600,
+        }}
+      >
+        {pending ? '确认计划并执行安全步骤' : `计划状态：${plan.status}`}
+      </button>
+    </div>
+  );
+}
+
+function PaperCandidateBlock({
+  batch,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  batch: PaperCandidateBatch;
+  busy: boolean;
+  onCancel: (paperId: string) => void;
+  onConfirm: () => void;
+}) {
+  const activeCount = batch.candidates.filter((c) => c.status === 'pending').length;
+  return (
+    <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+      <div style={{ color: C.text, fontWeight: 600, marginBottom: 8 }}>
+        候选论文（{activeCount}/{batch.candidates.length} 篇待下载）
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {batch.candidates.map((p) => {
+          const cancelled = p.status === 'cancelled';
+          const queued = p.status === 'queued';
+          return (
+            <div
+              key={p.paper_id}
+              style={{
+                padding: 10,
+                borderRadius: 10,
+                border: `1px solid ${C.border}`,
+                background: C.card,
+                opacity: cancelled ? 0.55 : 1,
+              }}
+            >
+              <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ color: C.text, fontSize: 13, fontWeight: 600, lineHeight: 1.45 }}>
+                    {p.title || '(无标题)'}
+                  </div>
+                  <div style={{ color: C.muted, fontSize: 12, marginTop: 4 }}>
+                    {p.authors.length ? p.authors.slice(0, 4).join(', ') : '作者未知'}
+                    {p.authors.length > 4 ? ' 等' : ''}
+                  </div>
+                  <div style={{ color: C.placeholder, fontSize: 11, marginTop: 4 }}>
+                    {[p.source, p.arxiv_id ? `arXiv: ${p.arxiv_id}` : null, p.doi ? `DOI: ${p.doi}` : null]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                  {p.abstract ? (
+                    <div style={{ color: C.muted, fontSize: 12, marginTop: 6, lineHeight: 1.45 }}>
+                      {p.abstract.slice(0, 180)}
+                      {p.abstract.length > 180 ? '…' : ''}
+                    </div>
+                  ) : null}
+                  {p.url ? (
+                    <a
+                      href={p.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ display: 'inline-block', color: C.accent, fontSize: 12, marginTop: 6 }}
+                    >
+                      打开来源
+                    </a>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  disabled={busy || cancelled || queued}
+                  onClick={() => onCancel(p.paper_id)}
+                  style={{
+                    border: `1px solid ${C.border}`,
+                    background: 'transparent',
+                    color: cancelled ? C.placeholder : queued ? C.ok : C.muted,
+                    borderRadius: 8,
+                    padding: '6px 8px',
+                    cursor: busy || cancelled || queued ? 'not-allowed' : 'pointer',
+                    whiteSpace: 'nowrap',
+                    fontSize: 12,
+                  }}
+                >
+                  {cancelled ? '已取消' : queued ? '已排队' : '取消下载'}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <button
+        type="button"
+        disabled={busy || activeCount === 0 || batch.status !== 'pending'}
+        onClick={onConfirm}
+        style={{
+          marginTop: 10,
+          width: '100%',
+          border: 'none',
+          borderRadius: 10,
+          padding: '9px 12px',
+          background: activeCount > 0 && batch.status === 'pending' ? C.accent : C.border,
+          color: '#fff',
+          cursor: busy || activeCount === 0 || batch.status !== 'pending' ? 'not-allowed' : 'pointer',
+          fontWeight: 600,
+        }}
+      >
+        {batch.status === 'queued' ? '已确认下载' : `确认下载剩余 ${activeCount} 篇文章`}
+      </button>
+    </div>
+  );
+}
 
 export function ChatPage() {
-  const { setRightPanel } = useLayoutShell();
   const messages = useChatStore((s) => s.messages);
   const streamingContent = useChatStore((s) => s.streamingContent);
   const streamingSources = useChatStore((s) => s.streamingSources);
+  const streamingRagMeta = useChatStore((s) => s.streamingRagMeta);
+  const streamingToolRoute = useChatStore((s) => s.streamingToolRoute);
+  const streamingSkillMatch = useChatStore((s) => s.streamingSkillMatch);
+  const streamingCandidateBatch = useChatStore((s) => s.streamingCandidateBatch);
+  const streamingAgentPlan = useChatStore((s) => s.streamingAgentPlan);
+  const streamingAgentEvents = useChatStore((s) => s.streamingAgentEvents);
   const isStreaming = useChatStore((s) => s.isStreaming);
   const currentMode = useChatStore((s) => s.currentMode);
-  const sendMessage = useChatStore((s) => s.sendMessage);
   const setMode = useChatStore((s) => s.setMode);
+  const sendMessage = useChatStore((s) => s.sendMessage);
   const abortStream = useChatStore((s) => s.abortStream);
+  const cancelCandidateDownload = useChatStore((s) => s.cancelCandidateDownload);
+  const confirmCandidateDownloads = useChatStore((s) => s.confirmCandidateDownloads);
+  const confirmAgentPlan = useChatStore((s) => s.confirmAgentPlan);
   const loadConversations = useChatStore((s) => s.loadConversations);
   const conversations = useChatStore((s) => s.conversations);
   const currentConversationId = useChatStore((s) => s.currentConversationId);
+  const [candidateBusyKey, setCandidateBusyKey] = useState<string | null>(null);
+  const [planBusyId, setPlanBusyId] = useState<string | null>(null);
 
   const currentConv = useMemo((): Conversation | null => {
-    if (!currentConversationId || currentMode === 'research') return null;
+    if (!currentConversationId) return null;
     const row = conversations.find((c) => c.id === currentConversationId);
     if (row) return row;
     const m0 = messages[0];
@@ -266,16 +449,9 @@ export function ChatPage() {
       message_count: messages.length,
       updated_at: fbTime,
     };
-  }, [conversations, currentConversationId, currentMode, messages]);
+  }, [conversations, currentConversationId, messages]);
 
   const [input, setInput] = useState('');
-  const [researchMessages, setResearchMessages] = useState<
-    { role: 'user' | 'assistant'; content: string }[]
-  >([]);
-  const [researchStreaming, setResearchStreaming] = useState('');
-  const [researchBusy, setResearchBusy] = useState(false);
-  const researchBufRef = useRef('');
-  const researchAbortRef = useRef<AbortController | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -285,13 +461,8 @@ export function ChatPage() {
   }, [loadConversations]);
 
   useEffect(() => {
-    setRightPanel(<ChatRightPanel />);
-    return () => setRightPanel(null);
-  }, [setRightPanel]);
-
-  useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streamingContent, isStreaming, researchMessages, researchStreaming, researchBusy]);
+  }, [messages, streamingContent, streamingCandidateBatch, streamingAgentPlan, streamingAgentEvents, isStreaming]);
 
   const onInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setInput(e.target.value);
@@ -299,51 +470,9 @@ export function ChatPage() {
     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
   };
 
-  const submitResearch = (t: string) => {
-    researchAbortRef.current?.abort();
-    researchBufRef.current = '';
-    setResearchStreaming('');
-    setResearchBusy(true);
-    setResearchMessages((prev) => [...prev, { role: 'user', content: t }]);
-    researchAbortRef.current = researchApi.suggestAngles(
-      t,
-      (chunk) => {
-        researchBufRef.current += chunk;
-        setResearchStreaming(researchBufRef.current);
-      },
-      () => {
-        const full = researchBufRef.current;
-        setResearchMessages((prev) => [...prev, { role: 'assistant', content: full }]);
-        researchBufRef.current = '';
-        setResearchStreaming('');
-        setResearchBusy(false);
-        researchAbortRef.current = null;
-      },
-      (msg) => {
-        setResearchMessages((prev) => [
-          ...prev,
-          { role: 'assistant', content: `抱歉，请求失败：${msg}` },
-        ]);
-        researchBufRef.current = '';
-        setResearchStreaming('');
-        setResearchBusy(false);
-        researchAbortRef.current = null;
-      },
-    );
-  };
-
   const submit = () => {
     const raw = input.trim();
     if (!raw) return;
-
-    if (currentMode === 'research') {
-      if (researchBusy) return;
-      const t = raw;
-      setInput('');
-      if (taRef.current) taRef.current.style.height = 'auto';
-      submitResearch(t);
-      return;
-    }
 
     if (isStreaming) return;
     const t = raw;
@@ -355,42 +484,59 @@ export function ChatPage() {
   };
 
   const shortcuts = [
-    '搜索最新 LLM 论文',
-    '分析我的文献库',
+    '帮我下载 3 篇最新 LLM Agent 论文',
+    '分析我的文献库里关于 RAG 的内容',
     '帮我设计实验方案',
   ];
 
-  const showEmptyWelcome =
-    currentMode === 'research'
-      ? researchMessages.length === 0 && !researchBusy
-      : messages.length === 0 && !isStreaming;
+  const showEmptyWelcome = messages.length === 0 && !isStreaming;
 
-  const streamBusy = currentMode === 'research' ? researchBusy : isStreaming;
+  const streamBusy = isStreaming;
 
   const handleStopOrSend = () => {
     if (streamBusy) {
-      if (currentMode === 'research') {
-        researchAbortRef.current?.abort();
-        researchAbortRef.current = null;
-        researchBufRef.current = '';
-        setResearchStreaming('');
-        setResearchBusy(false);
-      } else {
-        abortStream();
-      }
+      abortStream();
       return;
     }
     submit();
+  };
+
+  const cancelCandidate = async (batchId: string, paperId: string) => {
+    const key = `${batchId}:${paperId}`;
+    setCandidateBusyKey(key);
+    try {
+      await cancelCandidateDownload(batchId, paperId);
+    } finally {
+      setCandidateBusyKey(null);
+    }
+  };
+
+  const confirmCandidates = async (batchId: string) => {
+    const key = `${batchId}:confirm`;
+    setCandidateBusyKey(key);
+    try {
+      await confirmCandidateDownloads(batchId);
+    } finally {
+      setCandidateBusyKey(null);
+    }
+  };
+
+  const confirmPlan = async (planId: string) => {
+    setPlanBusyId(planId);
+    try {
+      await confirmAgentPlan(planId);
+    } finally {
+      setPlanBusyId(null);
+    }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <style>{`
         @keyframes sm-blink { 50% { opacity: 0.2; } }
-        @keyframes sm-progress { 0% { transform: translateX(-40%); } 100% { transform: translateX(120%); } }
       `}</style>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {currentMode !== 'research' && currentConversationId && currentConv ? (
+        {currentConversationId && currentConv ? (
           <ChatConversationHeader title={currentConv.title} createdAtIso={currentConv.created_at} />
         ) : null}
         <div
@@ -407,98 +553,84 @@ export function ChatPage() {
         {showEmptyWelcome ? (
           <div style={{ margin: 'auto', maxWidth: 520, textAlign: 'center' }}>
             <h1 style={{ fontSize: 22, fontWeight: 600, color: C.text, marginBottom: 8 }}>
-              欢迎使用 ScholarMind
+              你好，我是 {ASSISTANT_NAME}
             </h1>
             <p style={{ color: C.muted, marginBottom: 24 }}>
-              {currentMode === 'research'
-                ? '输入研究主题，获取基于向量库的切入点建议；也可前往「研究助手」页使用更多工具。'
-                : '选择左侧会话或新建对话，开始你的研究辅助流程。'}
+              ScholarMind 的科研工作者与图书管理员助手。选择 Ask / Plan / Agent，直接说你想完成什么。
             </p>
-            {currentMode !== 'research' ? (
-              <div style={{ display: 'grid', gap: 12, gridTemplateColumns: '1fr' }}>
-                {shortcuts.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => void sendMessage(s)}
-                    style={{
-                      padding: 16,
-                      borderRadius: 12,
-                      border: `1px solid ${C.border}`,
-                      background: C.panel,
-                      color: C.text,
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                      fontSize: 14,
-                    }}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            <div style={{ display: 'grid', gap: 12, gridTemplateColumns: '1fr' }}>
+              {shortcuts.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => void sendMessage(s)}
+                  style={{
+                    padding: 16,
+                    borderRadius: 12,
+                    border: `1px solid ${C.border}`,
+                    background: C.panel,
+                    color: C.text,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    fontSize: 14,
+                  }}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
           </div>
         ) : (
           <>
-            {currentMode === 'research'
-              ? researchMessages.map((m, idx) => (
-                  <div
-                    key={`r-${idx}-${m.role}`}
-                    style={{
-                      alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                      maxWidth: 'min(720px, 92%)',
-                    }}
-                  >
-                    <div
-                      style={{
-                        padding: '12px 14px',
-                        borderRadius: 12,
-                        background: m.role === 'user' ? C.accent : C.panel,
-                        color: m.role === 'user' ? '#fff' : C.text,
-                        border: m.role === 'user' ? 'none' : `1px solid ${C.border}`,
-                        fontSize: 14,
-                        lineHeight: 1.55,
-                      }}
-                    >
-                      {m.role === 'user' ? (
-                        <span style={{ whiteSpace: 'pre-wrap' }}>{m.content}</span>
-                      ) : (
-                        renderMarkdown(m.content)
-                      )}
-                    </div>
-                  </div>
-                ))
-              : messages.map((m) => (
-                  <div
-                    key={m.id}
-                    style={{
-                      alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                      maxWidth: 'min(720px, 92%)',
-                    }}
-                  >
-                    <div
-                      style={{
-                        padding: '12px 14px',
-                        borderRadius: 12,
-                        background: m.role === 'user' ? C.accent : C.panel,
-                        color: m.role === 'user' ? '#fff' : C.text,
-                        border: m.role === 'user' ? 'none' : `1px solid ${C.border}`,
-                        fontSize: 14,
-                        lineHeight: 1.55,
-                      }}
-                    >
-                      {m.role === 'user' ? (
-                        <span style={{ whiteSpace: 'pre-wrap' }}>{m.content}</span>
-                      ) : (
-                        renderMarkdown(m.content)
-                      )}
-                      {m.role === 'assistant' && m.sources?.length ? (
-                        <SourcesBlock sources={m.sources} />
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-            {currentMode !== 'research' && isStreaming && (
+            {messages.map((m) => (
+              <div
+                key={m.id}
+                style={{
+                  alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
+                  maxWidth: 'min(760px, 94%)',
+                }}
+              >
+                <div
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 12,
+                    background: m.role === 'user' ? C.accent : C.panel,
+                    color: m.role === 'user' ? '#fff' : C.text,
+                    border: m.role === 'user' ? 'none' : `1px solid ${C.border}`,
+                    fontSize: 14,
+                    lineHeight: 1.55,
+                  }}
+                >
+                  {m.role === 'user' ? (
+                    <span style={{ whiteSpace: 'pre-wrap' }}>{m.content}</span>
+                  ) : (
+                    renderMarkdown(m.content)
+                  )}
+                  {m.role === 'assistant' && m.sources?.length ? (
+                    <SourcesBlock sources={m.sources} />
+                  ) : null}
+                  {m.role === 'assistant' && m.agent_events?.length ? (
+                    <ToolCallBlock events={m.agent_events} />
+                  ) : null}
+                  {m.role === 'assistant' && m.agent_plan ? (
+                    <AgentPlanBlock
+                      plan={m.agent_plan}
+                      busy={planBusyId === m.agent_plan.id}
+                      onConfirm={() => void confirmPlan(m.agent_plan!.id)}
+                    />
+                  ) : null}
+                  {m.role === 'assistant' && m.candidate_batch ? (
+                    <PaperCandidateBlock
+                      batch={m.candidate_batch}
+                      busy={candidateBusyKey?.startsWith(`${m.candidate_batch.id}:`) ?? false}
+                      onCancel={(paperId) => void cancelCandidate(m.candidate_batch!.id, paperId)}
+                      onConfirm={() => void confirmCandidates(m.candidate_batch!.id)}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            ))}
+            {isStreaming && (
               <div style={{ alignSelf: 'flex-start', maxWidth: 'min(720px, 92%)' }}>
                 <div
                   style={{
@@ -518,30 +650,28 @@ export function ChatPage() {
                     isStreaming
                     placeholder=""
                   />
+                  {streamingAgentEvents.length ? <ToolCallBlock events={streamingAgentEvents} /> : null}
+                  {streamingAgentPlan ? (
+                    <AgentPlanBlock
+                      plan={streamingAgentPlan}
+                      busy={planBusyId === streamingAgentPlan.id}
+                      onConfirm={() => void confirmPlan(streamingAgentPlan.id)}
+                    />
+                  ) : null}
+                  {streamingSkillMatch ? (
+                    <SkillMatchBanner skill={streamingSkillMatch} />
+                  ) : null}
+                  {streamingToolRoute ? <ToolRouteBanner route={streamingToolRoute} /> : null}
+                  {streamingRagMeta ? <RagMetaBanner meta={streamingRagMeta} /> : null}
                   {streamingSources?.length ? <SourcesBlock sources={streamingSources} /> : null}
-                </div>
-              </div>
-            )}
-            {currentMode === 'research' && researchBusy && (
-              <div style={{ alignSelf: 'flex-start', maxWidth: 'min(720px, 92%)' }}>
-                <div
-                  style={{
-                    padding: '12px 14px',
-                    borderRadius: 12,
-                    background: C.panel,
-                    border: `1px solid ${C.border}`,
-                    fontSize: 14,
-                    lineHeight: 1.55,
-                    color: C.text,
-                  }}
-                >
-                  <StreamOutput
-                    boxed={false}
-                    content=""
-                    streamingContent={researchStreaming}
-                    isStreaming
-                    placeholder=""
-                  />
+                  {streamingCandidateBatch ? (
+                    <PaperCandidateBlock
+                      batch={streamingCandidateBatch}
+                      busy={candidateBusyKey?.startsWith(`${streamingCandidateBatch.id}:`) ?? false}
+                      onCancel={(paperId) => void cancelCandidate(streamingCandidateBatch.id, paperId)}
+                      onConfirm={() => void confirmCandidates(streamingCandidateBatch.id)}
+                    />
+                  ) : null}
                 </div>
               </div>
             )}
@@ -558,40 +688,14 @@ export function ChatPage() {
           background: C.panel,
         }}
       >
-        <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-          {(
-            [
-              ['chat', '💬 对话'],
-              ['search', '🔍 搜索文献'],
-              ['analyze', '📊 分析'],
-              ['research', '🧪 研究助手'],
-            ] as const
-          ).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => setMode(mode)}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 8,
-                border: `1px solid ${currentMode === mode ? C.accent : C.border}`,
-                background: currentMode === mode ? '#242736' : 'transparent',
-                color: currentMode === mode ? C.text : C.muted,
-                cursor: 'pointer',
-                fontSize: 13,
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <ChatModeSelector mode={currentMode} disabled={streamBusy} onChange={setMode} />
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
           <textarea
             ref={taRef}
             value={input}
             onChange={onInput}
             disabled={streamBusy}
-            placeholder={PLACEHOLDERS[currentMode]}
+            placeholder={MODE_META[currentMode].placeholder}
             rows={1}
             style={{
               flex: 1,

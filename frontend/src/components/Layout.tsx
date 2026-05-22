@@ -1,9 +1,10 @@
 // 三栏布局：左侧导航与会话、主内容 Outlet、可收起右侧栏。
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 
 import type { Conversation } from '../types';
 import { ChatConversationRow } from './ChatConversationRow';
+import { TaskActivitySidebar } from './TaskActivitySidebar';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
 
@@ -33,6 +34,9 @@ export function useLayoutShell(): LayoutShellContextValue {
 }
 
 export function Layout() {
+  const location = useLocation();
+  const showGlobalTaskSidebar = !location.pathname.startsWith('/settings');
+
   const [rightPanel, setRightPanel] = useState<React.ReactNode | null>(null);
   const [rightCollapsed, setRightCollapsed] = useState(false);
 
@@ -89,7 +93,7 @@ export function Layout() {
     })();
   };
 
-  const navItem = (to: string, label: string, icon: string) => (
+  const navItem = (to: string, label: string) => (
     <NavLink
       to={to}
       style={({ isActive }) => ({
@@ -105,7 +109,6 @@ export function Layout() {
         fontWeight: isActive ? 600 : 400,
       })}
     >
-      <span>{icon}</span>
       <span>{label}</span>
     </NavLink>
   );
@@ -140,10 +143,11 @@ export function Layout() {
             <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>学术研究助手</div>
           </div>
           <nav style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {navItem('/chat', '对话', '💬')}
-            {navItem('/research', '研究助手', '🧪')}
-            {navItem('/papers', '文献库', '📄')}
-            {navItem('/settings', '设置', '⚙️')}
+            {navItem('/chat', '对话')}
+            {navItem('/research', '研究助手')}
+            {navItem('/papers', '文献库')}
+            {navItem('/graph', '知识图谱')}
+            {navItem('/settings', '设置')}
           </nav>
           <div
             style={{
@@ -244,13 +248,16 @@ export function Layout() {
                     background: 'transparent',
                     color: C.muted,
                     cursor: 'pointer',
-                    fontSize: 16,
+                    fontSize: 12,
                   }}
                 >
-                  ▶
+                  收起
                 </button>
               </div>
-              <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>{rightPanel}</div>
+              <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
+                {showGlobalTaskSidebar ? <TaskActivitySidebar /> : null}
+                {rightPanel}
+              </div>
             </div>
           )}
         </aside>
@@ -265,7 +272,7 @@ export function Layout() {
               right: 0,
               top: 96,
               zIndex: 20,
-              width: 28,
+              width: 44,
               height: 44,
               borderTopLeftRadius: 8,
               borderBottomLeftRadius: 8,
@@ -276,7 +283,7 @@ export function Layout() {
               cursor: 'pointer',
             }}
           >
-            ◀
+            展开
           </button>
         )}
       </div>

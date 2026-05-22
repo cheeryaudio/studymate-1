@@ -31,6 +31,10 @@ class TaskListResponse(BaseModel):
     items: list[TaskOut]
 
 
+class DeleteTaskResponse(BaseModel):
+    success: bool = True
+
+
 class SearchTaskCreateBody(BaseModel):
     query: str
     sources: list[str] = Field(default_factory=list)
@@ -54,3 +58,18 @@ class SearchTaskQueuedResponse(BaseModel):
 class VectorizeTaskQueuedResponse(BaseModel):
     task_id: str
     status: Literal["pending"] = "pending"
+
+
+class PaperIdTaskBody(BaseModel):
+    paper_id: str = Field(..., min_length=1)
+
+
+class PaperTaskQueuedResponse(BaseModel):
+    task_id: str
+    status: Literal["pending"] = "pending"
+
+
+class TaskRetryResponse(BaseModel):
+    task_id: str
+    status: Literal["pending"] = "pending"
+    message: str = "任务已重新排队"

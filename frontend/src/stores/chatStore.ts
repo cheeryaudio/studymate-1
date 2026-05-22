@@ -2,7 +2,18 @@
 import { create } from 'zustand';
 
 import { chatApi } from '../api/client';
-import type { ChatMode, Conversation, Message, SearchResult } from '../types';
+import type {
+  AgentEvent,
+  AgentPlan,
+  ChatMode,
+  Conversation,
+  Message,
+  PaperCandidateBatch,
+  RagMeta,
+  SearchResult,
+  SkillMatchInfo,
+  ToolRouteInfo,
+} from '../types';
 
 let streamAbortController: AbortController | null = null;
 
@@ -13,6 +24,12 @@ interface ChatState {
   isStreaming: boolean;
   streamingContent: string;
   streamingSources: SearchResult[] | null;
+  streamingRagMeta: RagMeta | null;
+  streamingToolRoute: ToolRouteInfo | null;
+  streamingSkillMatch: SkillMatchInfo | null;
+  streamingCandidateBatch: PaperCandidateBatch | null;
+  streamingAgentPlan: AgentPlan | null;
+  streamingAgentEvents: AgentEvent[];
   lastSources: SearchResult[];
   currentMode: ChatMode;
 
@@ -21,9 +38,42 @@ interface ChatState {
   createConversation: () => Promise<string>;
   updateConversationTitle: (id: string, title: string) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
-  sendMessage: (content: string) => Promise<void>;
+  sendMessage: (content: string, options?: { sources?: string[] }) => Promise<void>;
+  cancelCandidateDownload: (batchId: string, paperId: string) => Promise<void>;
+  confirmCandidateDownloads: (batchId: string) => Promise<void>;
+  confirmAgentPlan: (planId: string) => Promise<void>;
   setMode: (mode: ChatMode) => void;
   abortStream: () => void;
+}
+
+function mergeCandidateBatch(messages: Message[], batch: PaperCandidateBatch): Message[] {
+  return messages.map((m) =>
+    m.id === batch.assistant_message_id || m.candidate_batch?.id === batch.id
+      ? { ...m, candidate_batch: batch }
+      : m,
+  );
+}
+
+function mergeAgentPlan(messages: Message[], plan: AgentPlan): Message[] {
+  return messages.map((m) =>
+    m.id === plan.assistant_message_id || m.agent_plan?.id === plan.id
+      ? { ...m, agent_plan: plan }
+      : m,
+  );
+}
+
+function mergeAgentEvents(messages: Message[], messageId: string, events: AgentEvent[]): Message[] {
+  if (!events.length) return messages;
+  return messages.map((m) =>
+    m.id === messageId
+      ? {
+          ...m,
+          agent_events: [...(m.agent_events ?? []), ...events].filter(
+            (event, idx, all) => all.findIndex((x) => x.id === event.id) === idx,
+          ),
+        }
+      : m,
+  );
 }
 
 export const useChatStore = create<ChatState>((set, get) => ({
@@ -33,8 +83,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
   isStreaming: false,
   streamingContent: '',
   streamingSources: null,
+  streamingRagMeta: null,
+  streamingToolRoute: null,
+  streamingSkillMatch: null,
+  streamingCandidateBatch: null,
+  streamingAgentPlan: null,
+  streamingAgentEvents: [],
   lastSources: [],
-  currentMode: 'chat',
+  currentMode: 'ask',
 
   loadConversations: async () => {
     const list = await chatApi.getConversations();
@@ -71,29 +127,55 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  setMode: (mode) =>
-    set({
-      currentMode: mode,
-      // 搜索模式每次进入时清空当前会话，避免沿用侧边栏旧会话 ID（库重置或无效 ID 会导致「会话不存在」）。
-      ...(mode === 'search'
-        ? { currentConversationId: null, messages: [] }
-        : {}),
-    }),
+  setMode: (mode) => {
+    if (get().isStreaming) {
+      get().abortStream();
+    }
+    set({ currentMode: mode });
+  },
 
   abortStream: () => {
     streamAbortController?.abort();
     streamAbortController = null;
-    set({ isStreaming: false, streamingContent: '', streamingSources: null });
+    set({
+      isStreaming: false,
+      streamingContent: '',
+      streamingSources: null,
+      streamingRagMeta: null,
+      streamingToolRoute: null,
+  streamingSkillMatch: null,
+      streamingCandidateBatch: null,
+      streamingAgentPlan: null,
+      streamingAgentEvents: [],
+    });
   },
 
-  sendMessage: async (content: string) => {
+  sendMessage: async (content: string, options?: { sources?: string[] }) => {
     const trimmed = content.trim();
-    if (!trimmed || get().isStreaming) return;
-    if (get().currentMode === 'research') return;
+    const modeNow = get().currentMode;
+    console.log('[ScholarMind chat] sendMessage called, mode:', modeNow);
+
+    if (!trimmed) {
+      console.log('[ScholarMind chat] sendMessage bail: empty content');
+      return;
+    }
+    if (get().isStreaming) {
+      console.log('[ScholarMind chat] sendMessage bail: already isStreaming');
+      return;
+    }
 
     let convId = get().currentConversationId;
     if (!convId) {
-      convId = await get().createConversation();
+      console.log('[ScholarMind chat] sendMessage: no conversation_id, creating...');
+      const newId = await get().createConversation();
+      convId = newId || get().currentConversationId;
+      if (!convId) {
+        console.error('[ScholarMind chat] sendMessage: createConversation finished but conversation_id missing');
+        return;
+      }
+      console.log('[ScholarMind chat] sendMessage: created conversation_id:', convId);
+    } else {
+      console.log('[ScholarMind chat] sendMessage: using existing conversation_id:', convId);
     }
 
     const optimistic: Message = {
@@ -108,14 +190,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
       isStreaming: true,
       streamingContent: '',
       streamingSources: null,
+      streamingRagMeta: null,
+      streamingToolRoute: null,
+  streamingSkillMatch: null,
+      streamingCandidateBatch: null,
+      streamingAgentPlan: null,
+      streamingAgentEvents: [],
     }));
 
-    const mode = get().currentMode;
-    const startStream = chatApi.streamChat({
+    const streamMode = modeNow;
+    const streamPayload: Parameters<typeof chatApi.streamChat>[0] = {
       conversation_id: convId,
       message: trimmed,
-      mode,
+      mode: streamMode,
+    };
+    const defaultSources = ['arxiv', 'pubmed'];
+    streamPayload.sources = options?.sources?.length ? options.sources : defaultSources;
+    console.log('[ScholarMind chat] calling streamChat...', {
+      conversation_id: convId,
+      mode: streamMode,
     });
+    const startStream = chatApi.streamChat(streamPayload);
 
     const ac = startStream({
       onToken: (chunk) =>
@@ -123,9 +218,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
           streamingContent: s.streamingContent + chunk,
         })),
       onSources: (items) => set({ streamingSources: items }),
+      onRagMeta: (meta) => set({ streamingRagMeta: meta }),
+      onToolRoute: (info) => set({ streamingToolRoute: info }),
+      onSkillMatch: (info) => set({ streamingSkillMatch: info }),
+      onPaperCandidates: (batch) => set({ streamingCandidateBatch: batch }),
+      onAgentPlan: (plan) => set({ streamingAgentPlan: plan }),
+      onAgentEvent: (event) =>
+        set((s) => ({ streamingAgentEvents: [...s.streamingAgentEvents, event] })),
       onDone: async () => {
         streamAbortController = null;
         const snap = get().streamingSources ?? [];
+        const candidateSnap = get().streamingCandidateBatch;
+        const planSnap = get().streamingAgentPlan;
+        const eventSnap = get().streamingAgentEvents;
         try {
           const msgs = await chatApi.getMessages(convId!);
           let merged: Message[] = msgs;
@@ -136,11 +241,29 @@ export const useChatStore = create<ChatState>((set, get) => ({
               merged = [...msgs.slice(0, lastIdx), { ...last, sources: snap }];
             }
           }
+          if (candidateSnap) {
+            merged = mergeCandidateBatch(merged, candidateSnap);
+          }
+          if (planSnap) {
+            merged = mergeAgentPlan(merged, planSnap);
+          }
+          if (eventSnap.length && merged.length > 0) {
+            const lastAssistant = [...merged].reverse().find((m) => m.role === 'assistant');
+            if (lastAssistant) {
+              merged = mergeAgentEvents(merged, lastAssistant.id, eventSnap);
+            }
+          }
           set({
             messages: merged,
             streamingContent: '',
             isStreaming: false,
             streamingSources: null,
+            streamingRagMeta: null,
+            streamingToolRoute: null,
+  streamingSkillMatch: null,
+            streamingCandidateBatch: null,
+            streamingAgentPlan: null,
+            streamingAgentEvents: [],
             lastSources: snap,
           });
           await get().loadConversations();
@@ -149,6 +272,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
             streamingContent: '',
             isStreaming: false,
             streamingSources: null,
+            streamingRagMeta: null,
+            streamingToolRoute: null,
+  streamingSkillMatch: null,
+            streamingCandidateBatch: null,
+            streamingAgentPlan: null,
+            streamingAgentEvents: [],
             lastSources: snap,
           });
         }
@@ -163,6 +292,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
             streamingContent: '',
             isStreaming: false,
             streamingSources: null,
+            streamingRagMeta: null,
+            streamingToolRoute: null,
+  streamingSkillMatch: null,
+            streamingCandidateBatch: null,
+            streamingAgentPlan: null,
+            streamingAgentEvents: [],
             lastSources: snap.length > 0 ? snap : get().lastSources,
           });
         } catch {
@@ -171,11 +306,42 @@ export const useChatStore = create<ChatState>((set, get) => ({
             streamingContent: '',
             isStreaming: false,
             streamingSources: null,
+            streamingRagMeta: null,
+            streamingToolRoute: null,
+  streamingSkillMatch: null,
+            streamingCandidateBatch: null,
+            streamingAgentPlan: null,
+            streamingAgentEvents: [],
           }));
         }
         console.error('[chat]', err);
       },
     });
     streamAbortController = ac;
+  },
+
+  cancelCandidateDownload: async (batchId, paperId) => {
+    const batch = await chatApi.cancelCandidateDownload(batchId, paperId);
+    set((s) => ({
+      messages: mergeCandidateBatch(s.messages, batch),
+      streamingCandidateBatch:
+        s.streamingCandidateBatch?.id === batch.id ? batch : s.streamingCandidateBatch,
+    }));
+  },
+
+  confirmCandidateDownloads: async (batchId) => {
+    const batch = await chatApi.confirmCandidateDownloads(batchId);
+    set((s) => ({
+      messages: mergeCandidateBatch(s.messages, batch),
+      streamingCandidateBatch:
+        s.streamingCandidateBatch?.id === batch.id ? batch : s.streamingCandidateBatch,
+    }));
+  },
+
+  confirmAgentPlan: async (planId) => {
+    const updated = await chatApi.confirmAgentPlan(planId);
+    set((s) => ({
+      messages: s.messages.map((m) => (m.id === updated.id ? updated : m)),
+    }));
   },
 }));

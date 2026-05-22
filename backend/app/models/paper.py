@@ -32,6 +32,7 @@ class PaperSource(str, enum.Enum):
     arxiv = "arxiv"
     semanticscholar = "semanticscholar"
     pubmed = "pubmed"
+    manual = "manual"
 
 
 class Paper(Base):

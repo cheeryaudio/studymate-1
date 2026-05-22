@@ -1,61 +1,262 @@
-# 后台定时扫描 pending_vectorize 并触发向量化队列。
-from __future__ import annotations
-
-import asyncio
-
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.agents.orchestrator import Orchestrator
-from app.database import AsyncSessionLocal
-from app.utils.logger import get_logger
-
-logger = get_logger("scheduler")
-
-_task: asyncio.Task | None = None
-
-
-async def _scheduler_loop() -> None:
-    while True:
-        try:
-            await _run_pending_vectorization()
-        except asyncio.CancelledError:
-            logger.info("scheduler: 已停止")
-            raise
-        except Exception as e:
-            logger.error("scheduler error: %s", e, exc_info=True)
-        await asyncio.sleep(60)
-
-
-async def _run_pending_vectorization() -> None:
-    async with AsyncSessionLocal() as session:  # type: AsyncSession
-        orch = Orchestrator(session)
-        stats = await orch.process_pending_queue()
-    processed = stats.get("processed", 0)
-    failed = stats.get("failed", 0)
-    logger.info(
-        "scheduler tick: pending_vectorize 处理 processed=%s failed=%s",
-        processed,
-        failed,
-    )
-
-
-def start_scheduler() -> asyncio.Task:
-    """启动每分钟检查一次的队列任务（非阻塞）。"""
-    global _task
-    if _task is not None and not _task.done():
-        return _task
-    _task = asyncio.create_task(_scheduler_loop(), name="scholarmind_scheduler")
-    return _task
-
-
-async def stop_scheduler() -> None:
-    global _task
-    if _task is None or _task.done():
-        return
-    _task.cancel()
-    try:
-        await _task
-    except asyncio.CancelledError:
-        pass
-    _task = None
-
+# 后台定时扫描 pending_vectorize 并触发向量化队列。
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.analyze_agent import AnalyzeAgent
+from app.agents.download_agent import DownloadAgent
+from app.agents.graph_agent import GraphAgent
+from app.agents.orchestrator import Orchestrator
+from app.agents.preprocess_agent import PreprocessAgent
+from app.agents.vectorize_agent import VectorizeAgent
+from app.database import AsyncSessionLocal
+from app.models.paper import Paper, PaperStatus
+from app.models.task import AgentTask, TaskStatus, TaskType
+from app.utils.logger import get_logger
+
+logger = get_logger("scheduler")
+
+_task: asyncio.Task | None = None
+
+
+async def _scheduler_loop() -> None:
+    while True:
+        try:
+            await _run_pending_vectorization()
+        except asyncio.CancelledError:
+            logger.info("scheduler: 已停止")
+            raise
+        except Exception as e:
+            logger.error("scheduler error: %s", e, exc_info=True)
+        await asyncio.sleep(60)
+
+
+async def _run_pending_vectorization() -> None:
+    async with AsyncSessionLocal() as session:  # type: AsyncSession
+        r = await session.execute(
+            select(Paper.id).where(Paper.status == PaperStatus.pending_vectorize)
+        )
+        ids = [row[0] for row in r.all()]
+
+    sem = asyncio.Semaphore(3)
+    processed = 0
+    failed = 0
+
+    async def _one(paper_id: str) -> None:
+        nonlocal processed, failed
+        async with sem:
+            try:
+                async with AsyncSessionLocal() as s2:
+                    orch = Orchestrator(s2)
+                    await orch.dispatch_vectorize(paper_id)
+                processed += 1
+            except Exception as e:
+                failed += 1
+                logger.warning("scheduler vectorize fail paper_id=%s err=%s", paper_id, e)
+                return
+
+            try:
+                async with AsyncSessionLocal() as s3:
+                    graph_agent = GraphAgent(s3)
+                    graph_task = await graph_agent.create_task(
+                        "graph", {"paper_id": paper_id}, paper_id
+                    )
+                    await s3.commit()
+                    await graph_agent.execute(graph_task)
+                    logger.info("图谱提取完成 paper_id=%s", paper_id)
+            except Exception as e:
+                logger.warning(
+                    "图谱提取失败（不影响向量化结果）paper_id=%s: %s",
+                    paper_id,
+                    e,
+                )
+
+    await asyncio.gather(*[_one(pid) for pid in ids], return_exceptions=True)
+
+    async with AsyncSessionLocal() as session:
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+        stuck_result = await session.execute(
+            select(Paper.id).where(
+                Paper.status == PaperStatus.preprocessing,
+                Paper.updated_at < cutoff,
+            )
+        )
+        stuck_ids = [row[0] for row in stuck_result.fetchall()]
+    if stuck_ids:
+        logger.info("发现 %s 篇卡住的预处理文献，重新触发", len(stuck_ids))
+        for pid in stuck_ids:
+            asyncio.create_task(_run_preprocess_and_vectorize_standalone(pid))
+
+    async with AsyncSessionLocal() as session:
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+        stuck_dl_result = await session.execute(
+            select(Paper.id).where(
+                Paper.status == PaperStatus.downloading,
+                Paper.updated_at < cutoff,
+            )
+        )
+        stuck_dl_ids = [row[0] for row in stuck_dl_result.fetchall()]
+    if stuck_dl_ids:
+        logger.info("发现 %s 篇卡住的下载文献，自动重试下载", len(stuck_dl_ids))
+        for pid in stuck_dl_ids:
+            asyncio.create_task(_run_stuck_download_recover(pid))
+
+    await _cleanup_stale_download_tasks()
+
+    logger.info(
+        "scheduler tick: pending_vectorize 处理 processed=%s failed=%s",
+        processed,
+        failed,
+    )
+
+
+async def _run_preprocess_and_vectorize_standalone(paper_id: str) -> None:
+    try:
+        async with AsyncSessionLocal() as db:
+            preprocess_agent = PreprocessAgent(db)
+            pre_task = await preprocess_agent.create_task(
+                "preprocess", {"paper_id": paper_id}, paper_id
+            )
+            await db.commit()
+            await preprocess_agent.execute(pre_task)
+            logger.info("[preprocess] 预处理完成 paper_id=%s", paper_id)
+    except Exception as e:
+        logger.error("[preprocess] 预处理失败 paper_id=%s: %s", paper_id, e)
+        return
+
+    try:
+        async with AsyncSessionLocal() as db:
+            vectorize_agent = VectorizeAgent(db)
+            vec_task = await vectorize_agent.create_task(
+                "vectorize", {"paper_id": paper_id}, paper_id
+            )
+            await db.commit()
+            await vectorize_agent.execute(vec_task)
+            logger.info("向量化完成 paper_id=%s", paper_id)
+    except Exception as e:
+        logger.error("向量化失败 paper_id=%s: %s", paper_id, e)
+        return
+
+    try:
+        async with AsyncSessionLocal() as db:
+            graph_agent = GraphAgent(db)
+            graph_task = await graph_agent.create_task(
+                "graph", {"paper_id": paper_id}, paper_id
+            )
+            await db.commit()
+            await graph_agent.execute(graph_task)
+            logger.info("[graph] 图谱提取完成 paper_id=%s", paper_id)
+    except Exception as e:
+        logger.warning("图谱提取失败（不影响入库）paper_id=%s: %s", paper_id, e)
+
+
+async def _run_stuck_download_recover(paper_id: str) -> None:
+    try:
+        async with AsyncSessionLocal() as db:
+            paper = await db.get(Paper, paper_id)
+            if paper is None:
+                return
+
+            download_agent = DownloadAgent(db)
+            dl_task = await download_agent.create_task(
+                "download",
+                {
+                    "paper_id": paper_id,
+                    "arxiv_id": paper.arxiv_id,
+                    "url": paper.url,
+                    "doi": paper.doi,
+                    "source": paper.source.value if paper.source else "arxiv",
+                    "stuck_recover": True,
+                },
+                related_paper_id=paper_id,
+            )
+            await db.commit()
+            await download_agent.execute(dl_task)
+            logger.info("[download] 自动修复下载成功 paper_id=%s", paper_id)
+    except Exception as e:
+        logger.warning("[download] 自动修复下载失败 paper_id=%s err=%s", paper_id, e)
+        async with AsyncSessionLocal() as db2:
+            paper2 = await db2.get(Paper, paper_id)
+            if paper2:
+                paper2.status = PaperStatus.rejected
+                paper2.updated_at = datetime.now(timezone.utc)
+                await db2.commit()
+        return
+
+    try:
+        async with AsyncSessionLocal() as db:
+            analyze_agent = AnalyzeAgent(db)
+            ana_task = await analyze_agent.create_task(
+                "analyze",
+                {"paper_id": paper_id, "stuck_recover": True},
+                related_paper_id=paper_id,
+            )
+            await db.commit()
+            out = await analyze_agent.execute(ana_task)
+            score = float(out.get("relevance_score", 0.0))
+            paper = await db.get(Paper, paper_id)
+            if paper:
+                paper.status = (
+                    PaperStatus.pending_review if score >= 0.6 else PaperStatus.rejected
+                )
+                paper.updated_at = datetime.now(timezone.utc)
+                await db.commit()
+            logger.info(
+                "[analyze] 自动修复分析完成 paper_id=%s score=%.2f", paper_id, score
+            )
+    except Exception as e:
+        logger.warning("[analyze] 自动修复分析失败 paper_id=%s err=%s", paper_id, e)
+        async with AsyncSessionLocal() as db2:
+            paper2 = await db2.get(Paper, paper_id)
+            if paper2:
+                paper2.status = PaperStatus.rejected
+                paper2.updated_at = datetime.now(timezone.utc)
+                await db2.commit()
+
+
+async def _cleanup_stale_download_tasks() -> None:
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(AgentTask).where(
+                AgentTask.task_type == TaskType.download,
+                AgentTask.status == TaskStatus.running,
+                AgentTask.started_at.is_not(None),
+                AgentTask.started_at < cutoff,
+            )
+        )
+        stale = list(result.scalars().all())
+        if not stale:
+            return
+        now = datetime.now(timezone.utc)
+        for t in stale:
+            t.status = TaskStatus.failed
+            t.error_message = "下载任务超时，已由调度器自动终止"
+            t.finished_at = now
+        await db.commit()
+        logger.warning("清理超时下载任务 %s 个", len(stale))
+
+
+def start_scheduler() -> asyncio.Task:
+    """启动每分钟检查一次的队列任务（非阻塞）。"""
+    global _task
+    if _task is not None and not _task.done():
+        return _task
+    _task = asyncio.create_task(_scheduler_loop(), name="scholarmind_scheduler")
+    return _task
+
+
+async def stop_scheduler() -> None:
+    global _task
+    if _task is None or _task.done():
+        return
+    _task.cancel()
+    try:
+        await _task
+    except asyncio.CancelledError:
+        pass
+    _task = None

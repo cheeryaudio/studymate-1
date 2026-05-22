@@ -34,6 +34,30 @@ class PaperListResponse(BaseModel):
     page_size: int
 
 
+class ImportPapersResponse(BaseModel):
+    items: list[PaperOut]
+
+
+class PaperTextOut(BaseModel):
+    paper_id: str
+    title: str
+    content: str
+    char_count: int
+    has_references_truncated: bool = False
+
+
+class PaperTranslationOut(BaseModel):
+    paper_id: str
+    status: str
+    source_lang: str = "auto"
+    target_lang: str = "zh"
+    mode: str = "free"
+    content: Optional[str] = None
+    char_count: Optional[int] = None
+    error_message: Optional[str] = None
+    updated_at: Optional[datetime] = None
+
+
 class PaperStatusPatchBody(BaseModel):
     status: PaperStatus
     reason: Optional[str] = None
