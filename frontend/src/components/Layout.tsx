@@ -136,7 +136,7 @@ export function Layout() {
           </div>
           <nav style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
             {navItem('/chat', '对话')}
-            {navItem('/research', 'AI 快捷')}
+            {navItem('/research', '研究任务')}
             {navItem('/papers', '文献库')}
             {navItem('/graph', '知识图谱')}
             {navItem('/settings', '设置')}

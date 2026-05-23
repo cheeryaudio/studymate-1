@@ -351,6 +351,7 @@ export type StreamHandlers = {
   onPaperCandidates?: (batch: PaperCandidateBatch) => void;
   onAgentPlan?: (plan: AgentPlan) => void;
   onAgentEvent?: (event: AgentEvent) => void;
+  onConversationTitle?: (title: string) => void;
 };
 
 function createSsePostStream(path: string, body: unknown, handlers: StreamHandlers): AbortController {
@@ -439,6 +440,12 @@ function createSsePostStream(path: string, body: unknown, handlers: StreamHandle
           ) {
             const event = normalizeAgentEvent(data.content);
             if (event) handlers.onAgentEvent?.(event);
+          } else if (
+            data.type === 'conversation_title' &&
+            typeof data.content === 'string'
+          ) {
+            const t = data.content.trim();
+            if (t) handlers.onConversationTitle?.(t);
           } else if (data.type === 'done') {
             sawDone = true;
             handlers.onDone();
@@ -463,7 +470,7 @@ function normalizeConversation(raw: Record<string, unknown>): Conversation {
     raw.updated_at != null ? String(raw.updated_at) : created;
   return {
     id: String(raw.id),
-    title: String(raw.title ?? '新会话'),
+    title: String(raw.title ?? '新对话'),
     message_count: Number(raw.message_count ?? 0),
     created_at: created,
     updated_at: updated,

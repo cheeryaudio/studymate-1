@@ -137,11 +137,8 @@ export function RagSettingsCard() {
           borderBottom: `1px solid ${C.border}`,
         }}
       >
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: C.text }}>Rerank 重排</div>
-          <p style={{ margin: '6px 0 0', fontSize: 12, color: C.muted, lineHeight: 1.55 }}>
-            开启后对向量召回结果做精排（消耗 Rerank 供应商算力）；关闭则仅用向量相似度，更省算力。
-          </p>
+        <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, color: C.text }}>
+          Rerank 重排
         </div>
         {loading ? (
           <span style={{ fontSize: 12, color: C.placeholder }}>…</span>
@@ -151,12 +148,9 @@ export function RagSettingsCard() {
       </div>
 
       <div style={{ paddingTop: 16 }}>
-        <label style={{ display: 'block', fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 6 }}>
+        <label style={{ display: 'block', fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 10 }}>
           默认 Top-K
         </label>
-        <p style={{ margin: '0 0 10px', fontSize: 12, color: C.muted, lineHeight: 1.55 }}>
-          每次 RAG 最多召回的文献片段数（默认 5）。对话中 Agent 也可按你的要求临时改为其他值（如「找 12 篇」）。
-        </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <input
             type="number"
@@ -178,7 +172,7 @@ export function RagSettingsCard() {
             }}
           />
           <span style={{ fontSize: 12, color: C.muted }}>
-            范围 {topKMin}–{topKMax}，失焦自动保存
+            {topKMin}–{topKMax}
           </span>
         </div>
       </div>

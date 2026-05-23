@@ -19,7 +19,7 @@ class Conversation(Base):
     title: Mapped[Optional[str]] = mapped_column(
         String(512),
         nullable=True,
-        default="新会话",
+        default="新对话",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

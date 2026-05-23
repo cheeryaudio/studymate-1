@@ -19,6 +19,10 @@ from app.agents.agent_loop import run_agent_loop
 from app.agents.identity_loader import agent_identity_prompt
 from app.agents.tool_router import ToolRouteDecision, resolve_tool
 from app.api.tasks import _background_download, queue_download_task
+from app.chat.conversation_title import (
+    generate_conversation_title,
+    is_placeholder_conversation_title,
+)
 from app.config import get_settings, llm_is_ready
 from app.database import AsyncSessionLocal, get_db
 from app.models.chat_candidate import (
@@ -77,6 +81,31 @@ def _mode_system(mode: str) -> str:
 
 def _llm_configured() -> bool:
     return llm_is_ready(get_settings())
+
+
+async def _maybe_autotitle_conversation(
+    session: AsyncSession,
+    conv: Conversation,
+    user_message: str,
+) -> str | None:
+    """首条用户消息后，将占位标题替换为精炼标题。"""
+    if not is_placeholder_conversation_title(conv.title):
+        return None
+    user_count = await session.scalar(
+        select(func.count())
+        .select_from(Message)
+        .where(
+            Message.conversation_id == conv.id,
+            Message.role == "user",
+        )
+    )
+    if int(user_count or 0) != 1:
+        return None
+    title = await generate_conversation_title(user_message)
+    conv.title = title
+    conv.updated_at = datetime.now(timezone.utc)
+    await session.commit()
+    return title
 
 
 def _sse_bytes(payload: dict) -> bytes:
@@ -468,7 +497,7 @@ async def create_conversation(
 ) -> CreateConversationResponse:
     """创建新会话。"""
     cid = str(uuid.uuid4())
-    title = (body.title or "").strip() or "新会话"
+    title = (body.title or "").strip() or "新对话"
     conv = Conversation(id=cid, title=title)
     session.add(conv)
     await session.commit()
@@ -694,6 +723,14 @@ async def chat_stream(
                 session.add(user_msg)
                 conv.updated_at = datetime.now(timezone.utc)
                 await session.commit()
+
+                new_title = await _maybe_autotitle_conversation(
+                    session, conv, body.message
+                )
+                if new_title:
+                    yield _sse_bytes(
+                        {"type": "conversation_title", "content": new_title}
+                    )
 
                 mode = body.mode or "ask"
                 if mode == "chat":

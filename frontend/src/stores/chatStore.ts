@@ -229,6 +229,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const startStream = chatApi.streamChat(streamPayload);
 
     const ac = startStream({
+      onConversationTitle: (title) => {
+        const id = convId;
+        if (!id) return;
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === id ? { ...c, title } : c,
+          ),
+        }));
+      },
       onToken: (chunk) =>
         set((s) => ({
           streamingContent: s.streamingContent + chunk,

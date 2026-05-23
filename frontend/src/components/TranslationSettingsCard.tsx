@@ -6,27 +6,11 @@ import { toast } from '../stores/toastStore';
 import type { FreeTranslateProvider, TranslationSettings } from '../types';
 import { C } from '../theme/colors';
 
-const PROVIDER_OPTIONS: { value: FreeTranslateProvider; label: string; hint: string }[] = [
-  {
-    value: 'bing',
-    label: 'Bing（Microsoft Edge）',
-    hint: '国内可用，无需 API Key，推荐默认',
-  },
-  {
-    value: 'google',
-    label: 'Google',
-    hint: '需能访问 Google 网络',
-  },
-  {
-    value: 'baidu',
-    label: '百度翻译',
-    hint: '请填写下方开放平台 App ID 与密钥',
-  },
-  {
-    value: 'libretranslate',
-    label: 'LibreTranslate',
-    hint: '需填写 API Key；可填自建服务地址',
-  },
+const PROVIDER_OPTIONS: { value: FreeTranslateProvider; label: string }[] = [
+  { value: 'bing', label: 'Bing' },
+  { value: 'google', label: 'Google' },
+  { value: 'baidu', label: '百度翻译' },
+  { value: 'libretranslate', label: 'LibreTranslate' },
 ];
 
 const lbl: React.CSSProperties = {
@@ -177,9 +161,6 @@ export function TranslationSettingsCard() {
           </button>
         )}
       </div>
-      <p style={{ margin: '0 0 16px', fontSize: 12, color: C.muted, lineHeight: 1.5 }}>
-        文献阅读划词翻译与「免费」全文翻译使用此引擎。部分用户无法访问 Google，请在下方选择 Bing、百度或 LibreTranslate。
-      </p>
 
       {loading ? (
         <p style={{ color: C.muted, fontSize: 13 }}>加载中…</p>
@@ -209,12 +190,7 @@ export function TranslationSettingsCard() {
                   onChange={() => setProvider(opt.value)}
                   style={{ marginTop: 3 }}
                 />
-                <span>
-                  <strong>{opt.label}</strong>
-                  <span style={{ display: 'block', fontSize: 11, color: C.muted, marginTop: 2 }}>
-                    {opt.hint}
-                  </span>
-                </span>
+                <span>{opt.label}</span>
               </label>
             ))}
           </div>

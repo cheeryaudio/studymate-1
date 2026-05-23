@@ -1,4 +1,4 @@
-// AI 快捷指令：预填对话输入并跳转 /chat（主能力由 Agent 执行，非独立 API 页）。
+// 研究任务：预填对话输入并跳转 /chat。
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -72,11 +72,7 @@ export function ResearchPage() {
 
   return (
     <div style={{ padding: 24, maxWidth: 720, margin: '0 auto', color: C.text }}>
-      <h1 style={{ fontSize: 20, fontWeight: 700, marginBottom: 8 }}>AI 快捷指令</h1>
-      <p style={{ color: C.muted, fontSize: 14, lineHeight: 1.6, marginBottom: 20 }}>
-        研究分析、文献库总结、实验设计等能力已统一由<strong style={{ color: C.text }}> 对话 Agent </strong>
-        执行。填写下方内容后点击按钮，将跳转到对话页并预填指令（你可修改后再发送）。
-      </p>
+      <h1 style={{ fontSize: 20, fontWeight: 700, marginBottom: 20 }}>研究任务</h1>
 
       <section style={{ ...CARD, marginBottom: 16 }}>
         <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>文献阅读（PDF）</div>
@@ -189,20 +185,6 @@ export function ResearchPage() {
         >
           在对话中设计实验（Plan 模式）→
         </button>
-      </section>
-
-      <section style={{ ...CARD, background: C.panel }}>
-        <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.55 }}>
-          外网检索、下载、向量化、图谱抽取等也可直接在{' '}
-          <button
-            type="button"
-            style={{ background: 'none', border: 'none', color: C.accent, cursor: 'pointer', padding: 0, fontSize: 13 }}
-            onClick={() => navigate('/chat')}
-          >
-            对话
-          </button>{' '}
-          中用自然语言描述，例如：「帮我搜 3 篇 RL 论文并下载分析」。
-        </div>
       </section>
     </div>
   );
