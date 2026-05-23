@@ -6,38 +6,14 @@ import React, { useEffect, useState } from 'react';
 import { configApi, getApiBaseUrl } from '../api/client';
 import { ProviderEditCard } from '../components/ProviderEditCard';
 import { ReadinessPanel } from '../components/ReadinessPanel';
+import { RagSettingsCard } from '../components/RagSettingsCard';
 import { TranslationSettingsCard } from '../components/TranslationSettingsCard';
 import { useLayoutShell } from '../components/Layout';
 import { toast } from '../stores/toastStore';
 import type { ConnectionMode } from '../constants/providers';
 
 import type { PaperStatus, ProviderConfig, SystemStats } from '../types';
-
-
-
-const C = {
-
-  bg: '#0f1117',
-
-  panel: '#1a1d27',
-
-  border: '#2d3148',
-
-  text: '#e2e8f0',
-
-  muted: '#94a3b8',
-
-  accent: '#6366f1',
-
-  ok: '#10b981',
-
-  err: '#ef4444',
-
-  warn: '#f59e0b',
-
-  slate: '#64748b',
-
-};
+import { C } from '../theme/colors';
 
 
 
@@ -484,6 +460,8 @@ export function SettingsPage() {
                 testing={testBusy === 'rerank'}
 
               />
+
+              <RagSettingsCard />
 
             </>
 

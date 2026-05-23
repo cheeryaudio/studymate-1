@@ -1,6 +1,6 @@
 /* pdf.js 文本层：透明文字叠在画布上，支持划词选中 */
 .pdf-js-viewer {
-  --pdf-selection: rgba(99, 102, 241, 0.35);
+  --pdf-selection: rgba(255, 255, 255, 0.28);
 }
 
 .pdf-js-viewer__pages {

@@ -19,18 +19,7 @@ import type {
   TranslateSelectionResult,
 } from '../types';
 
-const C = {
-  bg: '#0f1117',
-  panel: '#1a1d27',
-  card: '#242736',
-  border: '#2d3148',
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  accent: '#6366f1',
-  ok: '#10b981',
-  warn: '#f59e0b',
-  err: '#ef4444',
-};
+import { C } from '../theme/colors';
 
 const SCALE_STEPS = [0.85, 1, 1.15, 1.35, 1.6, 1.9, 2.2];
 
@@ -84,15 +73,18 @@ export function PaperReaderPage() {
   const load = useCallback(async () => {
     if (!paperId) return;
     setLoading(true);
+    setPaper(null);
+    setTranslation(null);
+    setPaperTasks([]);
     try {
-      const [p, tr, tasks] = await Promise.all([
-        papersApi.getPaper(paperId),
+      const p = await papersApi.getPaper(paperId);
+      setPaper(p);
+      const [trRes, tasksRes] = await Promise.allSettled([
         papersApi.getPaperTranslation(paperId),
         papersApi.getPaperTasks(paperId, 8),
       ]);
-      setPaper(p);
-      setTranslation(tr);
-      setPaperTasks(tasks);
+      if (trRes.status === 'fulfilled') setTranslation(trRes.value);
+      if (tasksRes.status === 'fulfilled') setPaperTasks(tasksRes.value);
     } catch {
       /* axios 拦截器已提示 */
     } finally {
@@ -233,7 +225,7 @@ export function PaperReaderPage() {
               </button>
             </>
           ) : null}
-          <button type="button" onClick={() => void load()} style={ghostBtn(C.accent)}>
+          <button type="button" onClick={() => void load()} style={ghostBtn(C.text)}>
             刷新
           </button>
         </div>
@@ -243,6 +235,12 @@ export function PaperReaderPage() {
         <main style={{ minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           {loading ? (
             <div style={{ padding: 20, color: C.muted }}>加载中…</div>
+          ) : loading ? (
+            <div style={{ padding: 24, color: C.muted, textAlign: 'center' }}>加载文献信息…</div>
+          ) : !paper ? (
+            <div style={{ padding: 24, color: C.err, textAlign: 'center' }}>
+              无法加载文献信息，请返回文献库重试。
+            </div>
           ) : !hasPdf ? (
             <div style={{ padding: 24, color: C.err, textAlign: 'center' }}>
               该文献尚未下载 PDF，无法阅读原文。请返回文献库点击「下载 PDF」后再进入阅读。
@@ -413,7 +411,7 @@ export function PaperReaderPage() {
                 type="button"
                 disabled={!!fullBusy || !hasPdf}
                 onClick={() => void translateFull('free')}
-                style={primaryBtn(!!fullBusy || !hasPdf, C.accent)}
+                style={primaryBtn(!!fullBusy || !hasPdf, C.accentBtn)}
               >
                 {fullBusy === 'free' ? '免费翻译中...' : '免费翻译全文'}
               </button>
@@ -475,7 +473,7 @@ export function PaperReaderPage() {
             type="button"
             disabled={!paper}
             onClick={askAgentAboutSelection}
-            style={floatActionBtn(false, C.accent)}
+            style={floatActionBtn(false, C.accentBtn)}
           >
             向 Agent 提问
           </button>
@@ -489,8 +487,8 @@ function primarySmallBtn(): React.CSSProperties {
   return {
     border: 'none',
     borderRadius: 8,
-    background: C.accent,
-    color: '#fff',
+    background: C.accentBtn,
+    color: C.accentBtnText,
     padding: '6px 10px',
     fontSize: 12,
     fontWeight: 600,
@@ -498,12 +496,12 @@ function primarySmallBtn(): React.CSSProperties {
   };
 }
 
-function floatActionBtn(disabled: boolean, bg = C.panel): React.CSSProperties {
+function floatActionBtn(disabled: boolean, bg: string = C.borderStrong): React.CSSProperties {
   return {
     border: 'none',
     borderRadius: 999,
     background: bg,
-    color: '#fff',
+    color: bg === C.accentBtn ? C.accentBtnText : C.text,
     padding: '8px 12px',
     fontSize: 12,
     cursor: disabled ? 'not-allowed' : 'pointer',
@@ -527,7 +525,7 @@ function primaryBtn(disabled: boolean, color: string): React.CSSProperties {
   return {
     border: 'none',
     background: disabled ? C.border : color,
-    color: '#fff',
+    color: disabled ? C.muted : C.accentBtnText,
     borderRadius: 8,
     padding: '8px 10px',
     cursor: disabled ? 'not-allowed' : 'pointer',

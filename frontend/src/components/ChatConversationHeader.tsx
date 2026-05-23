@@ -1,11 +1,12 @@
 // 对话页顶栏：当前会话标题与创建时间
 import { formatConversationCreatedAt } from '../utils/formatDate';
+import { C } from '../theme/colors';
 
 const chrome = {
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  panel: '#1a1d27',
-  border: '#2d3148',
+  text: C.text,
+  muted: C.muted,
+  panel: C.panel,
+  border: C.border,
 } as const;
 
 export interface ChatConversationHeaderProps {

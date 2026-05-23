@@ -19,15 +19,7 @@ import {
   defaultModelRerank,
   fixedRerankModelChoices,
 } from '../utils/providerFormDefaults';
-
-const C = {
-  panel: '#1a1d27',
-  border: '#2d3148',
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  accent: '#6366f1',
-  ok: '#10b981',
-};
+import { C, themeCssVars } from '../theme/colors';
 
 const RERANK_OPTIONS: { value: string; label: string }[] = [
   { value: 'none', label: '不启用' },
@@ -40,15 +32,11 @@ const RERANK_OPTIONS: { value: string; label: string }[] = [
 ];
 
 const formCssVars: React.CSSProperties = {
-  ['--text-secondary' as string]: C.muted,
-  ['--text-muted' as string]: '#64748b',
+  ...themeCssVars(),
+  ['--text-muted' as string]: C.placeholder,
   ['--success' as string]: C.ok,
-  ['--warning' as string]: '#f59e0b',
-  ['--bg-primary' as string]: '#242736',
-  ['--border' as string]: C.border,
-  ['--radius' as string]: '8px',
-  ['--color-accent' as string]: C.accent,
-  ['--text-primary' as string]: C.text,
+  ['--warning' as string]: C.warn,
+  ['--bg-primary' as string]: C.card,
 };
 
 const lbl: React.CSSProperties = {
@@ -86,8 +74,8 @@ const primaryBtn: React.CSSProperties = {
   padding: '10px 20px',
   borderRadius: 8,
   border: 'none',
-  background: C.accent,
-  color: '#fff',
+  background: C.accentBtn,
+  color: C.accentBtnText,
   cursor: 'pointer',
   fontWeight: 600,
 };
@@ -96,8 +84,8 @@ const primaryBtnSmall: React.CSSProperties = {
   padding: '8px 16px',
   borderRadius: 8,
   border: 'none',
-  background: C.accent,
-  color: '#fff',
+  background: C.accentBtn,
+  color: C.accentBtnText,
   cursor: 'pointer',
   fontSize: 13,
 };
@@ -410,7 +398,7 @@ export function ProviderEditCard({
           ) : null}
           <div>
             API Key：
-            <span style={{ color: data.key_configured ? C.ok : '#ef4444' }}>
+            <span style={{ color: data.key_configured ? C.ok : C.errText }}>
               {data.key_configured ? '已配置' : '未配置'}
             </span>
           </div>
@@ -596,7 +584,7 @@ export function ProviderEditCard({
                 </>
               ) : needOllamaTags && ollamaTagsError ? (
                 <>
-                  <p style={{ fontSize: 12, color: '#f59e0b', marginBottom: 6 }}>
+                  <p style={{ fontSize: 12, color: C.warn, marginBottom: 6 }}>
                     无法获取模型列表，请手动输入（需使用支持 rerank 的模型；并确认 Base URL 与浏览器可访问该主机）。
                   </p>
                   <input

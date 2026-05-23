@@ -8,11 +8,12 @@ import {
   type PDFDocumentProxy,
   type PDFPageProxy,
 } from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 import '../styles/pdf-viewer.css';
+import { C } from '../theme/colors';
 
-GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+// 固定路径 public/pdf.worker.min.mjs，避免 Vite 哈希资源在 nginx 下 MIME/SPA 回退导致 worker 加载失败
+GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdf.worker.min.mjs`;
 
 export type PdfJsViewerPhase = 'loading' | 'ready' | 'error';
 
@@ -172,7 +173,7 @@ export function PdfJsViewer({
 
   if (phase === 'loading') {
     return (
-      <div className={className} style={{ ...style, color: '#94a3b8', padding: 24, textAlign: 'center' }}>
+      <div className={className} style={{ ...style, color: C.muted, padding: 24, textAlign: 'center' }}>
         PDF 加载中…
       </div>
     );
@@ -180,7 +181,7 @@ export function PdfJsViewer({
 
   if (phase === 'error') {
     return (
-      <div className={className} style={{ ...style, color: '#ef4444', padding: 24, textAlign: 'center' }}>
+      <div className={className} style={{ ...style, color: C.errText, padding: 24, textAlign: 'center' }}>
         PDF 加载失败{errorMsg ? `（${errorMsg}）` : ''}
       </div>
     );
@@ -195,7 +196,7 @@ export function PdfJsViewer({
       style={{
         height: '100%',
         overflow: 'auto',
-        background: '#1e2130',
+        background: C.bg,
         ...style,
       }}
       onMouseUp={onMouseUp}

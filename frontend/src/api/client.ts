@@ -28,6 +28,8 @@ import type {
   TranslationSettings,
   TranslateSelectionResult,
   FreeTranslateProvider,
+  RagRerankSettings,
+  RagSettings,
 } from '../types';
 
 function trimTrailingSlashes(s: string): string {
@@ -210,11 +212,13 @@ function parseSearchResult(x: unknown): SearchResult | null {
   const sc = o.score;
   const score = typeof sc === 'number' ? sc : Number(sc ?? 0);
   const title = o.title != null ? String(o.title) : undefined;
+  const filename = o.filename != null ? String(o.filename) : undefined;
   return {
     paper_id,
     text,
     score: Number.isFinite(score) ? score : 0,
     title,
+    filename,
   };
 }
 
@@ -230,6 +234,7 @@ function parseRagMeta(x: unknown): RagMeta | null {
     embed_ok: o.embed_ok !== undefined ? Boolean(o.embed_ok) : undefined,
     search_ok: o.search_ok !== undefined ? Boolean(o.search_ok) : undefined,
     rerank_ok: o.rerank_ok !== undefined ? Boolean(o.rerank_ok) : undefined,
+    top_k: o.top_k != null ? Number(o.top_k) : undefined,
     hint,
     error: o.error != null ? String(o.error) : undefined,
   };
@@ -759,6 +764,31 @@ export const configApi = {
   async getStats(): Promise<SystemStats> {
     const { data } = await axiosInstance.get<SystemStats>('/api/config/stats');
     return data;
+  },
+
+  async getRagSettings(): Promise<RagSettings> {
+    const { data } = await axiosInstance.get<RagSettings>('/api/config/rag/settings');
+    return data;
+  },
+
+  async updateRagSettings(patch: {
+    use_rerank?: boolean;
+    top_k?: number;
+  }): Promise<{ success: boolean; message: string }> {
+    const { data } = await axiosInstance.post<{ success: boolean; message: string }>(
+      '/api/config/rag/settings/update',
+      patch,
+    );
+    return data;
+  },
+
+  async getRagRerankSettings(): Promise<RagRerankSettings> {
+    const s = await this.getRagSettings();
+    return { use_rerank: s.use_rerank };
+  },
+
+  async updateRagRerankSettings(use_rerank: boolean): Promise<{ success: boolean; message: string }> {
+    return this.updateRagSettings({ use_rerank });
   },
 
   async getTranslationSettings(): Promise<TranslationSettings> {

@@ -156,6 +156,26 @@ class SystemStatsResponse(BaseModel):
     conversations: SystemStatsConversationsBlock
 
 
+class RagRerankSettingsOut(BaseModel):
+    use_rerank: bool = True
+
+
+class RagRerankSettingsUpdateBody(BaseModel):
+    use_rerank: bool
+
+
+class RagSettingsOut(BaseModel):
+    use_rerank: bool = True
+    top_k: int = 5
+    top_k_min: int = 1
+    top_k_max: int = 30
+
+
+class RagSettingsUpdateBody(BaseModel):
+    use_rerank: bool | None = None
+    top_k: int | None = None
+
+
 class TranslationSettingsOut(BaseModel):
     provider: Literal["google", "bing", "baidu", "libretranslate"] = "bing"
     libretranslate_base_url: str = "https://libretranslate.com"

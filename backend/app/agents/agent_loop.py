@@ -51,6 +51,7 @@ _AGENT_SYSTEM = """{operational_rules}
 规则：
 - 需要真实数据或系统操作时，必须先 tool，再根据返回的 summary/data 在后续步骤 finish
 - 可多步：例如先 list_papers 或 search_local_library，再 ingest_paper，再 query_library_rag
+- 用户要求「找 N 篇/条」相关文献：query_library_rag 的 top_k 设为 N，或先 set_rag_top_k 再 RAG；勿编造未检索到的文献
 - 外网 search_external_papers 后提醒用户在界面确认；用户说确认下载时用 confirm_pending_downloads
 - 不要编造 paper_id；从工具返回的 data 中取 id
 - 禁止「无法访问 PubMed/Google Scholar」等套话；外网检索用 search_external_papers，本地库用 query_library_rag / search_local_library

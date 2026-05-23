@@ -187,11 +187,22 @@ async def enrich_rag_sources(
     if not ids:
         return list(rows)
     result = await session.execute(select(Paper).where(Paper.id.in_(list(ids))))
-    title_map = {p.id: p.title or "" for p in result.scalars().all()}
+    papers = list(result.scalars().all())
+    title_map = {p.id: (p.title or "").strip() for p in papers}
+    filename_map = {
+        p.id: (p.local_path or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+        for p in papers
+    }
     enriched: list[dict] = []
     for r in rows:
         pid = str(r.get("paper_id", ""))
-        enriched.append({**r, "title": title_map.get(pid, "")})
+        enriched.append(
+            {
+                **r,
+                "title": title_map.get(pid, ""),
+                "filename": filename_map.get(pid, ""),
+            }
+        )
     return enriched
 
 

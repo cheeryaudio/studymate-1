@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
 
 import type { GraphLink, GraphNode } from '../types';
+import { C, GRAPH_NODE_HIGHLIGHT_STROKE, GRAPH_TYPE_COLORS } from '../theme/colors';
 
 interface KnowledgeGraphProps {
   nodes: GraphNode[];
@@ -11,32 +12,37 @@ interface KnowledgeGraphProps {
   onNodeDoubleClick: (node: GraphNode) => void;
 }
 
-const TYPE_COLORS: Record<string, string> = {
-  Method: '#6366f1',
-  Dataset: '#10b981',
-  Task: '#f59e0b',
-  Metric: '#ef4444',
-  Institution: '#8b5cf6',
-  Concept: '#06b6d4',
-};
+const TYPE_COLORS: Record<string, string> = { ...GRAPH_TYPE_COLORS };
 
 type SimNode = GraphNode & d3.SimulationNodeDatum;
 type SimLink = d3.SimulationLinkDatum<SimNode> & GraphLink;
 type Point = { x: number; y: number };
-type SpringState = {
-  node: SimNode;
-  vx: number;
-  vy: number;
-  targetX: number;
-  targetY: number;
-  settleAsBase: boolean;
-  driver?: SimNode;
-  restDx?: number;
-  restDy?: number;
-};
 
 function getNodeId(x: string | GraphNode): string {
   return typeof x === 'string' ? x : x.id;
+}
+
+/** 松手后将非固定节点拉回初始布局 */
+function createHomeRestoreForce(
+  nodes: SimNode[],
+  homeById: Map<string, Point>,
+  getStrength: () => number,
+  isPinned: (node: SimNode) => boolean,
+): d3.Force<SimNode, undefined> {
+  const force: d3.Force<SimNode, undefined> = (alpha) => {
+    const strength = getStrength();
+    if (strength <= 0) return;
+    for (const node of nodes) {
+      if (isPinned(node)) continue;
+      const home = homeById.get(node.id);
+      if (!home) continue;
+      const dx = home.x - (node.x ?? 0);
+      const dy = home.y - (node.y ?? 0);
+      node.vx = (node.vx ?? 0) + dx * strength * alpha;
+      node.vy = (node.vy ?? 0) + dy * strength * alpha;
+    }
+  };
+  return force;
 }
 
 export function KnowledgeGraph({
@@ -162,11 +168,12 @@ export function KnowledgeGraph({
       node.x = center.x + (Math.random() - 0.5) * 80;
       node.y = center.y + (Math.random() - 0.5) * 80;
     });
-    const basePositions = new Map<string, Point>();
-    const springStates = new Map<string, SpringState>();
-    let springAnimationFrame: number | null = null;
-    let draggingNode: SimNode | null = null;
-    let dragNeighborIds = new Set<string>();
+
+    const homeById = new Map<string, Point>();
+    let homesCaptured = false;
+    let restoreStrength = 0;
+    let isRestoring = false;
+    let dragActiveCount = 0;
 
     const simulation = d3
       .forceSimulation<SimNode>(simNodes)
@@ -181,12 +188,37 @@ export function KnowledgeGraph({
           .strength(0.42),
       )
       .force('charge', d3.forceManyBody().strength(chargeStrength))
-      .force('clusterX', d3.forceX<SimNode>((d) => componentCenters[componentByNode.get(d.id) ?? 0]?.x ?? width / 2).strength(0.08))
-      .force('clusterY', d3.forceY<SimNode>((d) => componentCenters[componentByNode.get(d.id) ?? 0]?.y ?? height / 2).strength(0.08))
-      .force('collide', d3.forceCollide<SimNode>().radius((d) => (radiusMap.get(d.id) || 6) + 14).strength(0.75));
+      .force(
+        'clusterX',
+        d3
+          .forceX<SimNode>((d) => componentCenters[componentByNode.get(d.id) ?? 0]?.x ?? width / 2)
+          .strength(0.08),
+      )
+      .force(
+        'clusterY',
+        d3
+          .forceY<SimNode>((d) => componentCenters[componentByNode.get(d.id) ?? 0]?.y ?? height / 2)
+          .strength(0.08),
+      )
+      .force('collide', d3.forceCollide<SimNode>().radius((d) => (radiusMap.get(d.id) || 6) + 14).strength(0.75))
+      .force(
+        'restore',
+        createHomeRestoreForce(
+          simNodes,
+          homeById,
+          () => restoreStrength,
+          (node) => node.fx != null || node.fy != null,
+        ),
+      );
 
-    simulation.tick(260);
-    simulation.stop();
+    function captureHomes() {
+      simNodes.forEach((n) => {
+        homeById.set(n.id, {
+          x: n.x ?? width / 2,
+          y: n.y ?? height / 2,
+        });
+      });
+    }
 
     const linkSel = linkLayer
       .selectAll<SVGLineElement, SimLink>('line')
@@ -210,8 +242,8 @@ export function KnowledgeGraph({
       .data(simNodes)
       .join('circle')
       .attr('r', (d) => radiusMap.get(d.id) || 6)
-      .attr('fill', (d) => TYPE_COLORS[d.type] || '#64748b')
-      .attr('stroke', (d) => (highlightedSet.has(d.id) ? '#fbbf24' : '#ffffff'))
+      .attr('fill', (d) => TYPE_COLORS[d.type] || C.slate)
+      .attr('stroke', (d) => (highlightedSet.has(d.id) ? GRAPH_NODE_HIGHLIGHT_STROKE : '#ffffff'))
       .attr('stroke-width', (d) => (highlightedSet.has(d.id) ? 2.6 : 0.6))
       .style('cursor', 'pointer');
 
@@ -250,102 +282,6 @@ export function KnowledgeGraph({
       labelSel.attr('x', (d) => (d.x ?? 0) + 8).attr('y', (d) => (d.y ?? 0) - 8);
     }
 
-    function captureBasePositions() {
-      simNodes.forEach((n) => {
-        basePositions.set(n.id, {
-          x: n.x ?? width / 2,
-          y: n.y ?? height / 2,
-        });
-      });
-    }
-
-    function stopSpringAnimation() {
-      if (springAnimationFrame != null) {
-        window.cancelAnimationFrame(springAnimationFrame);
-        springAnimationFrame = null;
-      }
-    }
-
-    function setSpringTarget(
-      node: SimNode,
-      targetX: number,
-      targetY: number,
-      settleAsBase: boolean,
-      driver?: SimNode,
-      restDx?: number,
-      restDy?: number,
-    ) {
-      const prev = springStates.get(node.id);
-      if (prev) {
-        prev.targetX = targetX;
-        prev.targetY = targetY;
-        prev.settleAsBase = settleAsBase;
-        prev.driver = driver;
-        prev.restDx = restDx;
-        prev.restDy = restDy;
-        return;
-      }
-      springStates.set(node.id, {
-        node,
-        vx: 0,
-        vy: 0,
-        targetX,
-        targetY,
-        settleAsBase,
-        driver,
-        restDx,
-        restDy,
-      });
-    }
-
-    function runSpringAnimation() {
-      if (springAnimationFrame != null) return;
-      const step = () => {
-        let moving = false;
-        springStates.forEach((state) => {
-          if (state.driver && state.restDx != null && state.restDy != null) {
-            state.targetX = (state.driver.x ?? state.targetX) - state.restDx;
-            state.targetY = (state.driver.y ?? state.targetY) - state.restDy;
-          }
-          const x = state.node.x ?? state.targetX;
-          const y = state.node.y ?? state.targetY;
-          const ax = (state.targetX - x) * 0.16;
-          const ay = (state.targetY - y) * 0.16;
-          state.vx = (state.vx + ax) * 0.84;
-          state.vy = (state.vy + ay) * 0.84;
-          state.node.x = x + state.vx;
-          state.node.y = y + state.vy;
-
-          if (
-            Math.abs(state.targetX - (state.node.x ?? 0)) > 0.25 ||
-            Math.abs(state.targetY - (state.node.y ?? 0)) > 0.25 ||
-            Math.abs(state.vx) > 0.25 ||
-            Math.abs(state.vy) > 0.25
-          ) {
-            moving = true;
-          }
-        });
-        renderPositions();
-
-        if (moving || draggingNode) {
-          springAnimationFrame = window.requestAnimationFrame(step);
-        } else {
-          springStates.forEach((state) => {
-            state.node.x = state.targetX;
-            state.node.y = state.targetY;
-            if (state.settleAsBase) {
-              basePositions.set(state.node.id, { x: state.targetX, y: state.targetY });
-            }
-          });
-          springStates.clear();
-          springAnimationFrame = null;
-          renderPositions();
-        }
-      };
-
-      springAnimationFrame = window.requestAnimationFrame(step);
-    }
-
     function highlightSelection(activeId: string | null) {
       if (!activeId) {
         nodeSel.style('opacity', 1);
@@ -375,73 +311,58 @@ export function KnowledgeGraph({
       labelSel.style('opacity', (d) => (d.id === activeId || related.has(d.id) ? 1 : 0));
     }
 
-    renderPositions();
-    captureBasePositions();
+    simulation.on('tick', renderPositions);
+    simulation.on('end', () => {
+      if (!homesCaptured) {
+        captureHomes();
+        homesCaptured = true;
+        simulation.stop();
+        return;
+      }
+      if (isRestoring) {
+        restoreStrength = 0;
+        isRestoring = false;
+        if (dragActiveCount === 0) {
+          simulation.stop();
+        }
+      }
+    });
+
+    simulation.alpha(1).restart();
 
     nodeSel.call(
       d3
         .drag<SVGCircleElement, SimNode>()
-        .on('start', (_, d) => {
-          simulation.stop();
-          captureBasePositions();
-          stopSpringAnimation();
-          springStates.clear();
-          draggingNode = d;
-          dragNeighborIds = new Set((neighborMap.get(d.id) || []).map(({ node }) => node.id));
+        .on('start', (event, d) => {
+          dragActiveCount += 1;
+          restoreStrength = 0;
+          isRestoring = false;
+          if (!event.active) simulation.alphaTarget(0.28).restart();
+          d.fx = d.x;
+          d.fy = d.y;
           svg.style('cursor', 'grabbing');
           selectedNodeIdRef.current = d.id;
           setSelectedNodeId(d.id);
           highlightSelection(d.id);
         })
         .on('drag', (event, d) => {
-          const start = basePositions.get(d.id) || { x: d.x ?? event.x, y: d.y ?? event.y };
-          const dx = event.x - start.x;
-          const dy = event.y - start.y;
-          const neighbors = neighborMap.get(d.id) || [];
-          d.x = event.x;
-          d.y = event.y;
-          neighbors.forEach(({ node }) => {
-            const base = basePositions.get(node.id);
-            if (!base) return;
-            setSpringTarget(
-              node,
-              base.x + dx,
-              base.y + dy,
-              true,
-              d,
-              start.x - base.x,
-              start.y - base.y,
-            );
-          });
-          simNodes.forEach((node) => {
-            if (node.id === d.id || dragNeighborIds.has(node.id)) return;
-            const base = basePositions.get(node.id);
-            if (!base) return;
-            setSpringTarget(node, base.x + dx * 0.025, base.y + dy * 0.025, false);
-          });
-          runSpringAnimation();
-          renderPositions();
+          d.fx = event.x;
+          d.fy = event.y;
         })
-        .on('end', (_, d) => {
-          draggingNode = null;
-          basePositions.set(d.id, { x: d.x ?? 0, y: d.y ?? 0 });
-          const neighbors = neighborMap.get(d.id) || [];
-          neighbors.forEach(({ node }) => {
-            const state = springStates.get(node.id);
-            if (state) {
-              state.settleAsBase = true;
-              state.driver = undefined;
-              state.restDx = undefined;
-              state.restDy = undefined;
-            }
-          });
-          simNodes.forEach((node) => {
-            if (node.id === d.id || dragNeighborIds.has(node.id)) return;
-            const base = basePositions.get(node.id);
-            if (!base) return;
-            setSpringTarget(node, base.x, base.y, false);
-          });
-          runSpringAnimation();
+        .on('end', (event, d) => {
+          dragActiveCount = Math.max(0, dragActiveCount - 1);
+          if (!event.active) simulation.alphaTarget(0);
+
+          if (d.x != null && d.y != null) {
+            homeById.set(d.id, { x: d.x, y: d.y });
+          }
+          d.fx = null;
+          d.fy = null;
+
+          isRestoring = true;
+          restoreStrength = 0.1;
+          simulation.alpha(0.55).restart();
+
           svg.style('cursor', 'grab');
         }),
     );
@@ -482,11 +403,7 @@ export function KnowledgeGraph({
       highlightSelection(null);
     });
 
-    simulation.on('tick', renderPositions);
-    simulation.on('end', captureBasePositions);
-
     return () => {
-      stopSpringAnimation();
       simulation.stop();
     };
   }, [adjacency, chargeStrength, highlightedNodeIds, links, nodes, showDenseHint]);
@@ -500,9 +417,9 @@ export function KnowledgeGraph({
             top: 10,
             left: 12,
             zIndex: 3,
-            color: '#cbd5e1',
+            color: C.textSecondary,
             fontSize: 12,
-            background: 'rgba(15,23,42,0.8)',
+            background: 'rgba(0,0,0,0.75)',
             padding: '4px 8px',
             borderRadius: 6,
           }}
@@ -518,10 +435,10 @@ export function KnowledgeGraph({
             top: tooltip.y,
             zIndex: 4,
             pointerEvents: 'none',
-            background: 'rgba(15,23,42,0.92)',
-            border: '1px solid rgba(148,163,184,0.4)',
+            background: 'rgba(0,0,0,0.9)',
+            border: `1px solid ${C.border}`,
             borderRadius: 6,
-            color: '#e2e8f0',
+            color: C.text,
             padding: '4px 8px',
             fontSize: 12,
           }}

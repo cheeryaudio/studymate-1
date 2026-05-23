@@ -6,17 +6,7 @@ import { tasksApi } from '../api/client';
 import { usePapersStore } from '../stores/papersStore';
 import { toast } from '../stores/toastStore';
 import type { Paper, Task } from '../types';
-
-const C = {
-  card: '#242736',
-  border: '#2d3148',
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  placeholder: '#4a5568',
-  accent: '#6366f1',
-  ok: '#10b981',
-  err: '#fca5a5',
-};
+import { C } from '../theme/colors';
 
 const TASK_TYPE_LABEL: Record<Task['task_type'], string> = {
   search: '外网检索',
@@ -32,8 +22,8 @@ const btnPrimary: React.CSSProperties = {
   padding: '6px 8px',
   borderRadius: 6,
   border: 'none',
-  background: C.accent,
-  color: '#fff',
+  background: C.accentBtn,
+  color: C.accentBtnText,
   cursor: 'pointer',
   fontSize: 12,
 };
@@ -258,7 +248,7 @@ export function TaskActivitySidebar() {
                         style={{
                           height: 6,
                           borderRadius: 999,
-                          background: '#1a1d27',
+                          background: C.panel,
                           overflow: 'hidden',
                           border: `1px solid ${C.border}`,
                         }}

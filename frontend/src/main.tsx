@@ -3,14 +3,17 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 
 import App from './App';
+import { applyThemeCssVars, C } from './theme/colors';
+
+applyThemeCssVars();
 
 const globalCss = `
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root {
   height: 100%;
   margin: 0;
-  background: #0f1117;
-  color: #e2e8f0;
+  background: ${C.bg};
+  color: ${C.text};
 }
 body {
   margin: 0;
@@ -55,7 +58,7 @@ button:focus-visible,
 input[type="button"]:focus-visible,
 input[type="submit"]:focus-visible,
 input[type="reset"]:focus-visible {
-  outline: 2px solid #6366f1;
+  outline: 2px solid ${C.accent};
   outline-offset: 2px;
 }
 

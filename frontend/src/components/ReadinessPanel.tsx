@@ -3,16 +3,7 @@ import { useState } from 'react';
 import { configApi } from '../api/client';
 import { toast } from '../stores/toastStore';
 import type { ReadinessCheckItem } from '../types';
-
-const C = {
-  card: '#242736',
-  border: '#2d3148',
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  accent: '#6366f1',
-  ok: '#10b981',
-  err: '#ef4444',
-};
+import { C } from '../theme/colors';
 
 export function ReadinessPanel() {
   const [busy, setBusy] = useState(false);
@@ -63,8 +54,8 @@ export function ReadinessPanel() {
             border: 'none',
             borderRadius: 8,
             padding: '8px 14px',
-            background: busy ? C.border : C.accent,
-            color: '#fff',
+            background: busy ? C.border : C.accentBtn,
+            color: busy ? C.muted : C.accentBtnText,
             cursor: busy ? 'not-allowed' : 'pointer',
             fontSize: 13,
             fontWeight: 600,
@@ -100,7 +91,7 @@ export function ReadinessPanel() {
                 padding: 10,
                 borderRadius: 8,
                 border: `1px solid ${C.border}`,
-                background: '#1a1d27',
+                background: C.panel,
                 fontSize: 12,
               }}
             >

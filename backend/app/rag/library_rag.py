@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.identity_loader import agent_identity_prompt
 from app.config import get_settings, llm_is_ready
+from app.rag.rag_settings import clamp_rag_top_k
 from app.models.conversation import Message
 from app.providers import get_llm_provider
 from app.rag.library_helpers import (
@@ -86,6 +87,7 @@ async def answer_library_question(
     mode: str,
     *,
     tool_name: str = "ask_rag",
+    top_k: int | None = None,
 ) -> tuple[list[str], list[dict], dict[str, Any]]:
     """基于本地文献库检索并流式生成回答。"""
     stmt = (
@@ -97,7 +99,10 @@ async def answer_library_question(
     hist_result = await session.execute(stmt)
     history = list(reversed(list(hist_result.scalars().all())))
 
-    rows, used_fallback, stats, report = await gather_library_rows(session, message, top_k=8)
+    top_k_used = clamp_rag_top_k(top_k)
+    rows, used_fallback, stats, report = await gather_library_rows(
+        session, message, top_k=top_k_used
+    )
     presence_q = is_library_presence_query(message)
     search_topic = extract_library_search_topic(message)
 
@@ -129,14 +134,19 @@ async def answer_library_question(
         ctx = format_rag_context(rows)
         lead = (
             f"【系统已查询本地文献库】检索主题：「{search_topic}」。"
-            f"共 {len(rows)} 条匹配记录。"
+            f"共 {len(rows)} 条匹配记录（本次 Top-K={top_k_used}）。"
         )
         if presence_q:
             lead += "用户询问库内是否存在相关文献：请明确回答「有」或「没有」，并列出匹配文献标题。"
+        relevance = (
+            "请仅根据以上内容回答，勿声称无法访问文献库或外网数据库。"
+            "若用户要求特定篇数：按相关度介绍文献；末尾相似度较低的片段可能不相关，"
+            "应甄别后如实说明实际相关篇数与内容，勿强行凑满条数。"
+        )
         openai_msgs.append(
             {
                 "role": "system",
-                "content": f"{lead}\n\n{ctx}\n\n请仅根据以上内容回答，勿声称无法访问文献库或外网数据库。",
+                "content": f"{lead}\n\n{ctx}\n\n{relevance}",
             }
         )
     else:
@@ -171,6 +181,7 @@ async def answer_library_question(
         "embed_ok": report.embed_ok,
         "search_ok": report.search_ok,
         "rerank_ok": report.rerank_ok,
+        "top_k": top_k_used,
         "hint": rag_hint_message(stats, len(rag_sources), used_fallback=used_fallback),
         "tool": tool_name,
     }

@@ -4,15 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { configApi } from '../api/client';
 import { toast } from '../stores/toastStore';
 import type { FreeTranslateProvider, TranslationSettings } from '../types';
-
-const C = {
-  panel: '#1a1d27',
-  border: '#2d3148',
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  accent: '#6366f1',
-  ok: '#10b981',
-};
+import { C } from '../theme/colors';
 
 const PROVIDER_OPTIONS: { value: FreeTranslateProvider; label: string; hint: string }[] = [
   {
@@ -48,7 +40,7 @@ function inp(): React.CSSProperties {
   return {
     width: '100%',
     padding: '8px 10px',
-    background: '#242736',
+    background: C.card,
     border: `1px solid ${C.border}`,
     borderRadius: 8,
     color: C.text,
@@ -73,8 +65,8 @@ const primaryBtn: React.CSSProperties = {
   padding: '8px 16px',
   borderRadius: 8,
   border: 'none',
-  background: C.accent,
-  color: '#fff',
+  background: C.accentBtn,
+  color: C.accentBtnText,
   cursor: 'pointer',
   fontSize: 13,
 };
@@ -192,7 +184,7 @@ export function TranslationSettingsCard() {
       {loading ? (
         <p style={{ color: C.muted, fontSize: 13 }}>加载中…</p>
       ) : !settings && !editing ? (
-        <p style={{ color: '#ef4444', fontSize: 13 }}>无法加载翻译配置</p>
+        <p style={{ color: C.errText, fontSize: 13 }}>无法加载翻译配置</p>
       ) : editing ? (
         <>
           <label style={lbl}>默认引擎</label>

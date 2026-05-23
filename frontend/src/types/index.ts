@@ -32,6 +32,17 @@ export type TranslateMode = 'free' | 'llm';
 
 export type FreeTranslateProvider = 'google' | 'bing' | 'baidu' | 'libretranslate';
 
+export interface RagRerankSettings {
+  use_rerank: boolean;
+}
+
+export interface RagSettings {
+  use_rerank: boolean;
+  top_k: number;
+  top_k_min: number;
+  top_k_max: number;
+}
+
 export interface TranslationSettings {
   provider: FreeTranslateProvider;
   libretranslate_base_url: string;
@@ -95,6 +106,8 @@ export interface SearchResult {
   text: string;
   score: number;
   title?: string;
+  /** 文献库本地 PDF 文件名（无标题时用于引用展示） */
+  filename?: string;
 }
 
 /** 对话 RAG 检索状态（SSE rag_meta） */
@@ -123,6 +136,7 @@ export interface RagMeta {
   embed_ok?: boolean;
   search_ok?: boolean;
   rerank_ok?: boolean;
+  top_k?: number;
   hint: string;
   error?: string;
 }

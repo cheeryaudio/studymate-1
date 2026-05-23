@@ -64,6 +64,16 @@ class Settings(BaseSettings):
     RERANK_API_KEY: Optional[str] = None
     RERANK_MODEL: str = "rerank-multilingual-v3.0"
     RERANK_BASE_URL: Optional[str] = None
+    RAG_USE_RERANK: bool = Field(
+        default=True,
+        description="RAG 检索是否调用 Rerank 重排；关闭则仅用向量相似度排序，可节省算力",
+    )
+    RAG_TOP_K: int = Field(
+        default=5,
+        ge=1,
+        le=30,
+        description="RAG 默认召回片段数（Top-K）；Agent 可在单次工具调用中覆盖",
+    )
 
     FREE_TRANSLATE_PROVIDER: str = Field(
         default="bing",

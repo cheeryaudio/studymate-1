@@ -7,15 +7,7 @@ import { ChatConversationRow } from './ChatConversationRow';
 import { TaskActivitySidebar } from './TaskActivitySidebar';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
-
-const C = {
-  bg: '#0f1117',
-  panel: '#1a1d27',
-  border: '#2d3148',
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  accent: '#6366f1',
-};
+import { C } from '../theme/colors';
 
 export type LayoutShellContextValue = {
   setRightPanel: (node: React.ReactNode | null) => void;
@@ -104,7 +96,7 @@ export function Layout() {
         borderRadius: 8,
         textDecoration: 'none',
         color: isActive ? C.text : C.muted,
-        background: isActive ? '#242736' : 'transparent',
+        background: isActive ? C.card : 'transparent',
         borderLeft: isActive ? `3px solid ${C.accent}` : '3px solid transparent',
         fontWeight: isActive ? 600 : 400,
       })}
@@ -168,7 +160,7 @@ export function Layout() {
               padding: '8px 12px',
               borderRadius: 8,
               border: `1px solid ${C.border}`,
-              background: '#242736',
+              background: C.card,
               color: C.text,
               cursor: 'pointer',
               fontSize: 13,

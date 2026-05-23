@@ -2,15 +2,16 @@
 import type { CSSProperties } from 'react';
 
 import type { Conversation } from '../types';
+import { C } from '../theme/colors';
 
 const chrome = {
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  accent: '#6366f1',
-  panelActive: '#242736',
-  border: '#2d3148',
-  delete: '#f87171',
-  deleteDisabled: '#575c6b',
+  text: C.text,
+  muted: C.muted,
+  accent: C.accent,
+  panelActive: C.card,
+  border: C.border,
+  delete: C.muted,
+  deleteDisabled: C.placeholder,
 } as const;
 
 export interface ChatConversationRowProps {
@@ -102,7 +103,7 @@ export function ChatConversationRow({
           style={{
             ...miniBtn,
             color: deleteDisabled ? chrome.deleteDisabled : chrome.delete,
-            borderColor: deleteDisabled ? chrome.deleteDisabled : '#7f1d1d',
+            borderColor: deleteDisabled ? chrome.deleteDisabled : C.borderStrong,
             cursor: deleteDisabled ? 'not-allowed' : 'pointer',
           }}
         >

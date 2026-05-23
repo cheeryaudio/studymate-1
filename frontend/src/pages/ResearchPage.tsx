@@ -5,10 +5,11 @@ import { useNavigate } from 'react-router-dom';
 import { papersApi } from '../api/client';
 import { useChatStore } from '../stores/chatStore';
 import type { AgentMode, Paper } from '../types';
+import { C } from '../theme/colors';
 
 const CARD: React.CSSProperties = {
-  background: '#242736',
-  border: '1px solid #2d3148',
+  background: C.card,
+  border: `1px solid ${C.border}`,
   borderRadius: 10,
   padding: 20,
 };
@@ -17,9 +18,9 @@ const INPUT: React.CSSProperties = {
   width: '100%',
   padding: '12px 14px',
   borderRadius: 10,
-  border: '1px solid #2d3148',
-  background: '#1a1d27',
-  color: '#e2e8f0',
+  border: `1px solid ${C.border}`,
+  background: C.panel,
+  color: C.text,
   fontSize: 14,
   outline: 'none',
   marginBottom: 12,
@@ -27,8 +28,8 @@ const INPUT: React.CSSProperties = {
 };
 
 const BTN_PRIMARY: React.CSSProperties = {
-  background: '#6366f1',
-  color: '#fff',
+  background: C.accentBtn,
+  color: C.accentBtnText,
   padding: '8px 20px',
   borderRadius: 8,
   border: 'none',
@@ -70,16 +71,16 @@ export function ResearchPage() {
   };
 
   return (
-    <div style={{ padding: 24, maxWidth: 720, margin: '0 auto', color: '#e2e8f0' }}>
+    <div style={{ padding: 24, maxWidth: 720, margin: '0 auto', color: C.text }}>
       <h1 style={{ fontSize: 20, fontWeight: 700, marginBottom: 8 }}>AI 快捷指令</h1>
-      <p style={{ color: '#94a3b8', fontSize: 14, lineHeight: 1.6, marginBottom: 20 }}>
-        研究分析、文献库总结、实验设计等能力已统一由<strong style={{ color: '#e2e8f0' }}> 对话 Agent </strong>
+      <p style={{ color: C.muted, fontSize: 14, lineHeight: 1.6, marginBottom: 20 }}>
+        研究分析、文献库总结、实验设计等能力已统一由<strong style={{ color: C.text }}> 对话 Agent </strong>
         执行。填写下方内容后点击按钮，将跳转到对话页并预填指令（你可修改后再发送）。
       </p>
 
       <section style={{ ...CARD, marginBottom: 16 }}>
         <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>文献阅读（PDF）</div>
-        <p style={{ margin: '0 0 12px', color: '#94a3b8', fontSize: 13 }}>
+        <p style={{ margin: '0 0 12px', color: C.muted, fontSize: 13 }}>
           阅读与划词翻译仍在阅读器中进行；分析与总结请走对话。
         </p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -190,12 +191,12 @@ export function ResearchPage() {
         </button>
       </section>
 
-      <section style={{ ...CARD, background: '#1a1d27' }}>
-        <div style={{ fontSize: 13, color: '#94a3b8', lineHeight: 1.55 }}>
+      <section style={{ ...CARD, background: C.panel }}>
+        <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.55 }}>
           外网检索、下载、向量化、图谱抽取等也可直接在{' '}
           <button
             type="button"
-            style={{ background: 'none', border: 'none', color: '#6366f1', cursor: 'pointer', padding: 0, fontSize: 13 }}
+            style={{ background: 'none', border: 'none', color: C.accent, cursor: 'pointer', padding: 0, fontSize: 13 }}
             onClick={() => navigate('/chat')}
           >
             对话

@@ -1,6 +1,8 @@
 // 轻量 Markdown：换行、**粗体**、`行内代码`、```代码块```（无外部依赖）。
 import React from 'react';
 
+import { C } from '../theme/colors';
+
 function parseBoldSegment(text: string, keyPrefix: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const re = /\*\*(.+?)\*\*/g;
@@ -78,8 +80,8 @@ export function renderMarkdown(text: string): React.ReactElement {
             margin: '8px 0',
             padding: 12,
             borderRadius: 8,
-            background: '#0f1117',
-            border: '1px solid #2d3148',
+            background: C.bg,
+            border: `1px solid ${C.border}`,
             overflow: 'auto',
             fontSize: 13,
             fontFamily: 'ui-monospace, monospace',

@@ -74,6 +74,14 @@ from app.schemas.config import (
 
     SystemStatsVectorBlock,
 
+    RagRerankSettingsOut,
+
+    RagRerankSettingsUpdateBody,
+
+    RagSettingsOut,
+
+    RagSettingsUpdateBody,
+
     TranslationSettingsOut,
 
     TranslationSettingsUpdateBody,
@@ -88,6 +96,7 @@ from app.schemas.config import (
 
 )
 
+from app.rag.rag_settings import RAG_TOP_K_MAX, RAG_TOP_K_MIN, clamp_rag_top_k
 from app.utils.env_file import merge_env_updates
 
 from app.utils.logger import get_logger
@@ -618,6 +627,64 @@ async def update_providers(body: ProviderUpdateBody) -> ProviderUpdateResponse:
     clear_provider_caches()
 
     return ProviderUpdateResponse()
+
+
+def _rag_settings_out() -> RagSettingsOut:
+    s = get_settings()
+    return RagSettingsOut(
+        use_rerank=bool(s.RAG_USE_RERANK),
+        top_k=clamp_rag_top_k(),
+        top_k_min=RAG_TOP_K_MIN,
+        top_k_max=RAG_TOP_K_MAX,
+    )
+
+
+def _rag_rerank_settings_out() -> RagRerankSettingsOut:
+    return RagRerankSettingsOut(use_rerank=bool(get_settings().RAG_USE_RERANK))
+
+
+@router.get("/rag/settings", response_model=RagSettingsOut)
+async def get_rag_settings() -> RagSettingsOut:
+    """RAG 检索：Rerank 开关与默认 Top-K。"""
+    return _rag_settings_out()
+
+
+@router.post("/rag/settings/update", response_model=ProviderUpdateResponse)
+async def update_rag_settings(body: RagSettingsUpdateBody) -> ProviderUpdateResponse:
+    if body.use_rerank is None and body.top_k is None:
+        raise HTTPException(status_code=400, detail="请至少提供 use_rerank 或 top_k")
+    updates: dict[str, str] = {}
+    if body.use_rerank is not None:
+        updates["RAG_USE_RERANK"] = "true" if body.use_rerank else "false"
+    if body.top_k is not None:
+        updates["RAG_TOP_K"] = str(clamp_rag_top_k(body.top_k))
+    try:
+        merge_env_updates(_ENV_PATH, updates)
+        reload_settings()
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"写入 .env 失败: {e}") from e
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"配置格式无效: {e}") from e
+    clear_provider_caches()
+    parts: list[str] = []
+    if body.use_rerank is not None:
+        parts.append("已开启 RAG Rerank" if body.use_rerank else "已关闭 RAG Rerank")
+    if body.top_k is not None:
+        parts.append(f"默认 Top-K 已设为 {clamp_rag_top_k()}")
+    return ProviderUpdateResponse(message="；".join(parts) if parts else "RAG 设置已更新")
+
+
+@router.get("/rag/rerank", response_model=RagRerankSettingsOut)
+async def get_rag_rerank_settings() -> RagRerankSettingsOut:
+    """RAG 是否启用 Rerank 重排（关闭则仅用向量检索分数）。"""
+    return _rag_rerank_settings_out()
+
+
+@router.post("/rag/rerank/update", response_model=ProviderUpdateResponse)
+async def update_rag_rerank_settings(
+    body: RagRerankSettingsUpdateBody,
+) -> ProviderUpdateResponse:
+    return await update_rag_settings(RagSettingsUpdateBody(use_rerank=body.use_rerank))
 
 
 def _translation_settings_out() -> TranslationSettingsOut:

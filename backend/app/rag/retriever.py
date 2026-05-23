@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.config import get_settings
 from app.providers import get_embed_provider, get_rerank_provider
 from app.rag.vector_store import VectorStore
 from app.utils.logger import get_logger
@@ -67,6 +68,21 @@ class Retriever:
                 return report
 
             if not results:
+                return report
+
+            if not get_settings().RAG_USE_RERANK:
+                report.rerank_ok = False
+                out = []
+                for r in results[:top_k]:
+                    out.append(
+                        {
+                            "text": str(r.get("text", "")),
+                            "paper_id": str(r.get("paper_id", "")),
+                            "score": float(r.get("score", 0.0)),
+                            "source_type": "vector",
+                        }
+                    )
+                report.chunks = out
                 return report
 
             texts = [r["text"] for r in results]

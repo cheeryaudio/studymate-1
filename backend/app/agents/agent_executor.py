@@ -83,13 +83,35 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "query_library_rag",
-        "description": "基于已向量化文献做语义检索并生成回答（RAG）",
+        "description": (
+            "基于已向量化文献做语义检索并生成回答（RAG）。"
+            "用户要求检索 N 篇/条时，请设置 top_k=N（1-30）。"
+            "未指定 top_k 时使用设置页默认值。"
+        ),
         "parameters": {
             "type": "object",
             "properties": {
                 "question": {"type": "string", "description": "要问文献库的问题"},
+                "top_k": {
+                    "type": "integer",
+                    "description": "本次召回片段上限（1-30），默认用配置 RAG_TOP_K",
+                },
             },
             "required": ["question"],
+        },
+    },
+    {
+        "name": "set_rag_top_k",
+        "description": (
+            "将 RAG 默认 Top-K 写入系统配置（后续未指定 top_k 的 query_library_rag 使用）。"
+            "用户明确要求「找 N 篇」时，也可仅在 query_library_rag 传 top_k=N。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "top_k": {"type": "integer", "description": "1-30"},
+            },
+            "required": ["top_k"],
         },
     },
     {
@@ -216,6 +238,8 @@ async def execute_tool(
             return await _tool_search_local(ctx, args)
         if name == "query_library_rag":
             return await _tool_query_rag(ctx, args)
+        if name == "set_rag_top_k":
+            return await _tool_set_rag_top_k(ctx, args)
         if name == "search_external_papers":
             return await _tool_search_external(ctx, args)
         if name == "confirm_pending_downloads":
@@ -327,14 +351,18 @@ async def _tool_search_local(ctx: AgentContext, args: dict) -> ToolResult:
 
 async def _tool_query_rag(ctx: AgentContext, args: dict) -> ToolResult:
     from app.rag.library_rag import answer_library_question
+    from app.rag.rag_settings import clamp_rag_top_k
 
     question = (args.get("question") or ctx.user_message).strip()
+    raw_top_k = args.get("top_k")
+    top_k = clamp_rag_top_k(int(raw_top_k)) if raw_top_k is not None else None
     chunks, sources, rag_meta = await answer_library_question(
         ctx.session,
         ctx.conversation_id,
         question,
         "ask",
         tool_name="ask_rag",
+        top_k=top_k,
     )
     answer = "".join(chunks)
     sse: list[dict] = [{"type": "rag_meta", "content": rag_meta}]
@@ -345,6 +373,32 @@ async def _tool_query_rag(ctx: AgentContext, args: dict) -> ToolResult:
         answer[:2000] if answer else "RAG 未生成文本（请检查 LLM/向量库配置）。",
         {"answer": answer, "sources": sources, "rag_meta": rag_meta},
         sse_events=sse,
+    )
+
+
+async def _tool_set_rag_top_k(ctx: AgentContext, args: dict) -> ToolResult:
+    from pathlib import Path
+
+    from app.config import reload_settings
+    from app.providers.registry import clear_provider_caches
+    from app.rag.rag_settings import clamp_rag_top_k
+    from app.utils.env_file import merge_env_updates
+
+    try:
+        top_k = clamp_rag_top_k(int(args.get("top_k")))
+    except (TypeError, ValueError):
+        return ToolResult(False, "top_k 须为 1-30 的整数。", {"error": "invalid_top_k"})
+    env_path = Path(__file__).resolve().parent.parent.parent / ".env"
+    try:
+        merge_env_updates(env_path, {"RAG_TOP_K": str(top_k)})
+        reload_settings()
+        clear_provider_caches()
+    except OSError as e:
+        return ToolResult(False, f"写入配置失败：{e}", {"error": str(e)})
+    return ToolResult(
+        True,
+        f"已将 RAG 默认 Top-K 设为 {top_k}。后续 query_library_rag 未传 top_k 时将使用该值。",
+        {"top_k": top_k},
     )
 
 

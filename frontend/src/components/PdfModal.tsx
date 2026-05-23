@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { getPaperPdfUrl } from '../api/client';
 import { PdfJsViewer } from './PdfJsViewer';
 import type { Paper } from '../types';
+import { C } from '../theme/colors';
 
 export interface PdfModalProps {
   paper: Paper;
@@ -42,9 +43,9 @@ export default function PdfModal({ paper, onClose }: PdfModalProps) {
           width: '90vw',
           height: '90vh',
           margin: 'auto',
-          background: 'var(--bg-secondary, #1a1d27)',
+          background: `var(--bg-secondary, ${C.panel})`,
           borderRadius: 'var(--radius, 12px)',
-          border: '1px solid #2d3148',
+          border: `1px solid ${C.border}`,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -59,7 +60,7 @@ export default function PdfModal({ paper, onClose }: PdfModalProps) {
             alignItems: 'center',
             gap: 12,
             padding: '10px 14px',
-            borderBottom: '1px solid #2d3148',
+            borderBottom: `1px solid ${C.border}`,
             minHeight: 48,
           }}
         >
@@ -71,7 +72,7 @@ export default function PdfModal({ paper, onClose }: PdfModalProps) {
               flex: 1,
               fontSize: 15,
               fontWeight: 600,
-              color: '#e2e8f0',
+              color: C.text,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
@@ -87,7 +88,7 @@ export default function PdfModal({ paper, onClose }: PdfModalProps) {
           >
             −
           </button>
-          <span style={{ color: '#94a3b8', fontSize: 12 }}>{Math.round(scale * 100)}%</span>
+          <span style={{ color: C.muted, fontSize: 12 }}>{Math.round(scale * 100)}%</span>
           <button
             type="button"
             onClick={() => setScale((s) => Math.min(2.5, s + 0.15))}
@@ -101,7 +102,7 @@ export default function PdfModal({ paper, onClose }: PdfModalProps) {
               href={arxivAbs}
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: '#818cf8', fontSize: 13, textDecoration: 'none', flexShrink: 0 }}
+              style={{ color: C.accent, fontSize: 13, textDecoration: 'none', flexShrink: 0 }}
             >
               在 arXiv 打开
             </a>
@@ -121,9 +122,9 @@ export default function PdfModal({ paper, onClose }: PdfModalProps) {
 function toolbarBtn(): React.CSSProperties {
   return {
     flexShrink: 0,
-    border: '1px solid #2d3148',
-    background: '#242736',
-    color: '#94a3b8',
+    border: `1px solid ${C.border}`,
+    background: C.card,
+    color: C.muted,
     borderRadius: 8,
     padding: '6px 12px',
     cursor: 'pointer',

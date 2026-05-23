@@ -7,6 +7,7 @@ import { KnowledgeGraph } from '../components/KnowledgeGraph';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
 import type { EntityDetail, GraphData, GraphEntityType, GraphNode, Paper } from '../types';
+import { C, GRAPH_NODE_HIGHLIGHT_STROKE, GRAPH_TYPE_COLORS } from '../theme/colors';
 
 const ENTITY_TYPES: GraphEntityType[] = [
   'Method',
@@ -17,14 +18,7 @@ const ENTITY_TYPES: GraphEntityType[] = [
   'Concept',
 ];
 
-const TYPE_COLORS: Record<GraphEntityType, string> = {
-  Method: '#6366f1',
-  Dataset: '#10b981',
-  Task: '#f59e0b',
-  Metric: '#ef4444',
-  Institution: '#8b5cf6',
-  Concept: '#06b6d4',
-};
+const TYPE_COLORS: Record<GraphEntityType, string> = { ...GRAPH_TYPE_COLORS };
 
 export function GraphPage() {
   const navigate = useNavigate();
@@ -264,14 +258,14 @@ export function GraphPage() {
         style={{
           flexShrink: 0,
           padding: '10px 20px',
-          background: '#242736',
-          borderBottom: '1px solid #2d3148',
+          background: C.card,
+          borderBottom: `1px solid ${C.border}`,
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
           gap: 10,
           fontSize: 12,
-          color: '#94a3b8',
+          color: C.muted,
         }}
       >
         <span>图谱用于浏览已向量化文献的结构；抽取与更新请优先在对话中发起。</span>
@@ -305,8 +299,8 @@ export function GraphPage() {
         style={{
           height: 56,
           flexShrink: 0,
-          background: 'var(--bg-secondary, #1a1d27)',
-          borderBottom: '1px solid var(--border, #2d3148)',
+          background: `var(--bg-secondary, ${C.panel})`,
+          borderBottom: `1px solid var(--border, ${C.border})`,
           padding: '0 20px',
           display: 'flex',
           alignItems: 'center',
@@ -362,7 +356,7 @@ export function GraphPage() {
         </div>
 
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ fontSize: 12, color: '#94a3b8' }}>
+          <span style={{ fontSize: 12, color: C.muted }}>
             节点 {nodesCount} / 边 {linksCount}
           </span>
           <button
@@ -378,7 +372,7 @@ export function GraphPage() {
       </div>
 
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-        <div style={{ flex: 1, background: '#0a0a0f' }}>
+        <div style={{ flex: 1, background: C.bg }}>
           {isLoading ? (
             <div style={emptyStyle}>图谱加载中...</div>
           ) : !filteredData || filteredData.nodes.length === 0 ? (
@@ -398,14 +392,14 @@ export function GraphPage() {
           style={{
             width: 280,
             flexShrink: 0,
-            background: 'var(--bg-secondary, #1a1d27)',
-            borderLeft: '1px solid var(--border, #2d3148)',
+            background: `var(--bg-secondary, ${C.panel})`,
+            borderLeft: `1px solid var(--border, ${C.border})`,
             padding: 14,
             overflowY: 'auto',
           }}
         >
           {!selectedNode ? (
-            <div style={{ color: '#94a3b8' }}>点击节点查看详情</div>
+            <div style={{ color: C.muted }}>点击节点查看详情</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
@@ -422,8 +416,8 @@ export function GraphPage() {
                 style={{
                   alignSelf: 'flex-start',
                   fontSize: 12,
-                  background: TYPE_COLORS[selectedNode.type as GraphEntityType] || '#64748b',
-                  color: '#fff',
+                  background: TYPE_COLORS[selectedNode.type as GraphEntityType] || C.slate,
+                  color: C.white,
                   borderRadius: 8,
                   padding: '2px 8px',
                 }}
@@ -434,17 +428,18 @@ export function GraphPage() {
                 <div style={{ fontSize: 12, marginBottom: 4 }}>
                   重要性 {selectedNode.importance_score.toFixed(2)}
                 </div>
-                <div style={{ height: 8, background: '#334155', borderRadius: 8, overflow: 'hidden' }}>
+                <div style={{ height: 8, background: C.border, borderRadius: 8, overflow: 'hidden' }}>
                   <div
                     style={{
                       width: `${Math.round(selectedNode.importance_score * 100)}%`,
-                      background: '#6366f1',
+                      background:
+                        TYPE_COLORS[selectedNode.type as GraphEntityType] || C.slate,
                       height: '100%',
                     }}
                   />
                 </div>
               </div>
-              <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5 }}>
+              <div style={{ fontSize: 13, color: C.textSecondary, lineHeight: 1.5 }}>
                 {detail?.entity.description || selectedNode.description || '暂无描述'}
               </div>
               <div style={panelBlock}>
@@ -514,9 +509,9 @@ export function GraphPage() {
                       onClick={() => navigate('/papers')}
                       style={{
                         textAlign: 'left',
-                        border: '1px solid #2d3148',
-                        background: '#242736',
-                        color: '#e2e8f0',
+                        border: `1px solid ${C.border}`,
+                        background: C.card,
+                        color: C.text,
                         borderRadius: 8,
                         padding: '6px 8px',
                         cursor: 'pointer',
@@ -538,8 +533,8 @@ export function GraphPage() {
                       <div
                         key={rel.id}
                         style={{
-                          border: '1px solid #2d3148',
-                          background: '#242736',
+                          border: `1px solid ${C.border}`,
+                          background: C.card,
                           borderRadius: 8,
                           padding: '6px 8px',
                           fontSize: 12,
@@ -560,9 +555,9 @@ export function GraphPage() {
 }
 
 const controlStyle: React.CSSProperties = {
-  border: '1px solid #2d3148',
-  background: '#242736',
-  color: '#e2e8f0',
+  border: `1px solid ${C.border}`,
+  background: C.card,
+  color: C.text,
   borderRadius: 8,
   height: 34,
   padding: '0 10px',
@@ -571,9 +566,9 @@ const controlStyle: React.CSSProperties = {
 
 function toggleBtn(active: boolean): React.CSSProperties {
   return {
-    border: `1px solid ${active ? '#6366f1' : '#2d3148'}`,
-    background: active ? '#242736' : 'transparent',
-    color: active ? '#e2e8f0' : '#94a3b8',
+    border: `1px solid ${active ? C.accent : C.border}`,
+    background: active ? C.card : 'transparent',
+    color: active ? C.text : C.muted,
     borderRadius: 8,
     height: 34,
     padding: '0 10px',
@@ -582,9 +577,9 @@ function toggleBtn(active: boolean): React.CSSProperties {
 }
 
 const extractBtnSecondary: React.CSSProperties = {
-  border: '1px solid #4a5568',
+  border: `1px solid ${C.borderStrong}`,
   background: 'transparent',
-  color: '#94a3b8',
+  color: C.muted,
   borderRadius: 8,
   height: 34,
   padding: '0 12px',
@@ -593,8 +588,8 @@ const extractBtnSecondary: React.CSSProperties = {
 };
 
 const panelBlock: React.CSSProperties = {
-  border: '1px solid #2d3148',
-  background: '#242736',
+  border: `1px solid ${C.border}`,
+  background: C.card,
   borderRadius: 10,
   padding: 10,
 };
@@ -602,16 +597,16 @@ const panelBlock: React.CSSProperties = {
 const fieldLabel: React.CSSProperties = {
   display: 'block',
   fontSize: 11,
-  color: '#94a3b8',
+  color: C.muted,
   marginBottom: 4,
 };
 
 const fieldInput: React.CSSProperties = {
   width: '100%',
   boxSizing: 'border-box',
-  border: '1px solid #2d3148',
-  background: '#0f1117',
-  color: '#e2e8f0',
+  border: `1px solid ${C.border}`,
+  background: C.bg,
+  color: C.text,
   borderRadius: 8,
   padding: '7px 8px',
   fontSize: 12,
@@ -623,8 +618,8 @@ function primarySmallBtn(disabled: boolean): React.CSSProperties {
   return {
     width: '100%',
     border: 'none',
-    background: disabled ? '#334155' : '#6366f1',
-    color: '#fff',
+    background: disabled ? C.borderStrong : C.accentBtn,
+    color: disabled ? C.muted : C.accentBtnText,
     borderRadius: 8,
     padding: '8px 10px',
     cursor: disabled ? 'not-allowed' : 'pointer',
@@ -636,9 +631,9 @@ function primarySmallBtn(disabled: boolean): React.CSSProperties {
 function smallBtn(active: boolean): React.CSSProperties {
   return {
     flexShrink: 0,
-    border: `1px solid ${active ? '#fbbf24' : '#2d3148'}`,
-    background: active ? '#3a2a12' : '#242736',
-    color: active ? '#fbbf24' : '#e2e8f0',
+    border: `1px solid ${active ? GRAPH_NODE_HIGHLIGHT_STROKE : C.border}`,
+    background: active ? 'rgba(251, 191, 36, 0.12)' : C.card,
+    color: active ? GRAPH_NODE_HIGHLIGHT_STROKE : C.textSecondary,
     borderRadius: 8,
     padding: '5px 8px',
     cursor: 'pointer',
@@ -652,14 +647,14 @@ const emptyStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  color: '#94a3b8',
+  color: C.muted,
 };
 
 function chatShortcutBtn(): React.CSSProperties {
   return {
-    border: '1px solid #6366f1',
+    border: `1px solid ${C.border}`,
     background: 'transparent',
-    color: '#6366f1',
+    color: C.text,
     borderRadius: 8,
     padding: '5px 10px',
     cursor: 'pointer',

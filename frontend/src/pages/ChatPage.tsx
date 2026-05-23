@@ -15,21 +15,8 @@ import type {
   SkillMatchInfo,
   ToolRouteInfo,
 } from '../types';
+import { C } from '../theme/colors';
 import { renderMarkdown } from '../utils/renderMarkdown';
-
-const C = {
-  bg: '#0f1117',
-  panel: '#1a1d27',
-  card: '#242736',
-  border: '#2d3148',
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  placeholder: '#4a5568',
-  accent: '#6366f1',
-  ok: '#10b981',
-  warn: '#f59e0b',
-  err: '#ef4444',
-};
 
 const ASSISTANT_NAME = 'Allen';
 
@@ -57,6 +44,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_papers: '列出文献',
   search_local_library: '搜索本地库',
   query_library_rag: 'RAG 语义检索',
+  set_rag_top_k: '设置 RAG Top-K',
   search_external_papers: '外网检索候选',
   confirm_pending_downloads: '确认下载',
   queue_paper_download: '排队下载',
@@ -127,56 +115,92 @@ function RagMetaBanner({ meta }: { meta: RagMeta }) {
         fontSize: 12,
         lineHeight: 1.5,
         color: warn ? C.warn : C.muted,
-        background: warn ? 'rgba(245, 158, 11, 0.12)' : 'rgba(99, 102, 241, 0.1)',
-        border: `1px solid ${warn ? 'rgba(245, 158, 11, 0.35)' : 'rgba(99, 102, 241, 0.25)'}`,
+        background: warn ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.04)',
+        border: `1px solid ${warn ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.12)'}`,
       }}
     >
       {meta.hint}
+      {meta.top_k != null ? (
+        <div style={{ marginTop: 4, fontSize: 11, color: C.placeholder }}>本次检索 Top-K：{meta.top_k}</div>
+      ) : null}
       {meta.error ? <div style={{ marginTop: 4, color: C.err }}>{meta.error}</div> : null}
     </div>
   );
 }
 
+const AGENT_EVENTS_PREVIEW = 2;
+
+function sourceCitationLabel(s: SearchResult): string {
+  const title = s.title?.trim();
+  if (title) return title;
+  const filename = s.filename?.trim();
+  if (filename) return filename;
+  return s.paper_id || '未知文献';
+}
+
+function uniqueSourceCitations(sources: SearchResult[]): SearchResult[] {
+  const seen = new Set<string>();
+  const out: SearchResult[] = [];
+  for (const s of sources) {
+    const key = s.paper_id || sourceCitationLabel(s);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(s);
+  }
+  return out;
+}
+
 function SourcesBlock({ sources }: { sources: SearchResult[] }) {
-  const [open, setOpen] = useState(false);
+  const [showChunks, setShowChunks] = useState(false);
+  const citations = useMemo(() => uniqueSourceCitations(sources), [sources]);
+  if (!citations.length) return null;
+
   return (
-    <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
+    <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>参考文献</div>
+      <ol
         style={{
-          border: 'none',
-          background: 'transparent',
-          color: C.muted,
-          cursor: 'pointer',
-          fontSize: 13,
-          padding: 0,
+          margin: 0,
+          paddingLeft: 20,
           display: 'flex',
-          alignItems: 'center',
+          flexDirection: 'column',
           gap: 6,
         }}
       >
-        引用来源 ({sources.length}) {open ? '收起' : '展开'}
-      </button>
-      {open ? (
+        {citations.map((s, i) => (
+          <li key={`${s.paper_id}-${i}`} style={{ fontSize: 13, color: C.text, lineHeight: 1.45 }}>
+            {sourceCitationLabel(s)}
+          </li>
+        ))}
+      </ol>
+      {sources.some((s) => s.text.trim()) ? (
+        <button
+          type="button"
+          onClick={() => setShowChunks((v) => !v)}
+          style={{
+            marginTop: 10,
+            border: 'none',
+            background: 'transparent',
+            color: C.muted,
+            cursor: 'pointer',
+            fontSize: 12,
+            padding: 0,
+          }}
+        >
+          {showChunks ? '收起引用片段' : '查看引用片段'}
+        </button>
+      ) : null}
+      {showChunks ? (
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 12 }}>
           {sources.map((s, i) => (
-            <div key={`${s.paper_id}-${i}`}>
-              <div style={{ height: 6, borderRadius: 3, background: '#2d3148', overflow: 'hidden', marginBottom: 6 }}>
-                <div
-                  style={{
-                    height: '100%',
-                    width: `${Math.min(Math.max(s.score, 0), 1) * 100}%`,
-                    background: C.accent,
-                    borderRadius: 3,
-                  }}
-                />
+            <div key={`${s.paper_id}-chunk-${i}`}>
+              <div style={{ fontSize: 12, color: C.textSecondary, fontWeight: 600, marginBottom: 4 }}>
+                {sourceCitationLabel(s)}
               </div>
-              {s.title ? (
-                <div style={{ fontSize: 13, color: C.text, fontWeight: 600, marginBottom: 4 }}>{s.title}</div>
-              ) : null}
-              <div style={{ fontSize: 12, color: C.muted }}>{s.text.slice(0, 120)}{s.text.length > 120 ? '…' : ''}</div>
-              <div style={{ fontSize: 11, color: C.placeholder, marginTop: 4 }}>{s.paper_id}</div>
+              <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>
+                {s.text.slice(0, 200)}
+                {s.text.length > 200 ? '…' : ''}
+              </div>
             </div>
           ))}
         </div>
@@ -207,7 +231,7 @@ function ChatModeSelector({
             padding: '6px 12px',
             borderRadius: 999,
             border: `1px solid ${mode === m ? C.accent : C.border}`,
-            background: mode === m ? '#242736' : 'transparent',
+            background: mode === m ? C.card : 'transparent',
             color: mode === m ? C.text : C.muted,
             cursor: disabled ? 'not-allowed' : 'pointer',
             fontSize: 13,
@@ -223,12 +247,16 @@ function ChatModeSelector({
 }
 
 function ToolCallBlock({ events }: { events: AgentEvent[] }) {
+  const [showAll, setShowAll] = useState(false);
   if (!events.length) return null;
+
+  const hasMore = events.length > AGENT_EVENTS_PREVIEW;
+  const visible = showAll ? events : events.slice(0, AGENT_EVENTS_PREVIEW);
+
   return (
     <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-      <div style={{ color: C.text, fontWeight: 600, marginBottom: 8 }}>Agent 事件</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {events.map((e) => (
+        {visible.map((e) => (
           <div
             key={e.id}
             style={{
@@ -251,6 +279,23 @@ function ToolCallBlock({ events }: { events: AgentEvent[] }) {
           </div>
         ))}
       </div>
+      {hasMore ? (
+        <button
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          style={{
+            marginTop: 8,
+            border: 'none',
+            background: 'transparent',
+            color: C.muted,
+            cursor: 'pointer',
+            fontSize: 12,
+            padding: 0,
+          }}
+        >
+          {showAll ? '收起' : `展示全部（${events.length}）`}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -292,8 +337,8 @@ function AgentPlanBlock({
           border: 'none',
           borderRadius: 10,
           padding: '9px 12px',
-          background: pending ? C.accent : C.border,
-          color: '#fff',
+          background: pending ? C.accentBtn : C.border,
+          color: pending ? C.accentBtnText : C.muted,
           cursor: busy || !pending ? 'not-allowed' : 'pointer',
           fontWeight: 600,
         }}
@@ -399,8 +444,8 @@ function PaperCandidateBlock({
           border: 'none',
           borderRadius: 10,
           padding: '9px 12px',
-          background: activeCount > 0 && batch.status === 'pending' ? C.accent : C.border,
-          color: '#fff',
+          background: activeCount > 0 && batch.status === 'pending' ? C.accentBtn : C.border,
+          color: activeCount > 0 && batch.status === 'pending' ? C.accentBtnText : C.muted,
           cursor: busy || activeCount === 0 || batch.status !== 'pending' ? 'not-allowed' : 'pointer',
           fontWeight: 600,
         }}
@@ -565,7 +610,7 @@ export function ChatPage() {
               你好，我是 {ASSISTANT_NAME}
             </h1>
             <p style={{ color: C.muted, marginBottom: 24 }}>
-              ScholarMind 的科研工作者与图书管理员助手。选择 Ask / Plan / Agent，直接说你想完成什么。
+              ScholarMind 的科研助手。选择 Ask / Plan / Agent，直接说你想完成什么。
             </p>
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: '1fr' }}>
               {shortcuts.map((s) => (
@@ -603,8 +648,8 @@ export function ChatPage() {
                   style={{
                     padding: '12px 14px',
                     borderRadius: 12,
-                    background: m.role === 'user' ? C.accent : C.panel,
-                    color: m.role === 'user' ? '#fff' : C.text,
+                    background: m.role === 'user' ? C.borderStrong : C.panel,
+                    color: C.text,
                     border: m.role === 'user' ? 'none' : `1px solid ${C.border}`,
                     fontSize: 14,
                     lineHeight: 1.55,
@@ -615,11 +660,11 @@ export function ChatPage() {
                   ) : (
                     renderMarkdown(m.content)
                   )}
-                  {m.role === 'assistant' && m.sources?.length ? (
-                    <SourcesBlock sources={m.sources} />
-                  ) : null}
                   {m.role === 'assistant' && m.agent_events?.length ? (
                     <ToolCallBlock events={m.agent_events} />
+                  ) : null}
+                  {m.role === 'assistant' && m.sources?.length ? (
+                    <SourcesBlock sources={m.sources} />
                   ) : null}
                   {m.role === 'assistant' && m.agent_plan ? (
                     <AgentPlanBlock
@@ -659,6 +704,11 @@ export function ChatPage() {
                     isStreaming
                     placeholder=""
                   />
+                  {streamingSkillMatch ? (
+                    <SkillMatchBanner skill={streamingSkillMatch} />
+                  ) : null}
+                  {streamingToolRoute ? <ToolRouteBanner route={streamingToolRoute} /> : null}
+                  {streamingRagMeta ? <RagMetaBanner meta={streamingRagMeta} /> : null}
                   {streamingAgentEvents.length ? <ToolCallBlock events={streamingAgentEvents} /> : null}
                   {streamingAgentPlan ? (
                     <AgentPlanBlock
@@ -667,11 +717,6 @@ export function ChatPage() {
                       onConfirm={() => void confirmPlan(streamingAgentPlan.id)}
                     />
                   ) : null}
-                  {streamingSkillMatch ? (
-                    <SkillMatchBanner skill={streamingSkillMatch} />
-                  ) : null}
-                  {streamingToolRoute ? <ToolRouteBanner route={streamingToolRoute} /> : null}
-                  {streamingRagMeta ? <RagMetaBanner meta={streamingRagMeta} /> : null}
                   {streamingSources?.length ? <SourcesBlock sources={streamingSources} /> : null}
                   {streamingCandidateBatch ? (
                     <PaperCandidateBlock
@@ -733,8 +778,8 @@ export function ChatPage() {
               padding: '12px 18px',
               borderRadius: 10,
               border: 'none',
-              background: streamBusy ? C.err : C.accent,
-              color: '#fff',
+              background: streamBusy ? C.err : C.accentBtn,
+              color: streamBusy ? C.white : C.accentBtnText,
               cursor: 'pointer',
               fontWeight: 600,
               minWidth: 88,

@@ -12,19 +12,7 @@ import { toast } from '../stores/toastStore';
 import type { Paper, PaperStatus } from '../types';
 import { librarySearchChatPrompt, paperChatPrompt } from '../utils/paperChatPrompts';
 
-const C = {
-  bg: '#0f1117',
-  panel: '#1a1d27',
-  card: '#242736',
-  border: '#2d3148',
-  text: '#e2e8f0',
-  muted: '#94a3b8',
-  placeholder: '#4a5568',
-  accent: '#6366f1',
-  ok: '#10b981',
-  warn: '#f59e0b',
-  err: '#ef4444',
-};
+import { C } from '../theme/colors';
 
 type BusyKey = 'download' | 'analyze' | 'vectorize' | 'preprocess';
 
@@ -188,8 +176,8 @@ export function PapersPage() {
           style={{
             border: 'none',
             borderRadius: 10,
-            background: C.accent,
-            color: '#fff',
+            background: C.accentBtn,
+            color: C.accentBtnText,
             cursor: 'pointer',
             padding: '10px 14px',
             fontWeight: 600,
@@ -203,9 +191,9 @@ export function PapersPage() {
         <div
           style={{
             marginBottom: 14,
-            border: `1px solid ${C.warn}`,
-            background: '#3a2a12',
-            color: '#fde68a',
+            border: `1px solid ${C.borderStrong}`,
+            background: C.card,
+            color: C.textSecondary,
             borderRadius: 10,
             padding: '10px 12px',
             display: 'flex',
@@ -228,9 +216,9 @@ export function PapersPage() {
               })()
             }
             style={{
-              border: `1px solid ${C.warn}`,
+              border: `1px solid ${C.border}`,
               background: 'transparent',
-              color: '#fde68a',
+              color: C.text,
               borderRadius: 8,
               cursor: 'pointer',
               padding: '4px 10px',
@@ -261,7 +249,7 @@ export function PapersPage() {
                 padding: '8px 14px',
                 borderRadius: 8,
                 border: `1px solid ${statusFilter === t.key ? C.accent : C.border}`,
-                background: statusFilter === t.key ? '#242736' : 'transparent',
+                background: statusFilter === t.key ? C.card : 'transparent',
                 color: statusFilter === t.key ? C.text : C.muted,
                 cursor: 'pointer',
                 fontSize: 13,
@@ -393,7 +381,7 @@ export function PapersPage() {
                       fontSize: 11,
                       padding: '2px 8px',
                       borderRadius: 6,
-                      background: '#242736',
+                      background: C.card,
                       color: C.muted,
                     }}
                   >
@@ -404,7 +392,7 @@ export function PapersPage() {
                       fontSize: 11,
                       padding: '2px 8px',
                       borderRadius: 6,
-                      background: '#242736',
+                      background: C.card,
                       color: statusColor(p.status),
                       border: `1px solid ${C.border}`,
                     }}
@@ -628,8 +616,8 @@ function PaperActions({
           alignSelf: 'flex-start',
           border: 'none',
           borderRadius: 8,
-          background: C.accent,
-          color: '#fff',
+          background: C.accentBtn,
+          color: C.accentBtnText,
           cursor: 'pointer',
           padding: '6px 12px',
           fontSize: 12,
@@ -750,7 +738,7 @@ function ImportPapersModal({
             minHeight: 150,
             borderRadius: 12,
             border: `1px dashed ${dragging ? C.accent : C.border}`,
-            background: dragging ? '#242736' : C.card,
+            background: dragging ? C.borderStrong : C.card,
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -817,8 +805,8 @@ function ImportPapersModal({
             style={{
               border: 'none',
               borderRadius: 10,
-              background: uploading || files.length === 0 ? C.border : C.accent,
-              color: '#fff',
+              background: uploading || files.length === 0 ? C.border : C.accentBtn,
+              color: C.accentBtnText,
               cursor: uploading || files.length === 0 ? 'not-allowed' : 'pointer',
               padding: '9px 14px',
               fontWeight: 600,
@@ -837,7 +825,7 @@ function textActBtn(disabled: boolean, color: string): React.CSSProperties {
     padding: '6px 10px',
     borderRadius: 8,
     border: `1px solid ${C.border}`,
-    background: disabled ? '#1a1d27' : '#242736',
+    background: disabled ? C.panel : C.card,
     color: disabled ? C.placeholder : color,
     cursor: disabled ? 'not-allowed' : 'pointer',
     fontSize: 12,
@@ -850,8 +838,8 @@ function iconBtn(color: string): React.CSSProperties {
     height: 32,
     padding: '0 8px',
     borderRadius: 8,
-    border: `1px solid #2d3148`,
-    background: '#242736',
+    border: `1px solid ${C.border}`,
+    background: C.card,
     color,
     cursor: 'pointer',
     fontSize: 14,
@@ -863,7 +851,7 @@ function pageBtn(dis: boolean): React.CSSProperties {
     padding: '8px 16px',
     borderRadius: 8,
     border: `1px solid ${C.border}`,
-    background: dis ? '#1a1d27' : '#242736',
+    background: dis ? C.panel : C.card,
     color: dis ? C.placeholder : C.text,
     cursor: dis ? 'not-allowed' : 'pointer',
   };
