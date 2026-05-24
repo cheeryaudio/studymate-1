@@ -93,5 +93,28 @@ class VectorStore:
             )
         return out
 
+    async def delete_by_paper_id(self, paper_id: str) -> None:
+        """删除某篇文献在向量库中的全部分块。"""
+        pid = paper_id.strip()
+        if not pid:
+            return
+        cols = await self._client.get_collections()
+        names = {c.name for c in cols.collections}
+        if self.collection not in names:
+            return
+        await self._client.delete(
+            collection_name=self.collection,
+            points_selector=qm.FilterSelector(
+                filter=qm.Filter(
+                    must=[
+                        qm.FieldCondition(
+                            key="paper_id",
+                            match=qm.MatchValue(value=pid),
+                        )
+                    ]
+                )
+            ),
+        )
+
     async def close(self) -> None:
         await self._client.close()

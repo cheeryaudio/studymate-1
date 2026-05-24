@@ -26,6 +26,8 @@ CASES: list[tuple[str, str]] = [
         "请排队下载 paper_id 550e8400-e29b-41d4-a716-446655440000",
         "queue-download",
     ),
+    ("删除库里 transformer 相关论文", "delete-papers"),
+    ("确认删除", "confirm-delete-papers"),
 ]
 
 

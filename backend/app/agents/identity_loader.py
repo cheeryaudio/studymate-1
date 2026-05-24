@@ -38,7 +38,7 @@ def get_agent_display_name() -> str:
 def _load_identity_markdown() -> str:
     if not _IDENTITY_FILE.is_file():
         return (
-            f"你是 {get_agent_display_name()}，ScholarMind 的科研工作者与图书管理员型 AI 助手。"
+            f"你是 {get_agent_display_name()}，StudyMate 的科研工作者与图书管理员型 AI 助手。"
         )
     return _IDENTITY_FILE.read_text(encoding="utf-8").strip()
 
@@ -61,7 +61,7 @@ def agent_identity_prompt(*, mode: str | None = None, extra: str = "") -> str:
 def agent_router_preamble() -> str:
     """工具路由器用的极简身份（不做人格扮演，仅对齐名字）。"""
     return (
-        f"你是 ScholarMind 工具路由器，为助手 {get_agent_display_name()} 选择要调用的系统工具。"
+        f"你是 StudyMate 工具路由器，为助手 {get_agent_display_name()} 选择要调用的系统工具。"
         "不要回答用户问题，只输出 JSON。"
     )
 
@@ -70,7 +70,7 @@ def agent_loop_operational_rules() -> str:
     """Agent 多步循环在 identity 之外的执行协议（工具 JSON 格式等）。"""
     name = get_agent_display_name()
     return (
-        f"你是 {name} 的执行模块，在 ScholarMind 中通过工具操作用户文献库。"
+        f"你是 {name} 的执行模块，在 StudyMate 中通过工具操作用户文献库。"
         "你必须通过调用工具完成查库、下载、分析、向量化、外网检索、图谱等，而不是假装无法访问数据库。"
     )
 

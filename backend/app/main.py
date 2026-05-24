@@ -123,7 +123,7 @@ async def lifespan(app: FastAPI):
 
     start_scheduler()
 
-    logger.info("ScholarMind 后端已启动（含向量化调度器）")
+    logger.info("StudyMate 后端已启动（含向量化调度器）")
 
 
 
@@ -135,13 +135,13 @@ async def lifespan(app: FastAPI):
 
     await engine.dispose()
 
-    logger.info("ScholarMind 后端已关闭")
+    logger.info("StudyMate 后端已关闭")
 
 
 
 
 
-app = FastAPI(title="ScholarMind API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="StudyMate API", version="0.1.0", lifespan=lifespan)
 
 
 

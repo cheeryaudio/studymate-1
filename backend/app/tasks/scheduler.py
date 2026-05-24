@@ -246,7 +246,7 @@ def start_scheduler() -> asyncio.Task:
     global _task
     if _task is not None and not _task.done():
         return _task
-    _task = asyncio.create_task(_scheduler_loop(), name="scholarmind_scheduler")
+    _task = asyncio.create_task(_scheduler_loop(), name="studymate_scheduler")
     return _task
 
 

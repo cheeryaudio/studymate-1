@@ -32,11 +32,11 @@ from app.schemas.papers import (
     PaperTranslationOut,
 )
 from app.utils.file_manager import (
-    delete_pending_folder,
     get_paper_path,
     get_to_vectorize_path,
     move_all_pending_files_to_vectorize,
 )
+from app.utils.paper_delete import hard_delete_paper
 from app.utils.logger import get_logger
 from app.utils.pdf_text import (
     ExtractedPaperText,
@@ -442,30 +442,8 @@ async def delete_paper(
     paper_id: str,
     session: AsyncSession = Depends(get_db),
 ) -> DeletePaperResponse:
-    """硬删除任意状态文献，并清理对应本地目录。"""
-    result = await session.execute(select(Paper).where(Paper.id == paper_id))
-    paper = result.scalar_one_or_none()
-    if paper is None:
+    """硬删除任意状态文献，并清理对应本地目录与向量。"""
+    out = await hard_delete_paper(session, paper_id)
+    if not out.get("ok"):
         raise HTTPException(status_code=404, detail="文献不存在")
-
-    await session.execute(
-        update(AgentTask)
-        .where(AgentTask.related_paper_id == paper_id)
-        .values(related_paper_id=None)
-    )
-    await session.delete(paper)
-    await session.commit()
-
-    # papers / pending / to_vectorize 下该 paper 全目录清理
-    paper_dir = get_paper_path(paper_id)
-    if paper_dir.exists():
-        import shutil
-
-        shutil.rmtree(paper_dir, ignore_errors=True)
-    delete_pending_folder(paper_id)
-    to_vectorize_dir = get_to_vectorize_path(paper_id)
-    if to_vectorize_dir.exists():
-        import shutil
-
-        shutil.rmtree(to_vectorize_dir, ignore_errors=True)
     return DeletePaperResponse(success=True)

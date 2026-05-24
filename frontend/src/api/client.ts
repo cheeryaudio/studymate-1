@@ -53,7 +53,7 @@ export function getApiBaseUrl(): string {
   }
   if (import.meta.env.DEV) {
     console.warn(
-      '[ScholarMind] VITE_API_URL 为相对路径时无效，已使用 http://localhost:8000。生产构建请留空（同源）或设为完整后端 URL。',
+      '[StudyMate] VITE_API_URL 为相对路径时无效，已使用 http://localhost:8000。生产构建请留空（同源）或设为完整后端 URL。',
     );
     return 'http://localhost:8000';
   }

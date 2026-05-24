@@ -1,6 +1,7 @@
 /* pdf.js 文本层：透明文字叠在画布上，支持划词选中 */
 .pdf-js-viewer {
-  --pdf-selection: rgba(255, 255, 255, 0.28);
+  /* 淡墨蓝：在白底 PDF 上清晰可辨，区别于未选中黑色正文 */
+  --pdf-selection: rgba(100, 149, 237, 0.42);
 }
 
 .pdf-js-viewer__pages {
@@ -44,6 +45,12 @@
 
 .pdf-js-viewer .textLayer ::selection {
   background: var(--pdf-selection);
+  color: transparent;
+}
+
+.pdf-js-viewer .textLayer ::-moz-selection {
+  background: var(--pdf-selection);
+  color: transparent;
 }
 
 .pdf-js-viewer .textLayer br::selection {

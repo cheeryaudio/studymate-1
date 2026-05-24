@@ -13,10 +13,14 @@ from app.models.conversation import Message
 from app.providers import get_llm_provider
 from app.rag.library_helpers import (
     enrich_rag_sources,
+    extract_focus_paper_id,
     extract_library_search_topic,
+    extract_rag_search_query,
     get_library_stats,
     is_library_presence_query,
+    load_paper_metadata_rows,
     load_vectorized_library_digest,
+    order_rag_rows,
     rag_hint_message,
     search_papers_metadata,
 )
@@ -43,18 +47,27 @@ async def gather_library_rows(
     *,
     top_k: int = 8,
 ):
-    """向量检索 + 元数据回退，返回 rows、是否元数据回退、库统计、检索报告。"""
+    """向量检索 + 元数据回退，返回 rows、是否元数据回退、库统计、检索报告、限定 paper_id。"""
     stats = await get_library_stats(session)
-    search_topic = extract_library_search_topic(message)
+    focus_paper_id = extract_focus_paper_id(message)
+    search_query = extract_rag_search_query(message, focus_paper_id=focus_paper_id)
+    search_topic = extract_library_search_topic(search_query)
+    vector_query = search_topic if search_topic != search_query.strip() else search_query
+    filter_ids = [focus_paper_id] if focus_paper_id else None
+
     report = await Retriever().retrieve_report(
-        search_topic if search_topic != message.strip() else message,
+        vector_query,
         top_k=top_k,
+        filter_paper_ids=filter_ids,
     )
     rows = list(report.chunks)
     used_fallback = False
 
-    meta_query = search_topic or message
-    meta_rows = await search_papers_metadata(session, meta_query, limit=top_k)
+    scope_ids = [focus_paper_id] if focus_paper_id else None
+    meta_query = search_query or message
+    meta_rows = await search_papers_metadata(
+        session, meta_query, limit=top_k, paper_ids=scope_ids
+    )
     if meta_rows:
         seen_pids = {str(r.get("paper_id")) for r in rows}
         for m in meta_rows:
@@ -63,13 +76,19 @@ async def gather_library_rows(
                 rows.append(m)
                 seen_pids.add(pid)
         used_fallback = True
+    elif not rows and focus_paper_id:
+        fallback_rows = await load_paper_metadata_rows(session, [focus_paper_id])
+        if fallback_rows:
+            rows = fallback_rows
+            used_fallback = True
     elif not rows:
         meta_rows2 = await search_papers_metadata(session, message, limit=top_k)
         if meta_rows2:
             rows = meta_rows2
             used_fallback = True
 
-    return rows, used_fallback, stats, report
+    rows = order_rag_rows(rows, focus_paper_id)
+    return rows, used_fallback, stats, report, focus_paper_id
 
 
 async def vector_context_block(query: str, *, top_k: int = 8) -> str:
@@ -100,11 +119,11 @@ async def answer_library_question(
     history = list(reversed(list(hist_result.scalars().all())))
 
     top_k_used = clamp_rag_top_k(top_k)
-    rows, used_fallback, stats, report = await gather_library_rows(
+    rows, used_fallback, stats, report, focus_paper_id = await gather_library_rows(
         session, message, top_k=top_k_used
     )
     presence_q = is_library_presence_query(message)
-    search_topic = extract_library_search_topic(message)
+    search_topic = extract_rag_search_query(message, focus_paper_id=focus_paper_id)
 
     openai_msgs: list[dict[str, str]] = [
         {"role": "system", "content": agent_identity_prompt(mode=mode)},
@@ -132,10 +151,16 @@ async def answer_library_question(
             )
     elif rows:
         ctx = format_rag_context(rows)
-        lead = (
-            f"【系统已查询本地文献库】检索主题：「{search_topic}」。"
-            f"共 {len(rows)} 条匹配记录（本次 Top-K={top_k_used}）。"
-        )
+        if focus_paper_id:
+            lead = (
+                f"【系统已限定单篇文献】paper_id={focus_paper_id}；检索主题：「{search_topic}」。"
+                f"共 {len(rows)} 条片段（Top-K={top_k_used}）。请仅依据该文献内容回答，勿引用库内其他论文。"
+            )
+        else:
+            lead = (
+                f"【系统已查询本地文献库】检索主题：「{search_topic}」。"
+                f"共 {len(rows)} 条匹配记录（本次 Top-K={top_k_used}）。"
+            )
         if presence_q:
             lead += "用户询问库内是否存在相关文献：请明确回答「有」或「没有」，并列出匹配文献标题。"
         relevance = (
@@ -172,7 +197,9 @@ async def answer_library_question(
             )
         openai_msgs.append({"role": "system", "content": answer_guide})
 
-    rag_sources = await enrich_rag_sources(session, rows)
+    rag_sources = order_rag_rows(
+        await enrich_rag_sources(session, rows), focus_paper_id
+    )
     rag_meta: dict[str, Any] = {
         "hits": len(rag_sources),
         "vectorized_papers": stats.get("vectorized", 0),
@@ -182,9 +209,16 @@ async def answer_library_question(
         "search_ok": report.search_ok,
         "rerank_ok": report.rerank_ok,
         "top_k": top_k_used,
-        "hint": rag_hint_message(stats, len(rag_sources), used_fallback=used_fallback),
+        "hint": rag_hint_message(
+            stats,
+            len(rag_sources),
+            used_fallback=used_fallback,
+            focus_paper_id=focus_paper_id,
+        ),
         "tool": tool_name,
     }
+    if focus_paper_id:
+        rag_meta["focus_paper_id"] = focus_paper_id
     if report.error:
         rag_meta["error"] = report.error
 

@@ -169,29 +169,29 @@ export const useChatStore = create<ChatState>((set, get) => ({
   sendMessage: async (content: string, options?: { sources?: string[] }) => {
     const trimmed = content.trim();
     const modeNow = get().currentMode;
-    console.log('[ScholarMind chat] sendMessage called, mode:', modeNow);
+    console.log('[StudyMate chat] sendMessage called, mode:', modeNow);
 
     if (!trimmed) {
-      console.log('[ScholarMind chat] sendMessage bail: empty content');
+      console.log('[StudyMate chat] sendMessage bail: empty content');
       return;
     }
     if (get().isStreaming) {
-      console.log('[ScholarMind chat] sendMessage bail: already isStreaming');
+      console.log('[StudyMate chat] sendMessage bail: already isStreaming');
       return;
     }
 
     let convId = get().currentConversationId;
     if (!convId) {
-      console.log('[ScholarMind chat] sendMessage: no conversation_id, creating...');
+      console.log('[StudyMate chat] sendMessage: no conversation_id, creating...');
       const newId = await get().createConversation();
       convId = newId || get().currentConversationId;
       if (!convId) {
-        console.error('[ScholarMind chat] sendMessage: createConversation finished but conversation_id missing');
+        console.error('[StudyMate chat] sendMessage: createConversation finished but conversation_id missing');
         return;
       }
-      console.log('[ScholarMind chat] sendMessage: created conversation_id:', convId);
+      console.log('[StudyMate chat] sendMessage: created conversation_id:', convId);
     } else {
-      console.log('[ScholarMind chat] sendMessage: using existing conversation_id:', convId);
+      console.log('[StudyMate chat] sendMessage: using existing conversation_id:', convId);
     }
 
     const optimistic: Message = {
@@ -222,7 +222,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     };
     const defaultSources = ['arxiv', 'pubmed'];
     streamPayload.sources = options?.sources?.length ? options.sources : defaultSources;
-    console.log('[ScholarMind chat] calling streamChat...', {
+    console.log('[StudyMate chat] calling streamChat...', {
       conversation_id: convId,
       mode: streamMode,
     });

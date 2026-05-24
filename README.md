@@ -1,4 +1,4 @@
-# ScholarMind
+# StudyMate
 
 面向学术研究者的 AI 辅助平台：文献检索与下载、PDF 阅读翻译、向量库 RAG 对话、知识图谱骨架。
 

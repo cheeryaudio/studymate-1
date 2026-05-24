@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ScholarMind 冒烟测试：经 nginx(80) 或直连后端(8000) 验证核心 API。"""
+"""StudyMate 冒烟测试：经 nginx(80) 或直连后端(8000) 验证核心 API。"""
 from __future__ import annotations
 
 import json

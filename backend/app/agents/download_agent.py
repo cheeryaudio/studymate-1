@@ -18,7 +18,7 @@ from app.utils.file_manager import get_paper_path
 
 _EUTILS_ELINK = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/elink.fcgi"
 _UNPAYWALL = "https://api.unpaywall.org/v2"
-_UA = "ScholarMind/1.0 (academic research tool)"
+_UA = "StudyMate/1.0 (academic research tool)"
 
 
 def _quote_doi(doi: str) -> str:
@@ -166,7 +166,7 @@ class DownloadAgent(BaseAgent):
             return None
         d = re.sub(r"^https?://(dx\.)?doi\.org/", "", d, flags=re.I).strip()
         url = f"{_UNPAYWALL}/{_quote_doi(d)}"
-        params = {"email": "scholarmind@research.tool"}
+        params = {"email": "studymate@research.tool"}
         try:
             async with httpx.AsyncClient(
                 timeout=30.0,

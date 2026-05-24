@@ -27,7 +27,7 @@ services:
       - ./backend/storage:/app/storage
       - ./backend/.env:/app/.env
     environment:
-      - DATABASE_URL=sqlite+aiosqlite:///./storage/db/scholarmind.db
+      - DATABASE_URL=sqlite+aiosqlite:///./storage/db/studymate.db
       - QDRANT_URL=http://qdrant:6333
       - STORAGE_BASE_PATH=./storage
       - HTTP_PROXY=http://host.docker.internal:10808

@@ -26,6 +26,7 @@ from app.rag.library_helpers import (
 )
 from app.rag.paper_identity import expanded_search_limit
 from app.utils.logger import get_logger
+from app.utils.paper_delete import hard_delete_paper
 
 logger = get_logger(__name__)
 
@@ -208,6 +209,47 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "required": ["query"],
         },
     },
+    {
+        "name": "delete_paper",
+        "description": (
+            "从文献库永久删除单篇文献（含 PDF、向量与元数据，不可恢复）。"
+            "须先 list_papers/search_local_library 定位 paper_id，"
+            "并向用户说明将删哪篇，用户明确同意后再传 confirmed=true。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "paper_id": {"type": "string", "description": "要删除的文献 ID"},
+                "confirmed": {
+                    "type": "boolean",
+                    "description": "用户已明确确认删除时为 true",
+                },
+            },
+            "required": ["paper_id", "confirmed"],
+        },
+    },
+    {
+        "name": "delete_papers",
+        "description": (
+            "批量永久删除多篇文献（不可恢复）。"
+            "须先列出目标并请用户确认，再传 confirmed=true 与 paper_ids。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "paper_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "要删除的文献 ID 列表，最多 20 篇",
+                },
+                "confirmed": {
+                    "type": "boolean",
+                    "description": "用户已明确确认删除时为 true",
+                },
+            },
+            "required": ["paper_ids", "confirmed"],
+        },
+    },
 ]
 
 
@@ -260,6 +302,10 @@ async def execute_tool(
             return await _tool_extract_graph(ctx, args)
         if name == "run_fulltext_search_pipeline":
             return await _tool_run_search_pipeline(ctx, args)
+        if name == "delete_paper":
+            return await _tool_delete_paper(ctx, args)
+        if name == "delete_papers":
+            return await _tool_delete_papers(ctx, args)
         return ToolResult(False, f"未知工具：{name}", {"error": "unknown_tool"})
     except Exception as e:
         logger.exception("[agent_executor] tool %s failed", name)
@@ -635,4 +681,64 @@ async def _tool_run_search_pipeline(ctx: AgentContext, args: dict) -> ToolResult
         True,
         f"已启动外网检索+下载分析流水线 task_id={task_id}，query={query}。",
         {"task_id": task_id},
+    )
+
+
+async def _tool_delete_paper(ctx: AgentContext, args: dict) -> ToolResult:
+    if not args.get("confirmed"):
+        return ToolResult(
+            False,
+            "删除不可恢复。请先列出目标文献并请用户明确回复「确认删除」，再传 confirmed=true。",
+            {"error": "confirmation_required"},
+        )
+    paper_id = str(args.get("paper_id") or "").strip()
+    if not paper_id:
+        return ToolResult(False, "请提供 paper_id。", {"error": "missing_paper_id"})
+    out = await hard_delete_paper(ctx.session, paper_id)
+    if not out.get("ok"):
+        return ToolResult(False, f"文献不存在：{paper_id}", {"paper_id": paper_id})
+    title = out.get("title") or paper_id
+    return ToolResult(
+        True,
+        f"已永久删除《{title}》（id={paper_id}）。",
+        {"deleted": [{"paper_id": paper_id, "title": title}]},
+    )
+
+
+async def _tool_delete_papers(ctx: AgentContext, args: dict) -> ToolResult:
+    if not args.get("confirmed"):
+        return ToolResult(
+            False,
+            "批量删除不可恢复。请先列出目标并请用户明确确认，再传 confirmed=true。",
+            {"error": "confirmation_required"},
+        )
+    raw_ids = args.get("paper_ids") or []
+    if isinstance(raw_ids, str):
+        raw_ids = [raw_ids]
+    paper_ids = [str(p).strip() for p in raw_ids if str(p).strip()][:20]
+    if not paper_ids:
+        return ToolResult(False, "请提供 paper_ids 列表。", {"error": "missing_paper_ids"})
+
+    deleted: list[dict[str, str]] = []
+    not_found: list[str] = []
+    for pid in paper_ids:
+        out = await hard_delete_paper(ctx.session, pid)
+        if out.get("ok"):
+            deleted.append({"paper_id": pid, "title": str(out.get("title") or pid)})
+        else:
+            not_found.append(pid)
+
+    if not deleted:
+        return ToolResult(
+            False,
+            f"未删除任何文献（{len(not_found)} 篇不存在或已删除）。",
+            {"deleted": [], "not_found": not_found},
+        )
+    summary = f"已永久删除 {len(deleted)} 篇文献。"
+    if not_found:
+        summary += f" {len(not_found)} 篇未找到：{', '.join(not_found[:5])}"
+    return ToolResult(
+        True,
+        summary,
+        {"deleted": deleted, "not_found": not_found},
     )

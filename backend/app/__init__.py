@@ -1,1 +1,1 @@
-# ScholarMind FastAPI 应用包入口标识。
+# StudyMate FastAPI 应用包入口标识。

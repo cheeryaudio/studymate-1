@@ -16,10 +16,22 @@ from app.provider_table import (
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 
+def _resolve_sqlite_db_path() -> Path:
+    """优先 studymate.db；若仅有重命名前的 scholarmind.db 则沿用，避免空库。"""
+    db_dir = (_BACKEND_ROOT / "storage" / "db").resolve()
+    db_dir.mkdir(parents=True, exist_ok=True)
+    new_db = db_dir / "studymate.db"
+    legacy_db = db_dir / "scholarmind.db"
+    if new_db.exists():
+        return new_db
+    if legacy_db.exists():
+        return legacy_db
+    return new_db
+
+
 def _default_database_url() -> str:
     """SQLite 文件使用 backend 目录下的绝对路径，避免 cwd 不同导致无法建库。"""
-    db_path = (_BACKEND_ROOT / "storage" / "db" / "scholarmind.db").resolve()
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_path = _resolve_sqlite_db_path()
     return f"sqlite+aiosqlite:///{db_path.as_posix()}"
 
 
@@ -88,7 +100,7 @@ class Settings(BaseSettings):
     BAIDU_FANYI_SECRET_KEY: Optional[str] = None
 
     QDRANT_URL: str = "http://localhost:6333"
-    QDRANT_COLLECTION: str = "scholarmind_chunks"
+    QDRANT_COLLECTION: str = "studymate_chunks"
 
     CHAT_TOOL_ROUTER: str = Field(
         default="hybrid",

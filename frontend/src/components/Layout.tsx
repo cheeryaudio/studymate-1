@@ -131,7 +131,7 @@ export function Layout() {
           }}
         >
           <div style={{ padding: '16px 14px', borderBottom: `1px solid ${C.border}` }}>
-            <div style={{ fontWeight: 700, fontSize: 18, color: C.text }}>ScholarMind</div>
+            <div style={{ fontWeight: 700, fontSize: 18, color: C.text }}>StudyMate</div>
             <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>学术研究助手</div>
           </div>
           <nav style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>

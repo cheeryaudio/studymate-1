@@ -44,6 +44,8 @@ def create_default_tool_registry() -> ToolRegistry:
         AgentTool("preprocess_paper", "预处理论文并准备向量化", False),
         AgentTool("vectorize_paper", "将论文分块写入向量库", False),
         AgentTool("extract_graph", "从论文中抽取知识图谱实体关系", True),
+        AgentTool("delete_paper", "从文献库永久删除指定文献", True),
+        AgentTool("delete_papers", "批量永久删除多篇文献", True),
         AgentTool("research_suggest_angles", "基于文献库给出研究切入点建议", False),
         AgentTool("summarize_library", "总结当前已入库文献库", False),
     ):

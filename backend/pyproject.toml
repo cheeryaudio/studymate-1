@@ -1,7 +1,7 @@
 [project]
-name = "scholarmind-backend"
+name = "studymate-backend"
 version = "0.1.0"
-description = "ScholarMind backend — FastAPI academic research assistant"
+description = "StudyMate backend — FastAPI academic research assistant"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.110.0",

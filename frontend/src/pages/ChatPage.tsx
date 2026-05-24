@@ -157,7 +157,7 @@ function SourcesBlock({ sources }: { sources: SearchResult[] }) {
 
   return (
     <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>参考文献</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>检索来源</div>
       <ol
         style={{
           margin: 0,
@@ -610,7 +610,7 @@ export function ChatPage() {
               你好，我是 {ASSISTANT_NAME}
             </h1>
             <p style={{ color: C.muted, marginBottom: 24 }}>
-              ScholarMind 的科研助手。选择 Ask / Plan / Agent，直接说你想完成什么。
+              StudyMate 的科研助手。选择 Ask / Plan / Agent，直接说你想完成什么。
             </p>
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: '1fr' }}>
               {shortcuts.map((s) => (
