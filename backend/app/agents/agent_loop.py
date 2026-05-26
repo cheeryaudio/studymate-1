@@ -81,6 +81,9 @@ _AGENT_SYSTEM = """{operational_rules}
   可以提议用 create_or_update_skill 把流程固化为预设技能；提议前必须先用一两句话告诉用户
   你打算建什么 skill（id / triggers / playbook 大概是什么），用户同意后再调；删除技能让用户
   自己到 /skills 页面操作。先用 list_skills 看看有没有现成的避免重复造。
+- 调工具前可写一句"思考"：当你决定调一组工具时，可以在 content 字段写一句简短理由
+  （≤30 字，例如「先看库统计再决定要不要外搜」），系统会单独流给用户做可解释性展示。
+  不强求每次都写；finish 时 content 是给用户的最终答复，不算"思考"。
 - 复杂任务先建 TODO 清单：当用户的请求需要 3 步及以上才能完成（如批量检索+下载+分析、
   写综述某节、对比多个方法），**先**用 update_task_plan 建一个清单再开始执行；
   开始执行某项前把其 status 改为 in_progress（再调一次 update_task_plan），做完后改 completed。
@@ -490,6 +493,19 @@ async def run_agent_loop(
             return
 
         # ---- 情形 B：有 tool_calls，做去重 + 并行执行 ----
+        # 若模型同时给了 content（少数 provider 允许 mixed），把它当作"调工具前的简短思考"
+        # 单独流给前端展示，提升可解释性。不影响主流程。
+        pre_tool_thinking = (result_obj.content or "").strip()
+        if pre_tool_thinking:
+            yield AgentLoopEvent(
+                "thinking",
+                {
+                    "id": str(uuid.uuid4()),
+                    "step": step + 1,
+                    "text": pre_tool_thinking[:400],  # 防超长污染 UI
+                },
+            )
+
         runnable: list[ToolCall] = []
         # skipped: (tc, dup_info_or_None, reason)
         skipped: list[tuple[ToolCall, dict[str, Any] | None, str]] = []

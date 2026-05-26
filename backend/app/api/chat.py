@@ -1050,6 +1050,9 @@ async def chat_stream(
                             )
                         elif ev.type == "skill_match" and isinstance(ev.content, dict):
                             yield _sse_bytes({"type": "skill_match", "content": ev.content})
+                        elif ev.type == "thinking" and isinstance(ev.content, dict):
+                            # Agent 调工具前的简短思考；展示给用户做可解释性
+                            yield _sse_bytes({"type": "thinking", "content": ev.content})
                         elif ev.type in ("rag_meta", "sources", "paper_candidates"):
                             yield _sse_bytes({"type": ev.type, "content": ev.content})
                         elif ev.type == "token" and ev.content:

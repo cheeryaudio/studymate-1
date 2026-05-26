@@ -637,6 +637,7 @@ export function ChatPage() {
   const streamingCandidateBatch = useChatStore((s) => s.streamingCandidateBatch);
   const streamingAgentPlan = useChatStore((s) => s.streamingAgentPlan);
   const streamingAgentEvents = useChatStore((s) => s.streamingAgentEvents);
+  const streamingThoughts = useChatStore((s) => s.streamingThoughts);
   const isStreaming = useChatStore((s) => s.isStreaming);
   const currentMode = useChatStore((s) => s.currentMode);
   const setMode = useChatStore((s) => s.setMode);
@@ -946,6 +947,32 @@ export function ChatPage() {
                     color: C.text,
                   }}
                 >
+                  {streamingThoughts.length ? (
+                    <div
+                      style={{
+                        marginBottom: 8,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                      }}
+                    >
+                      {streamingThoughts.map((t) => (
+                        <div
+                          key={t.id}
+                          style={{
+                            fontSize: 12,
+                            color: C.muted,
+                            fontStyle: 'italic',
+                            paddingLeft: 8,
+                            borderLeft: `2px solid ${C.border}`,
+                          }}
+                          title={`step ${t.step}`}
+                        >
+                          💭 {t.text}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                   <StreamOutput
                     boxed={false}
                     content=""

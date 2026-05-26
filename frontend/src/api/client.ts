@@ -367,6 +367,8 @@ export type StreamHandlers = {
   onPaperCandidates?: (batch: PaperCandidateBatch) => void;
   onAgentPlan?: (plan: AgentPlan) => void;
   onAgentEvent?: (event: AgentEvent) => void;
+  /** Agent 调工具前的简短思考（可解释性）。每步可能 0-1 条。 */
+  onThinking?: (thought: { id: string; step: number; text: string }) => void;
   onConversationTitle?: (title: string) => void;
 };
 
@@ -456,6 +458,20 @@ function createSsePostStream(path: string, body: unknown, handlers: StreamHandle
           ) {
             const event = normalizeAgentEvent(data.content);
             if (event) handlers.onAgentEvent?.(event);
+          } else if (
+            data.type === 'thinking' &&
+            data.content &&
+            typeof data.content === 'object'
+          ) {
+            const o = data.content as Record<string, unknown>;
+            const text = typeof o.text === 'string' ? o.text.trim() : '';
+            if (text) {
+              handlers.onThinking?.({
+                id: String(o.id ?? ''),
+                step: typeof o.step === 'number' ? o.step : 0,
+                text,
+              });
+            }
           } else if (
             data.type === 'conversation_title' &&
             typeof data.content === 'string'

@@ -30,6 +30,8 @@ interface ChatState {
   streamingCandidateBatch: PaperCandidateBatch | null;
   streamingAgentPlan: AgentPlan | null;
   streamingAgentEvents: AgentEvent[];
+  /** Agent 调工具前的简短思考流；本轮每 step 至多一条。流结束后留作 UI 历史。 */
+  streamingThoughts: { id: string; step: number; text: string }[];
   lastSources: SearchResult[];
   currentMode: ChatMode;
   /** 从快捷指令页跳转时预填输入框 */
@@ -96,6 +98,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamingCandidateBatch: null,
   streamingAgentPlan: null,
   streamingAgentEvents: [],
+      streamingThoughts: [],
   lastSources: [],
   currentMode: 'ask',
   chatIntent: null,
@@ -166,6 +169,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingCandidateBatch: null,
       streamingAgentPlan: null,
       streamingAgentEvents: [],
+      streamingThoughts: [],
     });
   },
 
@@ -226,6 +230,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingCandidateBatch: null,
       streamingAgentPlan: null,
       streamingAgentEvents: [],
+      streamingThoughts: [],
     }));
 
     const streamMode = modeNow;
@@ -267,6 +272,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       onAgentPlan: (plan) => set({ streamingAgentPlan: plan }),
       onAgentEvent: (event) =>
         set((s) => ({ streamingAgentEvents: [...s.streamingAgentEvents, event] })),
+      onThinking: (thought) =>
+        set((s) => ({ streamingThoughts: [...s.streamingThoughts, thought] })),
       onDone: async () => {
         streamAbortController = null;
         const snap = get().streamingSources ?? [];
@@ -306,6 +313,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             streamingCandidateBatch: null,
             streamingAgentPlan: null,
             streamingAgentEvents: [],
+      streamingThoughts: [],
             lastSources: snap,
           });
           await get().loadConversations();
@@ -320,6 +328,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             streamingCandidateBatch: null,
             streamingAgentPlan: null,
             streamingAgentEvents: [],
+      streamingThoughts: [],
             lastSources: snap,
           });
         }
@@ -340,6 +349,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             streamingCandidateBatch: null,
             streamingAgentPlan: null,
             streamingAgentEvents: [],
+      streamingThoughts: [],
             lastSources: snap.length > 0 ? snap : get().lastSources,
           });
         } catch {
@@ -354,6 +364,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             streamingCandidateBatch: null,
             streamingAgentPlan: null,
             streamingAgentEvents: [],
+      streamingThoughts: [],
           }));
         }
         console.error('[chat]', err);
