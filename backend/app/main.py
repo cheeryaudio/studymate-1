@@ -124,6 +124,25 @@ async def lifespan(app: FastAPI):
 
     start_scheduler()
 
+    # 启动 MCP 客户端：连接 mcp.json 配置的所有 MCP servers，把它们的工具
+    # 合并到 agent_executor.TOOL_SPECS 让 Allen 可以原生 function-calling 调到。
+    # 任何启动失败仅 warn，不阻塞 backend。
+    try:
+        from app.agents.mcp_client import get_mcp_manager
+        from app.agents.agent_executor import TOOL_SPECS
+
+        mcp_mgr = get_mcp_manager()
+        await mcp_mgr.start()
+        if mcp_mgr.tool_count():
+            TOOL_SPECS.extend(mcp_mgr.tools_spec())
+            logger.info(
+                "MCP：已合并 %d 个外部工具到 agent（servers=%s）",
+                mcp_mgr.tool_count(),
+                mcp_mgr.server_names(),
+            )
+    except Exception as e:
+        logger.warning("MCP 启动异常（已吞，主流程继续）：%s", e)
+
     logger.info("StudyMate 后端已启动（含向量化调度器）")
 
 
@@ -133,6 +152,13 @@ async def lifespan(app: FastAPI):
 
 
     await stop_scheduler()
+
+    # 关 MCP 子进程
+    try:
+        from app.agents.mcp_client import get_mcp_manager
+        await get_mcp_manager().stop()
+    except Exception as e:
+        logger.warning("MCP 关闭异常（已吞）：%s", e)
 
     await engine.dispose()
 

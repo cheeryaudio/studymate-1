@@ -1563,6 +1563,8 @@ async def execute_tool(
             return await _tool_update_task_plan(ctx, args)
         if name == "self_review":
             return await _tool_self_review(ctx, args)
+        if name.startswith("mcp__"):
+            return await _tool_mcp_call(ctx, name, args)
         if name == "list_skills":
             return await _tool_list_skills(ctx, args)
         if name == "create_or_update_skill":
@@ -5856,4 +5858,42 @@ async def _tool_create_or_update_skill(
             "playbook_steps": len(playbook),
             "triggers": triggers,
         },
+    )
+
+
+# ----- MCP 路由：把 mcp__<server>__<tool> 透传给对应 MCP server -----
+
+
+async def _tool_mcp_call(
+    ctx: AgentContext, name: str, args: dict[str, Any]
+) -> ToolResult:
+    """所有 mcp__ 前缀的工具调用进这里；委派到 MCPManager。"""
+    try:
+        from app.agents.mcp_client import get_mcp_manager
+
+        mgr = get_mcp_manager()
+        if not mgr.started:
+            return ToolResult(
+                False,
+                f"MCP 未启用（mcp.json 不存在或启动失败）；无法调用 {name}。",
+                {"error": "mcp_not_started"},
+            )
+        result = await mgr.call(name, args or {})
+    except ValueError as e:
+        return ToolResult(False, f"MCP 工具不可用：{e}", {"error": str(e)})
+    except Exception as e:
+        logger.exception("[mcp] 调用 %s 失败", name)
+        return ToolResult(False, f"MCP 工具失败：{e}", {"error": str(e)})
+
+    ok = bool(result.get("ok", True))
+    text = str(result.get("text") or "")
+    summary = (
+        text[:300] + ("…" if len(text) > 300 else "")
+        if text
+        else f"({name} 无输出)"
+    )
+    return ToolResult(
+        ok,
+        summary if ok else f"MCP 工具失败：{summary}",
+        {"text": text, "tool_name": name, "ok": ok},
     )

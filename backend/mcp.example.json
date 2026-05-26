@@ -1,0 +1,23 @@
+{
+  "_comment": "MCP server 配置（实际部署时复制为 mcp.json，已 gitignore）。每个 server 是一个独立子进程，backend 启动时 spawn，关闭时停止。工具会以 mcp__<server_key>__<tool_name> 形式暴露给 Allen。",
+  "mcpServers": {
+    "demo": {
+      "_comment": "Python 内置的 demo server，仅用于验证 MCP 链路。生产环境可删除。",
+      "command": "python",
+      "args": ["-m", "app.agents.mcp_demo_server"]
+    },
+    "_filesystem_disabled": {
+      "_comment": "示例：官方 filesystem MCP server（需要 Node.js）。把 key 改为 'filesystem' 即可启用。",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp/allen-workspace"]
+    },
+    "_github_disabled": {
+      "_comment": "示例：GitHub MCP server。需要 GITHUB_TOKEN。",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_xxx"
+      }
+    }
+  }
+}
