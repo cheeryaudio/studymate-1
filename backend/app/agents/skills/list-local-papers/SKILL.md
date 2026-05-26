@@ -5,7 +5,7 @@ priority: 11
 triggers: 列出文献,列出论文,有哪些论文,相关文献,本地列表,找一下库里的,库里的论文,检索本地
 patterns: 列出.*论文|有哪些.*相关
 playbook: [{"tool":"search_local_library","args":{"query":"$topic","limit":15}}]
-finish_from: compose
+finish_from: llm_once
 ---
 
 # 列出本地相关文献

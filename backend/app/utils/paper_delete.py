@@ -29,6 +29,10 @@ async def hard_delete_paper(session: AsyncSession, paper_id: str) -> dict[str, A
         return {"ok": False, "error": "not_found", "paper_id": pid}
 
     title = paper.title or pid
+    # 在删除 ORM 行之前读出 embed 元数据，用于定位向量所在集合
+    embed_provider = paper.embed_provider
+    embed_model = paper.embed_model
+
     await session.execute(
         update(AgentTask)
         .where(AgentTask.related_paper_id == pid)
@@ -45,11 +49,25 @@ async def hard_delete_paper(session: AsyncSession, paper_id: str) -> dict[str, A
     if to_vectorize_dir.exists():
         shutil.rmtree(to_vectorize_dir, ignore_errors=True)
 
-    try:
-        store = VectorStore()
-        await store.delete_by_paper_id(pid)
-        await store.close()
-    except Exception as e:
-        logger.warning("[paper_delete] qdrant cleanup failed paper_id=%s: %s", pid, e)
+    # 该篇向量保存在它当初向量化时的集合里；删除时定向到该集合，避免误漏。
+    # 老数据（没记录 embed_provider/model）退回当前 settings 派生的集合名。
+    from app.rag.collection_names import chunks_collection_for, current_chunks_collection
+
+    targets: list[str] = []
+    if embed_provider and embed_model:
+        targets.append(chunks_collection_for(embed_provider, embed_model))
+    else:
+        targets.append(current_chunks_collection())
+
+    for coll in targets:
+        try:
+            store = VectorStore(collection=coll)
+            await store.delete_by_paper_id(pid)
+            await store.close()
+        except Exception as e:
+            logger.warning(
+                "[paper_delete] qdrant cleanup failed paper_id=%s collection=%s: %s",
+                pid, coll, e,
+            )
 
     return {"ok": True, "paper_id": pid, "title": title}

@@ -1,7 +1,8 @@
-# 预设技能（SKILL.md）：关键词匹配 + 固定 playbook，避免同类任务每轮让 LLM 重新规划。
+# 预设技能（SKILL.md）：关键词 + 语义双通道匹配，跨多技能 top-K 同时注入。
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -36,8 +37,10 @@ class AgentSkill:
     priority: int
     playbook: tuple[PlaybookStep, ...]
     body: str
-    finish_from: str  # last_tool | compose | template
+    finish_from: str  # last_tool | compose | template | llm_once
     finish_template: str
+    source: str = "builtin"  # builtin | user
+    raw_markdown: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,11 +101,12 @@ def _parse_playbook(raw: str) -> list[PlaybookStep]:
     return steps
 
 
-def _load_skill_file(skill_dir: Path) -> AgentSkill | None:
+def _load_skill_file(skill_dir: Path, source: str = "builtin") -> AgentSkill | None:
     md_path = skill_dir / "SKILL.md"
     if not md_path.is_file():
         return None
-    meta, body = _parse_frontmatter(md_path.read_text(encoding="utf-8"))
+    raw = md_path.read_text(encoding="utf-8")
+    meta, body = _parse_frontmatter(raw)
     name = meta.get("name") or skill_dir.name
     description = meta.get("description") or ""
     triggers = tuple(_split_csv(meta.get("triggers", "")))
@@ -131,20 +135,46 @@ def _load_skill_file(skill_dir: Path) -> AgentSkill | None:
         body=body,
         finish_from=finish_from,
         finish_template=finish_template,
+        source=source,
+        raw_markdown=raw,
     )
+
+
+def _user_skills_dir() -> Path:
+    """用户在 UI 中编辑的 skill 存储于 storage/skills，跨容器重建保留。"""
+    base = Path(get_settings().STORAGE_BASE_PATH or "./storage").resolve()
+    p = base / "skills"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 @lru_cache
 def list_agent_skills() -> tuple[AgentSkill, ...]:
-    if not _SKILLS_DIR.is_dir():
-        return ()
     skills: list[AgentSkill] = []
-    for child in sorted(_SKILLS_DIR.iterdir()):
-        if not child.is_dir():
-            continue
-        skill = _load_skill_file(child)
-        if skill:
-            skills.append(skill)
+    seen_ids: set[str] = set()
+
+    # 用户自定义优先（同 skill_id 时覆盖 builtin）
+    user_dir = _user_skills_dir()
+    if user_dir.is_dir():
+        for child in sorted(user_dir.iterdir()):
+            if not child.is_dir():
+                continue
+            skill = _load_skill_file(child, source="user")
+            if skill:
+                skills.append(skill)
+                seen_ids.add(skill.skill_id)
+
+    # builtin
+    if _SKILLS_DIR.is_dir():
+        for child in sorted(_SKILLS_DIR.iterdir()):
+            if not child.is_dir():
+                continue
+            if child.name in seen_ids:
+                continue
+            skill = _load_skill_file(child, source="builtin")
+            if skill:
+                skills.append(skill)
+
     skills.sort(key=lambda s: (-s.priority, s.name))
     return tuple(skills)
 
@@ -368,3 +398,278 @@ def skill_guide_prompt_block(match: SkillMatch) -> str:
 
 def reload_skills_cache() -> None:
     list_agent_skills.cache_clear()
+    # 清空语义缓存：下次 ensure_skill_embeddings 会重新算
+    _SKILL_EMBED_CACHE.clear()
+    global _SKILL_EMBED_SIGNATURE
+    _SKILL_EMBED_SIGNATURE = None
+
+
+_SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,63}$")
+
+
+def validate_skill_id(skill_id: str) -> str:
+    sid = (skill_id or "").strip().lower()
+    if not _SKILL_ID_RE.match(sid):
+        raise ValueError("skill_id 仅允许小写字母/数字/连字符，2-64 字符，且不以连字符开头")
+    return sid
+
+
+def save_user_skill(skill_id: str, raw_markdown: str) -> Path:
+    """保存（或覆盖）用户 skill 的 SKILL.md。返回写入路径。"""
+    sid = validate_skill_id(skill_id)
+    user_dir = _user_skills_dir()
+    target_dir = user_dir / sid
+    target_dir.mkdir(parents=True, exist_ok=True)
+    md_path = target_dir / "SKILL.md"
+    md_path.write_text(raw_markdown, encoding="utf-8")
+    reload_skills_cache()
+    return md_path
+
+
+def delete_user_skill(skill_id: str) -> bool:
+    """删除用户 skill 目录。仅删用户态条目；builtin 永不删。"""
+    sid = validate_skill_id(skill_id)
+    target_dir = _user_skills_dir() / sid
+    if not target_dir.is_dir():
+        return False
+    import shutil
+
+    shutil.rmtree(target_dir)
+    reload_skills_cache()
+    return True
+
+
+def render_skill_markdown(
+    *,
+    name: str,
+    description: str,
+    triggers: list[str],
+    patterns: list[str],
+    priority: int,
+    playbook: list[dict[str, Any]] | None,
+    finish_from: str,
+    finish_template: str,
+    body: str,
+) -> str:
+    """根据结构化字段生成 SKILL.md 文本（frontmatter + body）。"""
+    triggers_str = ",".join(t.strip() for t in triggers if t.strip())
+    patterns_str = "|".join(p.strip() for p in patterns if p.strip())
+    playbook_json = json.dumps(playbook or [], ensure_ascii=False)
+    lines = [
+        "---",
+        f"name: {name.strip()}",
+        f"description: {description.strip()}",
+        f"priority: {int(priority)}",
+        f"triggers: {triggers_str}",
+        f"patterns: {patterns_str}",
+        f"playbook: {playbook_json}",
+        f"finish_from: {finish_from.strip() or 'llm_once'}",
+        f"finish_template: {finish_template.strip()}",
+        "---",
+        "",
+        body.rstrip(),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+# ---------- Semantic skill matching ----------
+#
+# 关键词触发覆盖不到的问法（用户换了同义词、用英语、绕弯子）会丢命中。
+# 加一层语义通道：每个 skill 用 (name + description + triggers + body 截断) embed 一次，
+# 用户消息也 embed 一次，cosine 相似度作为第二维分。最终排序 = 关键词分 + α·语义分。
+
+# in-memory caches; cleared on reload or embed-model switch
+_SKILL_EMBED_CACHE: dict[str, list[float]] = {}
+_SKILL_EMBED_SIGNATURE: tuple[str, str] | None = None
+_SKILL_EMBED_MISSING: bool = False  # 上次尝试时 embed 不可用，避免反复试
+
+
+def _skill_embed_text(skill: AgentSkill) -> str:
+    triggers = ", ".join(skill.triggers[:12])
+    body = (skill.body or "")[:400]
+    return (
+        f"name: {skill.name}\n"
+        f"description: {skill.description}\n"
+        f"triggers: {triggers}\n"
+        f"body: {body}"
+    )
+
+
+def _current_embed_signature() -> tuple[str, str]:
+    s = get_settings()
+    return ((s.EMBED_PROVIDER or "").strip().lower(), (s.EMBED_MODEL or "").strip())
+
+
+async def _ensure_skill_embeddings() -> bool:
+    """如有必要，把所有 skill 的向量预计算到内存。返回 True 表示语义通道可用。"""
+    global _SKILL_EMBED_SIGNATURE, _SKILL_EMBED_MISSING
+    sig = _current_embed_signature()
+    if not sig[0] or not sig[1]:
+        return False
+    if _SKILL_EMBED_SIGNATURE == sig and _SKILL_EMBED_CACHE:
+        return True
+
+    # 不同 embed 模型空间不可比；切换模型时强制重算
+    if _SKILL_EMBED_SIGNATURE != sig:
+        _SKILL_EMBED_CACHE.clear()
+        _SKILL_EMBED_MISSING = False
+
+    try:
+        from app.providers.registry import get_embed_provider
+
+        skills = list_agent_skills()
+        if not skills:
+            return False
+        texts = [_skill_embed_text(s) for s in skills]
+        vectors = await get_embed_provider().embed(texts)
+    except Exception as e:
+        logger.warning("[skill_loader] 预计算 skill embedding 失败，回退纯关键词匹配: %s", e)
+        _SKILL_EMBED_MISSING = True
+        return False
+
+    for skill, vec in zip(skills, vectors):
+        _SKILL_EMBED_CACHE[skill.skill_id] = list(vec)
+    _SKILL_EMBED_SIGNATURE = sig
+    _SKILL_EMBED_MISSING = False
+    logger.info(
+        "[skill_loader] 已为 %d 条 skill 预计算 embedding（%s/%s）",
+        len(skills),
+        sig[0],
+        sig[1],
+    )
+    return True
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = 0.0
+    na = 0.0
+    nb = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        na += x * x
+        nb += y * y
+    if na <= 0 or nb <= 0:
+        return 0.0
+    return dot / (math.sqrt(na) * math.sqrt(nb))
+
+
+@dataclass(frozen=True)
+class SemanticSkillSignals:
+    keyword_score: float
+    semantic_score: float  # 0-1; 0 表示语义通道未启用
+    combined_score: float
+    matched_triggers: tuple[str, ...]
+
+
+async def resolve_skills_top_k(
+    user_message: str,
+    *,
+    k: int = 3,
+    min_combined: float = 1.5,
+) -> list[SkillMatch]:
+    """返回最相关的最多 k 条 skill（按综合分降序）。空消息或无任何命中返回 []。
+
+    综合分 = keyword_score + 5 * semantic_score
+    （keyword 单关键词命中 2 分，正则命中 3 分；语义 cosine 0-1）。
+    """
+    settings = get_settings()
+    if not getattr(settings, "CHAT_USE_SKILLS", True):
+        return []
+    text = (user_message or "").strip()
+    if not text:
+        return []
+
+    skills = list_agent_skills()
+    if not skills:
+        return []
+
+    # 1) 关键词通道（同步）
+    keyword_signals: dict[str, tuple[float, list[str]]] = {}
+    for skill in skills:
+        score, matched = _score_skill(skill, text)
+        if score > 0:
+            keyword_signals[skill.skill_id] = (score, matched)
+
+    # 2) 语义通道（异步；按需启用）
+    semantic_signals: dict[str, float] = {}
+    if await _ensure_skill_embeddings():
+        try:
+            from app.providers.registry import get_embed_provider
+
+            vecs = await get_embed_provider().embed([text])
+            query_vec = list(vecs[0]) if vecs else None
+        except Exception as e:
+            logger.warning("[skill_loader] 用户消息 embed 失败，本轮仅用关键词: %s", e)
+            query_vec = None
+        if query_vec:
+            for skill in skills:
+                sv = _SKILL_EMBED_CACHE.get(skill.skill_id)
+                if not sv:
+                    continue
+                sim = _cosine(query_vec, sv)
+                if sim > 0.0:
+                    semantic_signals[skill.skill_id] = sim
+
+    if not keyword_signals and not semantic_signals:
+        return []
+
+    candidates: list[tuple[AgentSkill, SemanticSkillSignals]] = []
+    for skill in skills:
+        kw_score, matched = keyword_signals.get(skill.skill_id, (0.0, []))
+        sem_score = semantic_signals.get(skill.skill_id, 0.0)
+        combined = kw_score + 5.0 * sem_score
+        if combined < min_combined:
+            continue
+        candidates.append(
+            (
+                skill,
+                SemanticSkillSignals(
+                    keyword_score=kw_score,
+                    semantic_score=sem_score,
+                    combined_score=combined,
+                    matched_triggers=tuple(matched),
+                ),
+            )
+        )
+
+    candidates.sort(key=lambda x: x[1].combined_score, reverse=True)
+    out: list[SkillMatch] = []
+    for skill, sig in candidates[: max(1, k)]:
+        # matched_triggers 留语义信号供前端展示
+        markers = list(sig.matched_triggers)
+        if sig.semantic_score > 0:
+            markers.append(f"semantic={sig.semantic_score:.2f}")
+        out.append(
+            SkillMatch(
+                skill=skill,
+                score=sig.combined_score,
+                matched_triggers=tuple(markers),
+            )
+        )
+    return out
+
+
+def skill_guide_multi_prompt_block(matches: list[SkillMatch]) -> str:
+    """多技能注入：第一条按完整 guide，后面的更精简，省 token。"""
+    if not matches:
+        return ""
+    parts: list[str] = []
+    for i, m in enumerate(matches):
+        if i == 0:
+            parts.append(skill_guide_prompt_block(m))
+        else:
+            s = m.skill
+            extra_lines = [
+                f"【备选技能 · {s.name}】（综合分 {m.score:.2f}）",
+                f"匹配依据：{', '.join(m.matched_triggers[:5])}",
+            ]
+            if s.description:
+                extra_lines.append(f"技能说明：{s.description}")
+            if s.playbook:
+                tools_seq = " → ".join(step.tool for step in s.playbook[:6])
+                extra_lines.append(f"建议工具顺序：{tools_seq}")
+            parts.append("\n".join(extra_lines))
+    return "\n\n".join(parts)

@@ -39,6 +39,8 @@ def normalize_arxiv_id(value: Any) -> str:
     text = re.sub(r"^https?://arxiv\.org/(abs|pdf)/", "", text, flags=re.I)
     text = re.sub(r"^arxiv:\s*", "", text, flags=re.I)
     text = re.sub(r"\.pdf$", "", text, flags=re.I)
+    # 去版本后缀 v1 / v2 / ...：dedup 时同一篇的不同 revision 视为同一篇
+    text = re.sub(r"v\d+$", "", text, flags=re.I)
     return text.strip().lower()
 
 

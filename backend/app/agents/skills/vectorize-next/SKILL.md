@@ -5,7 +5,7 @@ priority: 7
 triggers: 向量化下一篇,入库下一篇,处理下一篇,向量化一篇,先向量化
 patterns: 向量化.*一篇|向量化.*下一
 playbook: [{"tool":"list_papers","args":{"status":"downloaded","limit":1}},{"tool":"ingest_paper","args":{"paper_id":"$prev.papers[0].paper_id"}}]
-finish_from: compose
+finish_from: llm_once
 ---
 
 # 向量化下一篇

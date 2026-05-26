@@ -1227,3 +1227,55 @@ async def get_readiness(session: AsyncSession = Depends(get_db)) -> ReadinessRes
     return ReadinessResponse(ready=ready, checks=checks)
 
 
+
+@router.get("/multimodal")
+async def get_multimodal() -> dict:
+    s = get_settings()
+    return {
+        "provider": s.MULTIMODAL_PROVIDER or "none",
+        "image_model": s.MULTIMODAL_IMAGE_MODEL,
+        "vision_model": s.MULTIMODAL_VISION_MODEL,
+        "base_url": s.MULTIMODAL_BASE_URL or "",
+        "key_configured": bool((s.MULTIMODAL_API_KEY or "").strip()),
+        "api_key_preview": _mask_key(s.MULTIMODAL_API_KEY),
+        "ready": (s.MULTIMODAL_PROVIDER or "none").lower() not in ("", "none")
+                 and bool((s.MULTIMODAL_API_KEY or "").strip() or (s.MULTIMODAL_BASE_URL or "").strip()),
+    }
+
+
+class MultimodalUpdateBody(BaseModel):
+    provider: str = "openai_compat"
+    base_url: str = ""
+    api_key: str = ""
+    image_model: str = ""
+    vision_model: str = ""
+
+
+@router.post("/multimodal/update", response_model=ProviderUpdateResponse)
+async def update_multimodal(body: MultimodalUpdateBody) -> ProviderUpdateResponse:
+    prov = (body.provider or "none").strip().lower() or "none"
+    if prov not in {"none", "openai_compat"}:
+        raise HTTPException(status_code=400, detail="provider 仅支持 none 或 openai_compat")
+    updates: dict[str, str] = {"MULTIMODAL_PROVIDER": prov}
+    if body.base_url:
+        updates["MULTIMODAL_BASE_URL"] = body.base_url.strip()
+    if body.api_key:
+        updates["MULTIMODAL_API_KEY"] = body.api_key.strip()
+    if body.image_model:
+        updates["MULTIMODAL_IMAGE_MODEL"] = body.image_model.strip()
+    if body.vision_model:
+        updates["MULTIMODAL_VISION_MODEL"] = body.vision_model.strip()
+    if prov == "none":
+        # 清掉敏感字段，便于切换
+        updates["MULTIMODAL_API_KEY"] = ""
+    try:
+        merge_env_updates(_ENV_PATH, updates)
+        reload_settings()
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"写入 .env 失败: {e}") from e
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"配置格式无效: {e}") from e
+    clear_provider_caches()
+    msg = "已关闭多模态" if prov == "none" else "多模态配置已更新"
+    return ProviderUpdateResponse(message=msg)
+

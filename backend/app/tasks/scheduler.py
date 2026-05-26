@@ -105,7 +105,22 @@ async def _run_pending_vectorization() -> None:
         for pid in stuck_dl_ids:
             asyncio.create_task(_run_stuck_download_recover(pid))
 
-    await _cleanup_stale_download_tasks()
+    # 卡住的 analyzing 论文：重跑分析；若仍失败则置 rejected
+    async with AsyncSessionLocal() as session:
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+        stuck_an_result = await session.execute(
+            select(Paper.id).where(
+                Paper.status == PaperStatus.analyzing,
+                Paper.updated_at < cutoff,
+            )
+        )
+        stuck_an_ids = [row[0] for row in stuck_an_result.fetchall()]
+    if stuck_an_ids:
+        logger.info("发现 %s 篇卡住的分析任务，自动重试", len(stuck_an_ids))
+        for pid in stuck_an_ids:
+            asyncio.create_task(_run_stuck_analyze_recover(pid))
+
+    await _cleanup_stale_tasks()
 
     logger.info(
         "scheduler tick: pending_vectorize 处理 processed=%s failed=%s",
@@ -218,27 +233,98 @@ async def _run_stuck_download_recover(paper_id: str) -> None:
                 await db2.commit()
 
 
-async def _cleanup_stale_download_tasks() -> None:
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
-    async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(AgentTask).where(
-                AgentTask.task_type == TaskType.download,
-                AgentTask.status == TaskStatus.running,
-                AgentTask.started_at.is_not(None),
-                AgentTask.started_at < cutoff,
+async def _run_stuck_analyze_recover(paper_id: str) -> None:
+    """卡住的 analyzing 论文：先把 status 拉回 downloaded 再重新跑 analyze。"""
+    try:
+        async with AsyncSessionLocal() as db:
+            paper = await db.get(Paper, paper_id)
+            if paper is None:
+                return
+            if paper.status != PaperStatus.analyzing:
+                return  # 已经被其他流程改了，不重复处理
+            # 把 paper 状态拉回 downloaded 让 analyze 重新评分
+            paper.status = PaperStatus.downloaded
+            paper.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+    except Exception as e:
+        logger.warning("[analyze recover] 重置状态失败 paper_id=%s: %s", paper_id, e)
+        return
+
+    try:
+        async with AsyncSessionLocal() as db:
+            paper = await db.get(Paper, paper_id)
+            if paper is None:
+                return
+            paper.status = PaperStatus.analyzing
+            paper.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+
+            analyze_agent = AnalyzeAgent(db)
+            ana_task = await analyze_agent.create_task(
+                "analyze",
+                {"paper_id": paper_id, "stuck_recover": True},
+                related_paper_id=paper_id,
             )
-        )
-        stale = list(result.scalars().all())
-        if not stale:
-            return
-        now = datetime.now(timezone.utc)
-        for t in stale:
-            t.status = TaskStatus.failed
-            t.error_message = "下载任务超时，已由调度器自动终止"
-            t.finished_at = now
-        await db.commit()
-        logger.warning("清理超时下载任务 %s 个", len(stale))
+            await db.commit()
+            out = await analyze_agent.execute(ana_task)
+            score = float(out.get("relevance_score", 0.0))
+            paper2 = await db.get(Paper, paper_id)
+            if paper2:
+                paper2.status = (
+                    PaperStatus.pending_review if score >= 0.6 else PaperStatus.rejected
+                )
+                paper2.updated_at = datetime.now(timezone.utc)
+                await db.commit()
+            logger.info(
+                "[analyze recover] 自动修复完成 paper_id=%s score=%.2f", paper_id, score
+            )
+    except Exception as e:
+        logger.warning("[analyze recover] 重试分析失败 paper_id=%s: %s", paper_id, e)
+        async with AsyncSessionLocal() as db2:
+            paper2 = await db2.get(Paper, paper_id)
+            if paper2:
+                paper2.status = PaperStatus.rejected
+                paper2.updated_at = datetime.now(timezone.utc)
+                await db2.commit()
+
+
+# 各任务类型的超时门槛（分钟）：依任务正常时长设；超时后任务被强制标记 failed
+_TASK_TIMEOUT_MINUTES: dict[TaskType, int] = {
+    TaskType.download: 10,
+    TaskType.analyze: 5,
+    TaskType.preprocess: 15,
+    TaskType.vectorize: 15,
+    TaskType.graph: 15,
+    TaskType.search: 5,
+}
+
+
+async def _cleanup_stale_tasks() -> None:
+    """所有 task 类型超时检查：任何 running 状态、started_at 超过其类型阈值的任务都被标记 failed。"""
+    now = datetime.now(timezone.utc)
+    async with AsyncSessionLocal() as db:
+        all_failed = 0
+        for task_type, minutes in _TASK_TIMEOUT_MINUTES.items():
+            cutoff = now - timedelta(minutes=minutes)
+            result = await db.execute(
+                select(AgentTask).where(
+                    AgentTask.task_type == task_type,
+                    AgentTask.status == TaskStatus.running,
+                    AgentTask.started_at.is_not(None),
+                    AgentTask.started_at < cutoff,
+                )
+            )
+            stale = list(result.scalars().all())
+            for t in stale:
+                t.status = TaskStatus.failed
+                t.error_message = (
+                    f"{task_type.value} 任务运行超过 {minutes} 分钟，已被调度器自动终止"
+                )
+                t.finished_at = now
+                all_failed += 1
+        if all_failed:
+            await db.commit()
+            logger.warning("清理超时任务 %s 个（all types）", all_failed)
 
 
 def start_scheduler() -> asyncio.Task:

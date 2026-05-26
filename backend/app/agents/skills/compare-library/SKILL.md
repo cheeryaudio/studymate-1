@@ -5,7 +5,7 @@ priority: 18
 triggers: 对比,比较,区别,异同,vs,各自优劣,哪篇更好
 patterns: 对比.*论文|比较.*文献
 playbook: [{"tool":"search_local_library","args":{"query":"$topic","limit":15}},{"tool":"query_library_rag","args":{"question":"$user_message。请仅基于本地文献库检索结果，结构化对比（方法、数据、结论、局限），并注明对应论文标题。"}}]
-finish_from: last_tool
+finish_from: llm_once
 ---
 
 # 库内对比

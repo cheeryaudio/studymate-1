@@ -4,7 +4,7 @@ description: 对全部已向量化文献批量抽取知识图谱（后台任务�
 priority: 6
 triggers: 全库图谱,整个文献库图谱,全部图谱,批量抽取图谱
 playbook: [{"tool":"extract_knowledge_graph","args":{"all_vectorized":true}}]
-finish_from: last_tool
+finish_from: llm_once
 ---
 
 # 全库图谱

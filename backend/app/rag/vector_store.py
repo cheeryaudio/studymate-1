@@ -13,10 +13,16 @@ logger = get_logger(__name__)
 
 
 class VectorStore:
-    def __init__(self) -> None:
+    def __init__(self, collection: str | None = None) -> None:
         s = get_settings()
         self._client = AsyncQdrantClient(url=s.QDRANT_URL)
-        self.collection = s.QDRANT_COLLECTION
+        if collection is not None:
+            self.collection = collection
+        else:
+            # 按当前 embed (provider, model) 自动派生；未配置则退回旧默认名
+            from app.rag.collection_names import current_chunks_collection
+
+            self.collection = current_chunks_collection()
 
     async def ensure_collection(self, vector_size: int) -> None:
         cols = await self._client.get_collections()
@@ -74,12 +80,14 @@ class VectorStore:
                     )
                 ]
             )
-        hits = await self._client.search(
+        # qdrant-client >=1.10 deprecated .search()；用 .query_points() 替代。
+        resp = await self._client.query_points(
             collection_name=self.collection,
-            query_vector=query_vector,
+            query=query_vector,
             limit=top_k,
             query_filter=flt,
         )
+        hits = resp.points
         out: list[dict] = []
         for h in hits:
             pl = h.payload or {}

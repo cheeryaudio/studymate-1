@@ -76,6 +76,23 @@ class Settings(BaseSettings):
     RERANK_API_KEY: Optional[str] = None
     RERANK_MODEL: str = "rerank-multilingual-v3.0"
     RERANK_BASE_URL: Optional[str] = None
+
+    # 多模态（图像生成 / 分析）：未配置时多媒体区会提示用户在设置中配置。
+    # 兼容 OpenAI 形态接口（gpt-image-1 / DALL-E / 兼容网关均可）。
+    MULTIMODAL_PROVIDER: str = Field(
+        default="none",
+        description="多模态供应商：none=未配置；openai_compat=OpenAI 兼容图像接口",
+    )
+    MULTIMODAL_BASE_URL: Optional[str] = None
+    MULTIMODAL_API_KEY: Optional[str] = None
+    MULTIMODAL_IMAGE_MODEL: str = Field(
+        default="gpt-image-1",
+        description="图像生成模型 ID（OpenAI 兼容）",
+    )
+    MULTIMODAL_VISION_MODEL: str = Field(
+        default="gpt-4o-mini",
+        description="图像分析（vision）模型 ID；可与主 LLM 不同",
+    )
     RAG_USE_RERANK: bool = Field(
         default=True,
         description="RAG 检索是否调用 Rerank 重排；关闭则仅用向量相似度排序，可节省算力",
@@ -101,6 +118,19 @@ class Settings(BaseSettings):
 
     QDRANT_URL: str = "http://localhost:6333"
     QDRANT_COLLECTION: str = "studymate_chunks"
+    QDRANT_MEMORY_COLLECTION: str = Field(
+        default="studymate_memory",
+        description="长期 agent memory 的独立 Qdrant 集合；与论文片段分开存放",
+    )
+
+    AGENT_MEMORY_INJECT_TOP_K: int = Field(
+        default=5,
+        description="每次 agent_loop 起手，按当前用户消息检索注入的长期记忆条数",
+    )
+    AGENT_MEMORY_INJECT_MIN_SCORE: float = Field(
+        default=0.45,
+        description="检索注入的最小相似度阈值（0-1），低于则不注入",
+    )
 
     CHAT_TOOL_ROUTER: str = Field(
         default="hybrid",
@@ -112,7 +142,29 @@ class Settings(BaseSettings):
     )
     CHAT_AGENT_MAX_STEPS: int = Field(
         default=8,
-        description="单次对话 Agent 最多工具调用轮数",
+        description="单次对话 Agent 最多工具调用轮数（ask 模式）",
+    )
+    CHAT_AGENT_MAX_STEPS_DEEP: int = Field(
+        default=30,
+        description="agent 模式（深度任务）的工具调用上限。用于多步研究/产出/排错等长链",
+    )
+
+    FETCH_URL_MAX_BYTES: int = Field(
+        default=2_000_000,
+        description="fetch_url 工具单次抓取最大字节数，超出截断",
+    )
+    WORKSPACE_MAX_FILE_BYTES: int = Field(
+        default=1_000_000,
+        description="agent workspace 单文件写入上限（字节）",
+    )
+
+    WEB_SEARCH_PROVIDER: str = Field(
+        default="auto",
+        description="auto（SEARXNG_URL 有就用，否则 DDG）| searxng | ddg",
+    )
+    SEARXNG_URL: str = Field(
+        default="",
+        description="SearXNG 实例根 URL（例 http://host.docker.internal:8081）。空则禁用此后端",
     )
     AGENT_DISPLAY_NAME: str = Field(
         default="Allen",
@@ -129,6 +181,15 @@ class Settings(BaseSettings):
     CHAT_SKILL_MAX_PLAYBOOK_STEPS: int = Field(
         default=8,
         description="单条技能 playbook 最多执行的工具步数",
+    )
+
+    CHAT_SEARCH_RELEVANCE_GATE: bool = Field(
+        default=True,
+        description="对话检索时，下载入库前用 LLM 评估每篇候选与用户原始请求的相关性，剔除明显跑题的结果",
+    )
+    CHAT_SEARCH_RELEVANCE_THRESHOLD: float = Field(
+        default=0.4,
+        description="相关性评分阈值（0-1），低于该值的候选不会进入下载候选列表",
     )
 
     SEMANTIC_SCHOLAR_API_KEY: str = Field(

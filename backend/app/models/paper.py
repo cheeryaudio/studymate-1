@@ -57,6 +57,9 @@ class Paper(Base):
     )
     relevance_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     analysis_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # 该篇向量化时使用的 embed provider/model。切换模型后老向量留在旧集合里。
+    embed_provider: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    embed_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -5,7 +5,7 @@ priority: 10
 triggers: 文献库统计,库统计,有多少篇,几篇文献,库的状态,文献库状态,向量化了几篇
 patterns: 多少.*篇|几.*篇|文献库.*统计
 playbook: [{"tool":"get_library_overview","args":{}}]
-finish_from: last_tool
+finish_from: llm_once
 ---
 
 # 库概览（轻量）

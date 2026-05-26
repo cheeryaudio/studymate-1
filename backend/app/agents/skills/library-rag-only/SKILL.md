@@ -5,7 +5,7 @@ priority: 9
 triggers: 根据库内,基于本地文献,库内论文,我们下载的论文,向量库,文献库回答,结合文献,据库内
 patterns: 根据.*文献库|基于.*本地|结合.*文献
 playbook: [{"tool":"query_library_rag","args":{"question":"$user_message"}}]
-finish_from: last_tool
+finish_from: llm_once
 ---
 
 # 本地 RAG 问答

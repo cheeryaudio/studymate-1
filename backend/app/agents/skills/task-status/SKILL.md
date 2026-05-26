@@ -5,7 +5,7 @@ priority: 8
 triggers: 任务进度,任务状态,后台任务,下载完了吗,执行状态,任务列表,排队情况,流水线进度
 patterns: 任务.*进度|任务.*状态
 playbook: [{"tool":"list_tasks","args":{"limit":15}}]
-finish_from: last_tool
+finish_from: llm_once
 ---
 
 # 任务状态

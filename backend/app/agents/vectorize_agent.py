@@ -59,6 +59,10 @@ class VectorizeAgent(BaseAgent):
         except OSError:
             pass
 
+        # 记录这批向量是用哪个 (provider, model) 写入的，以便后续切换 embed 时识别"过期"论文
+        settings = get_settings()
+        paper.embed_provider = (settings.EMBED_PROVIDER or "").strip().lower() or None
+        paper.embed_model = (settings.EMBED_MODEL or "").strip() or None
         paper.status = PaperStatus.vectorized
         await self.db.commit()
 

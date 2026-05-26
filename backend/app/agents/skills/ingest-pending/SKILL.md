@@ -4,7 +4,7 @@ description: 批量向量化：列出待处理文献并逐篇入库（多轮对�
 priority: 5
 triggers: 批量向量化,全部向量化,向量化所有,还没向量化的,待向量化,预处理入库
 playbook: [{"tool":"list_papers","args":{"status":"pending_vectorize","limit":10}},{"tool":"ingest_paper","args":{"paper_id":"$prev.papers[0].paper_id"}},{"tool":"get_library_overview","args":{}}]
-finish_from: compose
+finish_from: llm_once
 ---
 
 # 批量向量化

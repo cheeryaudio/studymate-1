@@ -46,8 +46,17 @@ async def gather_library_rows(
     message: str,
     *,
     top_k: int = 8,
+    topic_id: str | None = None,
+    strategy: str = "hybrid",
 ):
-    """向量检索 + 元数据回退，返回 rows、是否元数据回退、库统计、检索报告、限定 paper_id。"""
+    """向量检索 + 元数据回退，返回 rows、是否元数据回退、库统计、检索报告、限定 paper_id。
+
+    topic_id：限定只在某个 topic 下的论文检索；为 None 表示全库。
+    strategy：
+      - "vector"：纯向量检索（旧行为）
+      - "graph"：只走图谱实体投票（无投票则返回空）
+      - "hybrid"（默认）：先图谱投票收窄候选，再向量精排；图谱 0 命中时降级纯向量
+    """
     stats = await get_library_stats(session)
     focus_paper_id = extract_focus_paper_id(message)
     search_query = extract_rag_search_query(message, focus_paper_id=focus_paper_id)
@@ -55,15 +64,76 @@ async def gather_library_rows(
     vector_query = search_topic if search_topic != search_query.strip() else search_query
     filter_ids = [focus_paper_id] if focus_paper_id else None
 
+    # topic_id 过滤：拉这个 topic 下的所有 paper_id，与 focus_paper_id 取交集
+    if topic_id:
+        from app.models.topic import PaperTopic
+
+        rs = await session.execute(
+            select(PaperTopic.paper_id).where(PaperTopic.topic_id == topic_id)
+        )
+        topic_paper_ids = {row[0] for row in rs.all()}
+        if not topic_paper_ids:
+            # 主题里没论文，直接返回空
+            return [], False, stats, type("R", (), {"chunks": [], "embed_ok": True, "search_ok": True, "rerank_ok": False, "error": None})(), focus_paper_id
+        if filter_ids:
+            filter_ids = [pid for pid in filter_ids if pid in topic_paper_ids]
+            if not filter_ids:
+                return [], False, stats, type("R", (), {"chunks": [], "embed_ok": True, "search_ok": True, "rerank_ok": False, "error": None})(), focus_paper_id
+        else:
+            filter_ids = sorted(topic_paper_ids)
+
+    # GraphRAG：用图谱实体投票收窄候选论文
+    graph_info: dict[str, object] = {"strategy": strategy, "used": False}
+    if strategy in ("graph", "hybrid") and not focus_paper_id:
+        try:
+            from app.rag.graph_retriever import find_candidate_papers
+
+            candidates = await find_candidate_papers(
+                session, vector_query, top_k=max(top_k * 2, 8)
+            )
+            graph_info = {
+                "strategy": strategy,
+                "used": True,
+                "extracted_terms": candidates.extracted_terms,
+                "matched_entities": candidates.matched_entities,
+                "voted_papers": [
+                    {"paper_id": v.paper_id, "score": v.score, "entities": v.matched_entities}
+                    for v in candidates.votes
+                ],
+            }
+            if candidates.paper_ids:
+                # 与 topic_id / focus 过滤求交
+                if filter_ids:
+                    intersect = [p for p in candidates.paper_ids if p in set(filter_ids)]
+                    filter_ids = intersect if intersect else filter_ids
+                else:
+                    filter_ids = candidates.paper_ids
+            elif strategy == "graph":
+                # 严格图谱模式：0 命中即返空
+                return [], False, stats, type("R", (), {"chunks": [], "embed_ok": True, "search_ok": True, "rerank_ok": False, "error": None})(), focus_paper_id
+            # hybrid 模式 + 0 命中：保持 filter_ids 不变，继续走纯向量
+        except Exception as e:
+            logger.warning("[library_rag] graph strategy failed, fallback to vector: %s", e)
+            graph_info["error"] = str(e)
+
     report = await Retriever().retrieve_report(
         vector_query,
         top_k=top_k,
         filter_paper_ids=filter_ids,
     )
+    # 把 graph_info 挂到 report 上（report 是 dataclass-like，可加属性）
+    try:
+        setattr(report, "graph_rag", graph_info)
+    except Exception:
+        pass
     rows = list(report.chunks)
     used_fallback = False
 
-    scope_ids = [focus_paper_id] if focus_paper_id else None
+    # 元数据 fallback 也用 topic 过滤
+    if topic_id:
+        scope_ids = list(filter_ids) if filter_ids else []
+    else:
+        scope_ids = [focus_paper_id] if focus_paper_id else None
     meta_query = search_query or message
     meta_rows = await search_papers_metadata(
         session, meta_query, limit=top_k, paper_ids=scope_ids
@@ -107,8 +177,14 @@ async def answer_library_question(
     *,
     tool_name: str = "ask_rag",
     top_k: int | None = None,
+    topic_id: str | None = None,
+    strategy: str = "hybrid",
 ) -> tuple[list[str], list[dict], dict[str, Any]]:
-    """基于本地文献库检索并流式生成回答。"""
+    """基于本地文献库检索并流式生成回答。
+
+    topic_id：可选，限定检索范围只在某个主题下的论文中。
+    strategy：vector | graph | hybrid（默认）。详见 gather_library_rows。
+    """
     stmt = (
         select(Message)
         .where(Message.conversation_id == conversation_id)
@@ -120,7 +196,7 @@ async def answer_library_question(
 
     top_k_used = clamp_rag_top_k(top_k)
     rows, used_fallback, stats, report, focus_paper_id = await gather_library_rows(
-        session, message, top_k=top_k_used
+        session, message, top_k=top_k_used, topic_id=topic_id, strategy=strategy
     )
     presence_q = is_library_presence_query(message)
     search_topic = extract_rag_search_query(message, focus_paper_id=focus_paper_id)
@@ -221,6 +297,10 @@ async def answer_library_question(
         rag_meta["focus_paper_id"] = focus_paper_id
     if report.error:
         rag_meta["error"] = report.error
+    # GraphRAG 路径信息：让前端能展示"匹配到哪些实体、投票出哪些论文"
+    graph_rag_info = getattr(report, "graph_rag", None)
+    if graph_rag_info:
+        rag_meta["graph_rag"] = graph_rag_info
 
     for m in history:
         if m.role in ("user", "assistant", "system"):

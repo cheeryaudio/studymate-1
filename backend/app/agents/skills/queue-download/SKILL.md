@@ -5,7 +5,7 @@ priority: 6
 triggers: 排队下载,下载这篇,下载该文献,重新下载
 patterns: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 playbook: [{"tool":"queue_paper_download","args":{"paper_id":"$paper_id"}}]
-finish_from: last_tool
+finish_from: llm_once
 ---
 
 # 按 ID 下载

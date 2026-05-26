@@ -176,6 +176,32 @@ class Orchestrator:
                 raw_papers,
                 limit=max_results,
             )
+
+            # 相关性 gate：阻止 Orchestrator 全自动流水线把跑题论文一路下载到分析阶段
+            try:
+                from app.agents.memory_store import get_research_focus
+                from app.api.chat import _filter_papers_by_relevance
+                from app.config import get_settings as _gs
+
+                settings = _gs()
+                if settings.CHAT_SEARCH_RELEVANCE_GATE and papers:
+                    focus = await get_research_focus(self.db)
+                    kept, rejected = await _filter_papers_by_relevance(
+                        query,
+                        papers,
+                        settings.CHAT_SEARCH_RELEVANCE_THRESHOLD,
+                        research_focus=focus,
+                    )
+                    if rejected:
+                        logger.info(
+                            "[orchestrator] relevance gate dropped %s/%s: %s",
+                            len(rejected), len(papers),
+                            [(r["title"][:60], r["score"]) for r in rejected],
+                        )
+                        stats["rejected_by_relevance"] = len(rejected)
+                    papers = kept
+            except Exception as e:
+                logger.warning("[orchestrator] relevance gate failed (continuing): %s", e)
             source_counts: dict[str, int] = {}
             for p in papers:
                 src = str(p.get("source") or "unknown")

@@ -5,7 +5,7 @@ priority: 31
 triggers: 确认删除,确定删除,就删吧,删了吧,执行删除,同意删除
 patterns: 确认.*删除|删除.*确认
 playbook: []
-finish_from: compose
+finish_from: llm_once
 ---
 
 # 确认删除

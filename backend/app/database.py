@@ -42,3 +42,19 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_apply_lightweight_migrations)
+
+
+def _apply_lightweight_migrations(sync_conn) -> None:
+    """SQLite 加列的兜底迁移：create_all 不会给已存在的表 ALTER。
+    新增字段在此一次性补齐；已存在则跳过。"""
+    from sqlalchemy import text as _sql
+
+    # papers: embed_provider / embed_model（切换 embed 时跟踪老向量归属）
+    rows = sync_conn.execute(_sql("PRAGMA table_info(papers)")).fetchall()
+    existing = {r[1] for r in rows}
+    if existing:  # 表存在
+        if "embed_provider" not in existing:
+            sync_conn.execute(_sql("ALTER TABLE papers ADD COLUMN embed_provider VARCHAR(64)"))
+        if "embed_model" not in existing:
+            sync_conn.execute(_sql("ALTER TABLE papers ADD COLUMN embed_model VARCHAR(128)"))

@@ -174,6 +174,25 @@ async def _background_analyze(task_id: str) -> None:
                 )
                 paper3.updated_at = datetime.now(timezone.utc)
                 await session.commit()
+
+            # 分析通过的论文：让 agent 自动归类到一个 topic（找不到合适的就建新）。
+            # 失败不阻断 — pending_review 状态本身保留，用户可手动归类。
+            if score >= 0.6:
+                try:
+                    from app.agents.topic_classifier import (
+                        apply_classification,
+                        classify_paper,
+                    )
+
+                    cr = await classify_paper(session, pid, allow_new=True)
+                    if cr is not None:
+                        await apply_classification(
+                            session, pid, cr, auto_create_new=True, source="auto"
+                        )
+                except Exception as e:
+                    logger.warning(
+                        "[tasks] auto_classify after analyze failed pid=%s: %s", pid, e
+                    )
         except Exception as e:
             logger.warning("[tasks] analyze task %s failed: %s", task_id, e)
             paper4 = await session.get(Paper, pid)
