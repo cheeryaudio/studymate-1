@@ -5,10 +5,12 @@ import { useNavigate } from 'react-router-dom';
 
 import { papersApi, tasksApi } from '../api/client';
 import PdfModal from '../components/PdfModal';
+import { TopicBadge } from '../components/TopicBadge';
 import { useLayoutShell } from '../components/Layout';
 import { useChatStore } from '../stores/chatStore';
 import { usePapersStore } from '../stores/papersStore';
 import { toast } from '../stores/toastStore';
+import { useTopicStore } from '../stores/topicStore';
 import type { Paper, PaperStatus } from '../types';
 import { librarySearchChatPrompt, paperChatPrompt } from '../utils/paperChatPrompts';
 
@@ -59,6 +61,15 @@ export function PapersPage() {
   const [pdfPaper, setPdfPaper] = useState<Paper | null>(null);
   const [busy, setBusy] = useState<Record<string, BusyKey>>({});
   const [showImport, setShowImport] = useState(false);
+  const [topicFilter, setTopicFilter] = useState<string>('');
+
+  // Topic store hooks（顶部加 topic filter + 每张卡片显示 topic badges）
+  const allTopics = useTopicStore((s) => s.topics);
+  const paperTopicsMap = useTopicStore((s) => s.paperTopics);
+  const loadTopicList = useTopicStore((s) => s.reload);
+  const loadPaperTopicsAction = useTopicStore((s) => s.loadPaperTopics);
+  const assignPaperTopic = useTopicStore((s) => s.assignPaper);
+  const unassignPaperTopic = useTopicStore((s) => s.unassignPaper);
 
   const scheduleRefresh = useCallback(
     (paperId: string, action: BusyKey) => {
@@ -92,7 +103,15 @@ export function PapersPage() {
   useEffect(() => {
     void loadPapers(1);
     void loadPendingPapers();
-  }, [loadPapers, loadPendingPapers]);
+    void loadTopicList();
+  }, [loadPapers, loadPendingPapers, loadTopicList]);
+
+  // 当 papers 列表更新时，按需拉每篇的 topic 映射进 store 缓存
+  useEffect(() => {
+    for (const p of papers) {
+      void loadPaperTopicsAction(p.id);
+    }
+  }, [papers, loadPaperTopicsAction]);
 
   useEffect(() => {
     setRightPanel(
@@ -105,14 +124,26 @@ export function PapersPage() {
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
-    if (!s) return papers;
-    return papers.filter(
-      (p) =>
-        p.title.toLowerCase().includes(s) ||
-        p.abstract.toLowerCase().includes(s) ||
-        p.authors.some((a) => a.toLowerCase().includes(s)),
-    );
-  }, [papers, q]);
+    let out = papers;
+    if (s) {
+      out = out.filter(
+        (p) =>
+          p.title.toLowerCase().includes(s) ||
+          p.abstract.toLowerCase().includes(s) ||
+          p.authors.some((a) => a.toLowerCase().includes(s)),
+      );
+    }
+    if (topicFilter) {
+      if (topicFilter === '__none__') {
+        out = out.filter((p) => (paperTopicsMap[p.id] || []).length === 0);
+      } else {
+        out = out.filter((p) =>
+          (paperTopicsMap[p.id] || []).some((t) => t.topic_id === topicFilter),
+        );
+      }
+    }
+    return out;
+  }, [papers, q, topicFilter, paperTopicsMap]);
 
   const pageSize = 12;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -278,6 +309,61 @@ export function PapersPage() {
         />
       </div>
 
+      {allTopics.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            gap: 6,
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            marginBottom: 14,
+          }}
+        >
+          <span style={{ fontSize: 12, color: C.muted, marginRight: 4 }}>主题：</span>
+          <button
+            type="button"
+            onClick={() => setTopicFilter('')}
+            style={topicTabStyle(topicFilter === '')}
+          >
+            全部
+          </button>
+          <button
+            type="button"
+            onClick={() => setTopicFilter('__none__')}
+            style={topicTabStyle(topicFilter === '__none__')}
+          >
+            未分类
+          </button>
+          {allTopics.map((t) => {
+            const active = topicFilter === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTopicFilter(t.id)}
+                style={{
+                  ...topicTabStyle(active),
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+                title={t.description}
+              >
+                <span
+                  style={{
+                    width: 8, height: 8, borderRadius: 4,
+                    background: `#${t.color.replace(/^#/, '')}`,
+                  }}
+                />
+                {t.name}
+                {t.is_auto && <span style={{ fontSize: 10, opacity: 0.7 }}>🤖</span>}
+                <span style={{ fontSize: 10, color: C.placeholder, marginLeft: 2 }}>{t.paper_count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
         {isLoading && papers.length === 0 ? (
           <div style={{ color: C.muted }}>加载中…</div>
@@ -370,6 +456,13 @@ export function PapersPage() {
                   onRetryPreprocess={() =>
                     void submitPaperTask(p.id, 'preprocess', () => papersApi.triggerPreprocess(p.id))
                   }
+                />
+                <PaperTopicsRow
+                  paperId={p.id}
+                  allTopics={allTopics}
+                  topics={paperTopicsMap[p.id] || []}
+                  onAssign={(topicId) => void assignPaperTopic(topicId, p.id)}
+                  onUnassign={(topicId) => void unassignPaperTopic(topicId, p.id)}
                 />
                 <div style={{ fontSize: 12, color: C.muted }}>
                   {(p.authors || []).slice(0, 3).join(' · ')}
@@ -855,4 +948,95 @@ function pageBtn(dis: boolean): React.CSSProperties {
     color: dis ? C.placeholder : C.text,
     cursor: dis ? 'not-allowed' : 'pointer',
   };
+}
+
+function topicTabStyle(active: boolean): React.CSSProperties {
+  return {
+    padding: '4px 10px',
+    borderRadius: 999,
+    border: `1px solid ${active ? C.accent : C.border}`,
+    background: active ? C.card : 'transparent',
+    color: active ? C.text : C.muted,
+    cursor: 'pointer',
+    fontSize: 12,
+    fontWeight: active ? 600 : 400,
+  };
+}
+
+type PaperTopicsRowProps = {
+  paperId: string;
+  allTopics: { id: string; name: string; color: string; is_auto: boolean }[];
+  topics: { topic_id: string; name: string; color: string; is_auto: boolean }[];
+  onAssign: (topicId: string) => void;
+  onUnassign: (topicId: string) => void;
+};
+
+function PaperTopicsRow({ allTopics, topics, onAssign, onUnassign }: PaperTopicsRowProps) {
+  const [picking, setPicking] = useState(false);
+  const assignedIds = new Set(topics.map((t) => t.topic_id));
+  const available = allTopics.filter((t) => !assignedIds.has(t.id));
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+      {topics.length === 0 && !picking && (
+        <span style={{ fontSize: 11, color: C.placeholder }}>未分类</span>
+      )}
+      {topics.map((t) => (
+        <TopicBadge
+          key={t.topic_id}
+          color={t.color}
+          is_auto={t.is_auto}
+          small
+          onRemove={() => onUnassign(t.topic_id)}
+        >
+          {t.name}
+        </TopicBadge>
+      ))}
+      {picking ? (
+        <select
+          autoFocus
+          value=""
+          onChange={(e) => {
+            if (e.target.value) {
+              onAssign(e.target.value);
+              setPicking(false);
+            } else {
+              setPicking(false);
+            }
+          }}
+          onBlur={() => setPicking(false)}
+          style={{
+            padding: '3px 8px',
+            borderRadius: 999,
+            border: `1px solid ${C.border}`,
+            background: C.card,
+            color: C.text,
+            fontSize: 11,
+          }}
+        >
+          <option value="">{available.length ? '选择主题…' : '（无可加主题）'}</option>
+          {available.map((t) => (
+            <option key={t.id} value={t.id}>{t.name}{t.is_auto ? ' 🤖' : ''}</option>
+          ))}
+        </select>
+      ) : (
+        allTopics.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setPicking(true)}
+            style={{
+              padding: '2px 8px',
+              borderRadius: 999,
+              border: `1px dashed ${C.border}`,
+              background: 'transparent',
+              color: C.muted,
+              cursor: 'pointer',
+              fontSize: 11,
+            }}
+          >
+            + 添加主题
+          </button>
+        )
+      )}
+    </div>
+  );
 }

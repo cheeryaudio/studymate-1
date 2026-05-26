@@ -1,36 +1,35 @@
-// 研究任务：预填对话输入并跳转 /chat。
+// 研究工作区列表：创建 / 进入 / 删除工作区。
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { papersApi } from '../api/client';
-import { useChatStore } from '../stores/chatStore';
-import type { AgentMode, Paper } from '../types';
+import { workspacesApi } from '../api/client';
+import { toast } from '../stores/toastStore';
 import { C } from '../theme/colors';
+import type { Workspace } from '../types';
 
 const CARD: React.CSSProperties = {
   background: C.card,
   border: `1px solid ${C.border}`,
   borderRadius: 10,
-  padding: 20,
+  padding: 16,
 };
 
 const INPUT: React.CSSProperties = {
   width: '100%',
-  padding: '12px 14px',
-  borderRadius: 10,
+  padding: '10px 12px',
+  borderRadius: 8,
   border: `1px solid ${C.border}`,
   background: C.panel,
   color: C.text,
-  fontSize: 14,
+  fontSize: 13,
   outline: 'none',
-  marginBottom: 12,
   boxSizing: 'border-box',
 };
 
 const BTN_PRIMARY: React.CSSProperties = {
   background: C.accentBtn,
   color: C.accentBtnText,
-  padding: '8px 20px',
+  padding: '8px 18px',
   borderRadius: 8,
   border: 'none',
   cursor: 'pointer',
@@ -38,154 +37,181 @@ const BTN_PRIMARY: React.CSSProperties = {
   fontSize: 13,
 };
 
+const BTN_GHOST: React.CSSProperties = {
+  background: 'transparent',
+  color: C.muted,
+  padding: '6px 12px',
+  borderRadius: 8,
+  border: `1px solid ${C.border}`,
+  cursor: 'pointer',
+  fontSize: 12,
+};
+
 export function ResearchPage() {
   const navigate = useNavigate();
-  const setChatIntent = useChatStore((s) => s.setChatIntent);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [name, setName] = useState('');
+  const [question, setQuestion] = useState('');
+  const [description, setDescription] = useState('');
 
-  const [topic, setTopic] = useState('');
-  const [focus, setFocus] = useState('');
-  const [hypothesis, setHypothesis] = useState('');
-  const [constraints, setConstraints] = useState('');
-  const [readerPapers, setReaderPapers] = useState<Paper[]>([]);
-  const [readerPaperId, setReaderPaperId] = useState('');
-  const [readerLoading, setReaderLoading] = useState(false);
+  const refresh = async () => {
+    setLoading(true);
+    try {
+      const list = await workspacesApi.list();
+      setWorkspaces(list);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    setReaderLoading(true);
-    papersApi
-      .getPapers({ page: 1, page_size: 100 })
-      .then((res) => {
-        const readable = res.items.filter((p) => !!(p.local_path && String(p.local_path).trim()));
-        setReaderPapers(readable);
-        setReaderPaperId((prev) => prev || readable[0]?.id || '');
-      })
-      .catch(() => {
-        /* axios 拦截器已提示 */
-      })
-      .finally(() => setReaderLoading(false));
+    void refresh();
   }, []);
 
-  const goChat = (message: string, mode: AgentMode = 'ask') => {
-    setChatIntent(message, mode);
-    navigate('/chat');
+  const onCreate = async () => {
+    const n = name.trim();
+    if (!n) {
+      toast.error('请填写工作区名称');
+      return;
+    }
+    setCreating(true);
+    try {
+      const ws = await workspacesApi.create({
+        name: n,
+        description: description.trim(),
+        research_question: question.trim(),
+      });
+      setName('');
+      setQuestion('');
+      setDescription('');
+      setShowForm(false);
+      toast.success('工作区已创建');
+      navigate(`/research/${ws.id}`);
+    } catch {
+      /* axios 拦截器已提示 */
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const onDelete = async (ws: Workspace) => {
+    if (!window.confirm(`确定删除工作区「${ws.name}」？\n关联的论文、笔记不会被删除，但工作区结构会清空。`)) return;
+    try {
+      await workspacesApi.remove(ws.id);
+      toast.success('已删除');
+      await refresh();
+    } catch {
+      /* 拦截器已提示 */
+    }
   };
 
   return (
-    <div style={{ padding: 24, maxWidth: 720, margin: '0 auto', color: C.text }}>
-      <h1 style={{ fontSize: 20, fontWeight: 700, marginBottom: 20 }}>研究任务</h1>
-
-      <section style={{ ...CARD, marginBottom: 16 }}>
-        <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>文献阅读（PDF）</div>
-        <p style={{ margin: '0 0 12px', color: C.muted, fontSize: 13 }}>
-          阅读与划词翻译仍在阅读器中进行；分析与总结请走对话。
-        </p>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <select
-            value={readerPaperId}
-            onChange={(e) => setReaderPaperId(e.target.value)}
-            disabled={readerLoading || readerPapers.length === 0}
-            style={{ ...INPUT, marginBottom: 0, flex: '1 1 280px' }}
-          >
-            {readerPapers.length === 0 ? (
-              <option value="">{readerLoading ? '加载中…' : '暂无可阅读 PDF'}</option>
-            ) : (
-              readerPapers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title || '(无标题)'}
-                </option>
-              ))
-            )}
-          </select>
-          <button
-            type="button"
-            style={{ ...BTN_PRIMARY, opacity: readerPaperId ? 1 : 0.5 }}
-            disabled={!readerPaperId}
-            onClick={() => navigate(`/papers/${encodeURIComponent(readerPaperId)}/read`)}
-          >
-            打开阅读器
-          </button>
+    <div style={{ padding: 24, maxWidth: 880, margin: '0 auto', color: C.text }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
+        <div>
+          <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>研究工作区</h1>
+          <p style={{ margin: '6px 0 0', color: C.muted, fontSize: 13 }}>
+            一个工作区聚合一个研究任务的阅读、写作、实验设计与多媒体素材。
+          </p>
         </div>
-      </section>
-
-      <section style={{ ...CARD, marginBottom: 16 }}>
-        <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>研究切入点</div>
-        <input
-          type="text"
-          style={INPUT}
-          placeholder="例：大语言模型在医疗诊断中的应用"
-          value={topic}
-          onChange={(e) => setTopic(e.target.value)}
-        />
         <button
           type="button"
           style={BTN_PRIMARY}
-          disabled={!topic.trim()}
-          onClick={() =>
-            goChat(
-              `基于我的文献库，与「${topic.trim()}」相关的研究切入点有哪些？请结合已向量化文献给出具体建议。`,
-            )
-          }
+          onClick={() => setShowForm((v) => !v)}
         >
-          在对话中分析切入点 →
+          {showForm ? '取消' : '+ 新建工作区'}
         </button>
-      </section>
+      </div>
 
-      <section style={{ ...CARD, marginBottom: 16 }}>
-        <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>文献库概览</div>
-        <input
-          type="text"
-          style={INPUT}
-          placeholder="关注方向（可留空）"
-          value={focus}
-          onChange={(e) => setFocus(e.target.value)}
-        />
-        <button
-          type="button"
-          style={BTN_PRIMARY}
-          onClick={() =>
-            goChat(
-              focus.trim()
-                ? `请总结我的文献库，关注方向：${focus.trim()}。`
-                : '请总结我的文献库：主要主题、方法趋势与可继续深入的方向。',
-            )
-          }
-        >
-          在对话中总结文献库 →
-        </button>
-      </section>
+      {showForm && (
+        <section style={{ ...CARD, marginBottom: 20 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>新建工作区</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <input
+              type="text"
+              placeholder="工作区名称（必填，例如「自检索 LLM 研究」）"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              style={INPUT}
+              autoFocus
+            />
+            <input
+              type="text"
+              placeholder="研究问题（一句话，可留空）"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              style={INPUT}
+            />
+            <textarea
+              placeholder="备注（可留空）"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              style={{ ...INPUT, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                style={{ ...BTN_PRIMARY, opacity: creating ? 0.6 : 1 }}
+                onClick={() => void onCreate()}
+                disabled={creating}
+              >
+                {creating ? '创建中…' : '创建并进入'}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
-      <section style={{ ...CARD, marginBottom: 16 }}>
-        <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>实验方案设计</div>
-        <input
-          type="text"
-          style={INPUT}
-          placeholder="研究假设"
-          value={hypothesis}
-          onChange={(e) => setHypothesis(e.target.value)}
-        />
-        <input
-          type="text"
-          style={INPUT}
-          placeholder="约束条件（例：单卡 GPU、数据集规模有限）"
-          value={constraints}
-          onChange={(e) => setConstraints(e.target.value)}
-        />
-        <button
-          type="button"
-          style={BTN_PRIMARY}
-          disabled={!hypothesis.trim()}
-          onClick={() => {
-            const h = hypothesis.trim();
-            const c = constraints.trim();
-            goChat(
-              `研究假设：${h}。${c ? `约束：${c}。` : ''}请结合文献库（若已向量化）设计可执行的实验方案，包括数据、基线、指标与步骤。`,
-              'plan',
-            );
-          }}
-        >
-          在对话中设计实验（Plan 模式）→
-        </button>
-      </section>
+      {loading && workspaces.length === 0 ? (
+        <div style={{ ...CARD, textAlign: 'center', color: C.muted }}>加载中…</div>
+      ) : workspaces.length === 0 ? (
+        <div style={{ ...CARD, textAlign: 'center', color: C.muted, padding: 32 }}>
+          还没有研究工作区，点右上角"+ 新建工作区"开始第一个研究任务。
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {workspaces.map((ws) => (
+            <div
+              key={ws.id}
+              style={{ ...CARD, cursor: 'pointer' }}
+              onClick={() => navigate(`/research/${ws.id}`)}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>{ws.name}</div>
+                  {ws.research_question && (
+                    <div style={{ fontSize: 12, color: C.muted, marginBottom: 6 }}>
+                      问题：{ws.research_question}
+                    </div>
+                  )}
+                  <div style={{ fontSize: 11, color: C.muted, display: 'flex', gap: 12 }}>
+                    <span>{ws.paper_count} 篇论文</span>
+                    <span>
+                      更新于{' '}
+                      {ws.updated_at ? new Date(ws.updated_at).toLocaleString('zh-CN') : '—'}
+                    </span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    style={BTN_GHOST}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void onDelete(ws);
+                    }}
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

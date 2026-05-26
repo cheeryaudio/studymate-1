@@ -5,10 +5,14 @@ import { ToastContainer } from './components/ToastContainer';
 import { Layout } from './components/Layout';
 import { ChatPage } from './pages/ChatPage';
 import { GraphPage } from './pages/GraphPage';
+import { MemoryPage } from './pages/MemoryPage';
 import { PapersPage } from './pages/PapersPage';
 import { PaperReaderPage } from './pages/PaperReaderPage';
 import { ResearchPage } from './pages/ResearchPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { WorkspaceDetailPage } from './pages/WorkspaceDetailPage';
+import { SkillsPage } from './pages/SkillsPage';
+import { TopicsPage } from './pages/TopicsPage';
 
 export default function App() {
   return (
@@ -19,9 +23,13 @@ export default function App() {
           <Route index element={<Navigate to="/chat" replace />} />
           <Route path="chat" element={<ChatPage />} />
           <Route path="research" element={<ResearchPage />} />
+          <Route path="research/:workspaceId" element={<WorkspaceDetailPage />} />
           <Route path="papers" element={<PapersPage />} />
           <Route path="papers/:paperId/read" element={<PaperReaderPage />} />
           <Route path="graph" element={<GraphPage />} />
+          <Route path="memory" element={<MemoryPage />} />
+          <Route path="skills" element={<SkillsPage />} />
+          <Route path="topics" element={<TopicsPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
       </Routes>

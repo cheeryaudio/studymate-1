@@ -1,0 +1,87 @@
+/* TipTap 编辑器外观与引用标号样式 */
+.tiptap-prose {
+  min-height: 80px;
+  outline: none;
+  color: #fafafa;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.tiptap-prose p {
+  margin: 0 0 0.7em;
+}
+
+.tiptap-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.tiptap-prose h1,
+.tiptap-prose h2,
+.tiptap-prose h3 {
+  margin: 0.6em 0 0.4em;
+  font-weight: 600;
+  color: #fafafa;
+}
+
+.tiptap-prose ul,
+.tiptap-prose ol {
+  padding-left: 22px;
+  margin: 0 0 0.7em;
+}
+
+.tiptap-prose blockquote {
+  margin: 0.6em 0;
+  padding: 6px 10px;
+  border-left: 3px solid #404040;
+  color: #d4d4d4;
+}
+
+.tiptap-prose code {
+  background: #262626;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+.tiptap-prose pre {
+  background: #0a0a0a;
+  padding: 10px 12px;
+  border-radius: 6px;
+  color: #d4d4d4;
+  overflow-x: auto;
+}
+
+.tiptap-prose strong {
+  color: #fff;
+}
+
+/* Placeholder（空段落提示） */
+.tiptap-prose p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: #525252;
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+
+/* 引用标号视觉单元 */
+.cite-mark {
+  display: inline-block;
+  background: #262626;
+  color: #fafafa;
+  padding: 0 5px;
+  margin: 0 1px;
+  border-radius: 4px;
+  font-size: 0.82em;
+  cursor: help;
+  border: 1px solid #404040;
+}
+
+.cite-mark:hover {
+  background: #404040;
+}
+
+/* ProseMirror 选区高亮 */
+.ProseMirror-selectednode {
+  outline: 2px solid #fff;
+}

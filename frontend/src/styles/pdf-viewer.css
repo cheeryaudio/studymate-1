@@ -56,3 +56,33 @@
 .pdf-js-viewer .textLayer br::selection {
   background: transparent;
 }
+
+/* 高亮叠加层：覆盖在 textLayer 之上，但保持事件穿透到 textLayer（不挡选词） */
+.pdf-annot-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.pdf-annot-rect {
+  position: absolute;
+  border-radius: 2px;
+  mix-blend-mode: multiply;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: filter 0.12s ease;
+}
+
+.pdf-annot-rect:hover {
+  filter: brightness(0.9);
+}
+
+/* 颜色 token：对白底 PDF 友好 */
+.pdf-annot-rect[data-color="yellow"] { background: rgba(255, 226, 109, 0.55); }
+.pdf-annot-rect[data-color="green"]  { background: rgba(134, 239, 172, 0.55); }
+.pdf-annot-rect[data-color="blue"]   { background: rgba(147, 197, 253, 0.55); }
+.pdf-annot-rect[data-color="red"]    { background: rgba(252, 165, 165, 0.6); }
+.pdf-annot-rect[data-color="purple"] { background: rgba(216, 180, 254, 0.55); }
+.pdf-annot-rect[data-color="gray"]   { background: rgba(212, 212, 212, 0.55); }
+

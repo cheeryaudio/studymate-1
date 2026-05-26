@@ -128,6 +128,21 @@ export interface SkillMatchInfo {
   steps?: string[];
 }
 
+export interface GraphRagVotedPaper {
+  paper_id: string;
+  score: number;
+  entities: string[];
+}
+
+export interface GraphRagInfo {
+  strategy: 'vector' | 'graph' | 'hybrid' | string;
+  used: boolean;
+  extracted_terms?: string[];
+  matched_entities?: string[];
+  voted_papers?: GraphRagVotedPaper[];
+  error?: string;
+}
+
 export interface RagMeta {
   hits: number;
   vectorized_papers: number;
@@ -139,6 +154,7 @@ export interface RagMeta {
   top_k?: number;
   hint: string;
   error?: string;
+  graph_rag?: GraphRagInfo;
 }
 
 export interface PaperCandidate {
@@ -308,3 +324,191 @@ export interface ReadinessResponse {
 }
 
 export type { EntityDetail, GraphData, GraphEntityType, GraphLink, GraphNode } from './graph';
+
+export type WorkspacePaperRole = 'reference' | 'baseline' | 'related' | 'cited';
+
+export interface WorkspacePaper {
+  paper_id: string;
+  title: string;
+  status: PaperStatus | string;
+  role: WorkspacePaperRole;
+  note: string;
+  added_at?: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  description: string;
+  research_question: string;
+  chat_conversation_id?: string | null;
+  paper_count: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface WorkspaceDetail extends Workspace {
+  papers: WorkspacePaper[];
+}
+
+export type AnnotationColor =
+  | 'yellow'
+  | 'green'
+  | 'blue'
+  | 'red'
+  | 'purple'
+  | 'gray';
+
+export type SectionKind =
+  | 'abstract'
+  | 'intro'
+  | 'related'
+  | 'body'
+  | 'discussion'
+  | 'acknowledgement'
+  | 'references'
+  | 'custom';
+
+export interface DocumentSection {
+  id: string;
+  kind: SectionKind | string;
+  title: string;
+  order_index: number;
+  content: string;
+  updated_at?: string;
+}
+
+export interface DocumentCitation {
+  id: string;
+  paper_id: string;
+  number: number;
+  title: string;
+  authors: string[];
+  year?: number | null;
+  arxiv_id?: string | null;
+  doi?: string | null;
+}
+
+export interface PaperDocument {
+  id: string;
+  workspace_id: string;
+  title: string;
+  sections: DocumentSection[];
+  citations: DocumentCitation[];
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DocumentSummary {
+  id: string;
+  workspace_id: string;
+  title: string;
+  section_count: number;
+  citation_count: number;
+  updated_at?: string;
+}
+
+export interface CitationCandidate {
+  paper_id: string;
+  score: number;
+  title: string;
+  authors: string[];
+  year?: number | null;
+  arxiv_id?: string | null;
+  doi?: string | null;
+  matched_text: string;
+  in_workspace: boolean;
+}
+
+export type ExperimentPlanField =
+  | 'research_question'
+  | 'hypothesis'
+  | 'variables_independent'
+  | 'variables_dependent'
+  | 'variables_control'
+  | 'method'
+  | 'data_sources'
+  | 'metrics'
+  | 'baselines'
+  | 'risks';
+
+export interface ExperimentPlan {
+  id: string;
+  workspace_id: string;
+  research_question: string;
+  hypothesis: string;
+  variables_independent: string;
+  variables_dependent: string;
+  variables_control: string;
+  method: string;
+  data_sources: string;
+  metrics: string;
+  baselines: string;
+  risks: string;
+  updated_at?: string;
+}
+
+export interface MediaVersion {
+  id: string;
+  asset_id: string;
+  version_index: number;
+  file_url: string;
+  mime_type: string;
+  source: 'generated' | 'edited' | 'uploaded' | 'analyzed' | string;
+  prompt: string;
+  analysis_text: string;
+  model_id: string;
+  created_at?: string;
+}
+
+export interface MediaAssetSummary {
+  id: string;
+  workspace_id: string;
+  kind: 'image' | string;
+  title: string;
+  prompt: string;
+  latest_version_index: number;
+  version_count: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface MediaAssetDetail extends MediaAssetSummary {
+  versions: MediaVersion[];
+}
+
+export interface MultimodalStatus {
+  ready: boolean;
+  provider: string;
+  image_model: string;
+  vision_model: string;
+  key_configured: boolean;
+  base_url?: string | null;
+  llm_fallback_available: boolean;
+  using_fallback: boolean;
+}
+
+export interface MultimodalSettings {
+  provider: string;
+  image_model: string;
+  vision_model: string;
+  base_url: string;
+  key_configured: boolean;
+  api_key_preview?: string | null;
+  ready: boolean;
+}
+
+export interface Annotation {
+  id: string;
+  paper_id: string;
+  workspace_id?: string | null;
+  page: number;
+  selection_text: string;
+  occurrence_index: number;
+  color: AnnotationColor;
+  note: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+

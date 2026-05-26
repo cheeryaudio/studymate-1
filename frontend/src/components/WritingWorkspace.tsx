@@ -1,0 +1,976 @@
+// 论文写作工作台：基于 TipTap 的多章节编辑 + Allen 引用 / 润色流。
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EditorContent, useEditor } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import Placeholder from '@tiptap/extension-placeholder';
+
+import { Citation } from './citationMark';
+import type { DockContext } from './WorkspaceChatDock';
+import { documentsApi } from '../api/client';
+import { toast } from '../stores/toastStore';
+import { C } from '../theme/colors';
+import type {
+  CitationCandidate,
+  DocumentCitation,
+  DocumentSection,
+  DocumentSummary,
+  PaperDocument,
+} from '../types';
+
+const CARD: React.CSSProperties = {
+  background: C.card,
+  border: `1px solid ${C.border}`,
+  borderRadius: 10,
+  padding: 16,
+};
+
+const BTN_PRIMARY: React.CSSProperties = {
+  background: C.accentBtn,
+  color: C.accentBtnText,
+  padding: '7px 14px',
+  borderRadius: 8,
+  border: 'none',
+  cursor: 'pointer',
+  fontWeight: 600,
+  fontSize: 12,
+};
+
+const BTN_GHOST: React.CSSProperties = {
+  background: 'transparent',
+  color: C.muted,
+  padding: '6px 12px',
+  borderRadius: 8,
+  border: `1px solid ${C.border}`,
+  cursor: 'pointer',
+  fontSize: 12,
+};
+
+const SECTION_LABEL: Record<string, string> = {
+  abstract: '摘要',
+  intro: '引言',
+  related: '相关工作',
+  body: '正文',
+  discussion: '总结与展望',
+  acknowledgement: '致谢',
+  references: '参考文献',
+  custom: '自定义',
+};
+
+const DEBOUNCE_MS = 800;
+
+interface WritingWorkspaceProps {
+  workspaceId: string;
+  onContextChange?: (ctx: DockContext) => void;
+}
+
+export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorkspaceProps) {
+  const [docs, setDocs] = useState<DocumentSummary[]>([]);
+  const [activeDoc, setActiveDoc] = useState<PaperDocument | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const uploadRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshList = useCallback(async () => {
+    const list = await documentsApi.list(workspaceId);
+    setDocs(list);
+    return list;
+  }, [workspaceId]);
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      try {
+        const list = await refreshList();
+        if (list.length > 0) {
+          const doc = await documentsApi.get(list[0].id);
+          setActiveDoc(doc);
+        }
+      } catch {
+        /* 拦截器已提示 */
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [refreshList]);
+
+  const openDoc = async (id: string) => {
+    const doc = await documentsApi.get(id);
+    setActiveDoc(doc);
+  };
+
+  const refreshActiveDoc = useCallback(async () => {
+    if (!activeDoc) return;
+    try {
+      const fresh = await documentsApi.get(activeDoc.id);
+      setActiveDoc(fresh);
+      await refreshList();
+    } catch {
+      /* 拦截器已提示 */
+    }
+  }, [activeDoc, refreshList]);
+
+  // 推送当前写作上下文给共享的 Allen 对话框
+  useEffect(() => {
+    if (!onContextChange) return;
+    onContextChange(buildWritingContext(workspaceId, activeDoc, refreshActiveDoc));
+  }, [activeDoc, workspaceId, refreshActiveDoc, onContextChange]);
+
+  const onCreate = async (useTemplate: boolean) => {
+    const title = window.prompt('文档标题', '未命名论文')?.trim();
+    if (!title) return;
+    setCreating(true);
+    try {
+      const doc = await documentsApi.create({
+        workspace_id: workspaceId,
+        title,
+        use_template: useTemplate,
+      });
+      await refreshList();
+      setActiveDoc(doc);
+      toast.success('已创建');
+    } catch {
+      /* 拦截器已提示 */
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const onDeleteDoc = async (id: string) => {
+    if (!window.confirm('删除这篇文档？章节内容与引用列表都会清空，不可恢复。')) return;
+    try {
+      await documentsApi.remove(id);
+      const list = await refreshList();
+      if (activeDoc?.id === id) {
+        if (list.length > 0) await openDoc(list[0].id);
+        else setActiveDoc(null);
+      }
+    } catch {
+      /* 拦截器已提示 */
+    }
+  };
+
+  const onUpload = async (file: File) => {
+    setCreating(true);
+    try {
+      const doc = await documentsApi.upload(workspaceId, file);
+      await refreshList();
+      setActiveDoc(doc);
+      toast.success('文件已导入为文档');
+    } catch {
+      /* 拦截器已提示 */
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const onRename = async () => {
+    if (!activeDoc) return;
+    const next = window.prompt('文档标题', activeDoc.title);
+    if (next === null) return;
+    const t = next.trim();
+    if (!t) return;
+    try {
+      const doc = await documentsApi.updateMeta(activeDoc.id, { title: t });
+      setActiveDoc(doc);
+      await refreshList();
+    } catch {
+      /* 拦截器已提示 */
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', gap: 16, height: '100%', minHeight: 0 }}>
+      {/* 左：文档列表 */}
+      <aside
+        style={{
+          width: 220,
+          flexShrink: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <button
+            type="button"
+            style={{ ...BTN_PRIMARY, width: '100%', opacity: creating ? 0.6 : 1 }}
+            onClick={() => void onCreate(true)}
+            disabled={creating}
+            title="按 7 节模板新建（摘要 / 引言 / 相关工作 / 正文 / 总结与展望 / 致谢 / 参考文献）"
+          >
+            按模板新建论文
+          </button>
+          <button
+            type="button"
+            style={{ ...BTN_GHOST, width: '100%' }}
+            onClick={() => void onCreate(false)}
+            disabled={creating}
+            title="只含一节「正文」的空白文档"
+          >
+            新建空白文档
+          </button>
+          <input
+            type="file"
+            accept=".md,.markdown,.txt,.docx,.pdf,.html,.htm,.rtf,text/plain,text/markdown,text/html,application/pdf,application/rtf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ref={uploadRef}
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void onUpload(f);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            style={{ ...BTN_GHOST, width: '100%' }}
+            onClick={() => uploadRef.current?.click()}
+            disabled={creating}
+          >
+            导入文档
+          </button>
+        </div>
+        <div style={{ ...CARD, padding: 8, flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          {loading ? (
+            <div style={{ color: C.muted, fontSize: 12, padding: 8 }}>加载中…</div>
+          ) : docs.length === 0 ? (
+            <div style={{ color: C.muted, fontSize: 12, padding: 8 }}>
+              还没有文档，点上面新建一篇。
+            </div>
+          ) : (
+            docs.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => void openDoc(d.id)}
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  textAlign: 'left',
+                  background: activeDoc?.id === d.id ? C.panel : 'transparent',
+                  border: `1px solid ${activeDoc?.id === d.id ? C.borderStrong : 'transparent'}`,
+                  borderRadius: 6,
+                  padding: '6px 8px',
+                  color: C.text,
+                  fontSize: 12,
+                  marginBottom: 4,
+                  cursor: 'pointer',
+                }}
+              >
+                <div
+                  style={{
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    fontWeight: 600,
+                  }}
+                  title={d.title}
+                >
+                  {d.title}
+                </div>
+                <div style={{ color: C.muted, fontSize: 11, marginTop: 2 }}>
+                  {d.section_count} 节 · {d.citation_count} 引用
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      </aside>
+
+      {/* 右：编辑器 */}
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {!activeDoc ? (
+          <div style={{ ...CARD, padding: 32, textAlign: 'center', color: C.muted }}>
+            选择左侧文档开始写作，或新建一篇。
+          </div>
+        ) : (
+          <DocumentEditor
+            doc={activeDoc}
+            onDocChange={setActiveDoc}
+            onRename={onRename}
+            onDelete={() => void onDeleteDoc(activeDoc.id)}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function buildWritingContext(
+  workspaceId: string,
+  doc: PaperDocument | null,
+  refresh: () => Promise<void>,
+): DockContext {
+  if (!doc) {
+    return {
+      preamble:
+        `[写作区上下文]\n` +
+        `- 工作区 ID: ${workspaceId}\n` +
+        `- 当前没有打开任何文档。要操作文档，先让用户从左侧选一篇，或建议新建。\n`,
+      refresh,
+      label: '写作 · 未选中文档',
+    };
+  }
+  const sectionLines = doc.sections
+    .map((s) => `  - ${s.id} / ${s.title || s.kind} / ${(s.content || '').length} 字`)
+    .join('\n');
+  const citationLines = doc.citations.length
+    ? doc.citations
+        .map((c) => `  - [${c.number}] paper_id=${c.paper_id} title="${c.title.slice(0, 50)}"`)
+        .join('\n')
+    : '  （无）';
+  const preamble =
+    `[写作区上下文]\n` +
+    `- 工作区 ID: ${workspaceId}\n` +
+    `- 当前文档 ID: ${doc.id}\n` +
+    `- 当前文档标题: ${doc.title}\n` +
+    `- 章节（section_id / 标题 / 当前字数）:\n${sectionLines}\n` +
+    `- 已有引用编号:\n${citationLines}\n` +
+    `当用户要求改写 / 加引用 / 审稿时，请用 read_document / update_document_section / ` +
+    `append_to_document_section / add_document_citation 工具直接操作，` +
+    `操作前用一句话告诉用户你要改哪节。\n`;
+  return {
+    preamble,
+    refresh,
+    label: `写作 · ${doc.title}`,
+  };
+}
+
+function DocumentEditor(props: {
+  doc: PaperDocument;
+  onDocChange: (doc: PaperDocument) => void;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  const { doc, onDocChange, onRename, onDelete } = props;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minHeight: 0, height: '100%' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+          <div
+            style={{
+              fontSize: 16,
+              fontWeight: 700,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+            title={doc.title}
+          >
+            {doc.title}
+          </div>
+          <button type="button" style={BTN_GHOST} onClick={onRename}>
+            重命名
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button type="button" style={{ ...BTN_GHOST, color: C.err }} onClick={onDelete}>
+            删除文档
+          </button>
+        </div>
+      </div>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>
+        {doc.sections.map((s) => (
+          <SectionEditor
+            key={s.id}
+            doc={doc}
+            section={s}
+            onDocChange={onDocChange}
+          />
+        ))}
+        <ReferencesSection doc={doc} onDocChange={onDocChange} />
+      </div>
+    </div>
+  );
+}
+
+function buildCitationMap(citations: DocumentCitation[]): Map<number, DocumentCitation> {
+  return new Map(citations.map((c) => [c.number, c]));
+}
+
+/** 把数据库里的 markdown content 渲染到编辑器：
+ *  我们用 `[N]`（方括号 + 数字）作为引用占位符，渲染时替换成 <citation-mark> 视觉单元；
+ *  保存时再把视觉单元转回 `[N]`。简单直接，避免侵入 ProseMirror schema。
+ */
+function renderContentWithCitations(content: string, citations: DocumentCitation[]): string {
+  const map = buildCitationMap(citations);
+  // 把 [N] 替换为带 data-cite 的 span，TipTap 会保留 HTML 语义
+  return (content || '').replace(/\[(\d+)\]/g, (_match, num) => {
+    const n = Number(num);
+    const c = map.get(n);
+    if (!c) return `[${n}]`;
+    const safeTitle = c.title.replace(/"/g, '&quot;');
+    return `<span class="cite-mark" data-cite="${n}" title="${safeTitle}">[${n}]</span>`;
+  });
+}
+
+function serializeContentFromHtml(html: string): string {
+  // 还原：把 <span class="cite-mark" ...>[N]</span> → [N]
+  const parsed = html
+    .replace(/<span[^>]*class="cite-mark"[^>]*>(\[\d+\])<\/span>/g, '$1')
+    // 删去残留的零宽 / 多余空白
+    .replace(/&nbsp;/g, ' ');
+  return parsed;
+}
+
+function SectionEditor(props: {
+  doc: PaperDocument;
+  section: DocumentSection;
+  onDocChange: (doc: PaperDocument) => void;
+}) {
+  const { doc, section, onDocChange } = props;
+  const lastSavedRef = useRef<string>(section.content);
+  const debounceRef = useRef<number | null>(null);
+  const [bubble, setBubble] = useState<BubbleState | null>(null);
+  const [polishPreview, setPolishPreview] = useState<{
+    original: string;
+    polished: string;
+    from: number;
+    to: number;
+  } | null>(null);
+  const [suggestions, setSuggestions] = useState<{
+    selectionText: string;
+    items: CitationCandidate[];
+    from: number;
+    to: number;
+  } | null>(null);
+  const [suggestBusy, setSuggestBusy] = useState(false);
+  const [polishBusy, setPolishBusy] = useState(false);
+
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({
+        // 我们只想要常规段落与基础格式，关掉链接等高阶
+      }),
+      Placeholder.configure({
+        placeholder: ({ node }) =>
+          node.type.name === 'paragraph' ? `在此撰写「${section.title || SECTION_LABEL[section.kind] || '章节'}」…` : '',
+      }),
+      Citation,
+    ],
+    content: renderContentWithCitations(section.content, doc.citations),
+    editorProps: {
+      attributes: {
+        class: 'tiptap-prose',
+      },
+    },
+    onSelectionUpdate({ editor }) {
+      const { from, to, empty } = editor.state.selection;
+      if (empty || from === to) {
+        setBubble(null);
+        return;
+      }
+      const text = editor.state.doc.textBetween(from, to, ' ');
+      if (!text.trim()) {
+        setBubble(null);
+        return;
+      }
+      // 计算选区视口坐标
+      const coord = editor.view.coordsAtPos(from);
+      setBubble({
+        text,
+        from,
+        to,
+        x: Math.min(coord.left, window.innerWidth - 220),
+        y: Math.max(coord.top - 44, 12),
+      });
+    },
+    onBlur() {
+      setBubble(null);
+    },
+    onUpdate({ editor }) {
+      const html = editor.getHTML();
+      const md = serializeContentFromHtml(html);
+      if (md === lastSavedRef.current) return;
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      debounceRef.current = window.setTimeout(() => {
+        lastSavedRef.current = md;
+        void documentsApi
+          .updateSection(doc.id, section.id, { content: md })
+          .then((updated) => onDocChange(updated))
+          .catch(() => {
+            /* 拦截器已提示 */
+          });
+      }, DEBOUNCE_MS);
+    },
+  });
+
+  // 当 citations 变化时，刷新编辑器内容（把 [N] 重新渲染成可视标号）
+  useEffect(() => {
+    if (!editor) return;
+    const html = renderContentWithCitations(section.content, doc.citations);
+    if (editor.getHTML() !== html) {
+      editor.commands.setContent(html, false);
+    }
+    // 这里不更新 lastSavedRef，因为内容是同一个；renderContentWithCitations 只是视觉差。
+    // 但为防止 onUpdate 误触发持久化，先同步一次 lastSavedRef。
+    lastSavedRef.current = section.content;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.citations, editor]);
+
+  // 当外部更新了同章节内容（例如润色 accept），重新 setContent
+  useEffect(() => {
+    if (!editor) return;
+    if (section.content !== lastSavedRef.current) {
+      const html = renderContentWithCitations(section.content, doc.citations);
+      editor.commands.setContent(html, false);
+      lastSavedRef.current = section.content;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section.content, editor]);
+
+  const onAskCitation = async () => {
+    if (!bubble) return;
+    setSuggestBusy(true);
+    try {
+      const items = await documentsApi.suggestCitations(doc.id, {
+        selection_text: bubble.text,
+        top_k: 5,
+      });
+      setSuggestions({ selectionText: bubble.text, items, from: bubble.from, to: bubble.to });
+    } catch {
+      /* 拦截器已提示 */
+    } finally {
+      setSuggestBusy(false);
+    }
+  };
+
+  const onPickCitation = async (cand: CitationCandidate) => {
+    if (!suggestions || !editor) return;
+    const updated = await documentsApi.addCitation(doc.id, cand.paper_id);
+    // 找到这篇 paper 对应的 number
+    const cit = updated.citations.find((c) => c.paper_id === cand.paper_id);
+    if (!cit) {
+      onDocChange(updated);
+      return;
+    }
+    // 在选区尾插入 [N]
+    const insertText = ` [${cit.number}]`;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(suggestions.to, insertText)
+      .run();
+    // 持久化新内容
+    const html = editor.getHTML();
+    const md = serializeContentFromHtml(html);
+    lastSavedRef.current = md;
+    const saved = await documentsApi.updateSection(doc.id, section.id, { content: md });
+    onDocChange(saved);
+    setSuggestions(null);
+    setBubble(null);
+    toast.success(`已添加引用 [${cit.number}]`);
+  };
+
+  const onPolish = async () => {
+    if (!bubble) return;
+    setPolishBusy(true);
+    try {
+      const res = await documentsApi.polish(doc.id, { selection_text: bubble.text });
+      setPolishPreview({
+        original: res.original,
+        polished: res.polished,
+        from: bubble.from,
+        to: bubble.to,
+      });
+    } catch {
+      /* 拦截器已提示 */
+    } finally {
+      setPolishBusy(false);
+    }
+  };
+
+  const onAcceptPolish = async () => {
+    if (!polishPreview || !editor) return;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt({ from: polishPreview.from, to: polishPreview.to }, polishPreview.polished)
+      .run();
+    const html = editor.getHTML();
+    const md = serializeContentFromHtml(html);
+    lastSavedRef.current = md;
+    const saved = await documentsApi.updateSection(doc.id, section.id, { content: md });
+    onDocChange(saved);
+    setPolishPreview(null);
+    setBubble(null);
+    toast.success('已替换为润色后版本');
+  };
+
+  return (
+    <section style={{ marginBottom: 18 }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          marginBottom: 6,
+        }}
+      >
+        <div style={{ fontSize: 13, fontWeight: 600, color: C.text }}>
+          {section.title || SECTION_LABEL[section.kind] || '章节'}
+        </div>
+        <div style={{ fontSize: 11, color: C.muted }}>
+          {SECTION_LABEL[section.kind] || section.kind}
+        </div>
+      </div>
+      <div
+        style={{
+          ...CARD,
+          padding: '10px 14px',
+          minHeight: 80,
+        }}
+        onMouseLeave={() => {
+          /* 选区悬浮气泡只通过编辑器内选区更新控制；不在 mouseleave 隐藏 */
+        }}
+      >
+        <EditorContent editor={editor} />
+      </div>
+
+      {bubble && (
+        <SelectionBubble
+          bubble={bubble}
+          suggestBusy={suggestBusy}
+          polishBusy={polishBusy}
+          onSuggestCitation={() => void onAskCitation()}
+          onPolish={() => void onPolish()}
+          onClose={() => setBubble(null)}
+        />
+      )}
+
+      {suggestions && (
+        <CitationSuggestionsModal
+          selectionText={suggestions.selectionText}
+          items={suggestions.items}
+          existingCitations={doc.citations}
+          onCancel={() => setSuggestions(null)}
+          onPick={(c) => void onPickCitation(c)}
+        />
+      )}
+
+      {polishPreview && (
+        <PolishPreviewModal
+          original={polishPreview.original}
+          polished={polishPreview.polished}
+          onCancel={() => setPolishPreview(null)}
+          onAccept={() => void onAcceptPolish()}
+        />
+      )}
+    </section>
+  );
+}
+
+interface BubbleState {
+  text: string;
+  from: number;
+  to: number;
+  x: number;
+  y: number;
+}
+
+function SelectionBubble(props: {
+  bubble: BubbleState;
+  suggestBusy: boolean;
+  polishBusy: boolean;
+  onSuggestCitation: () => void;
+  onPolish: () => void;
+  onClose: () => void;
+}) {
+  const { bubble, suggestBusy, polishBusy, onSuggestCitation, onPolish, onClose } = props;
+  return (
+    <div
+      role="toolbar"
+      onMouseDown={(e) => e.preventDefault()}
+      style={{
+        position: 'fixed',
+        left: bubble.x,
+        top: bubble.y,
+        zIndex: 1000,
+        display: 'flex',
+        gap: 6,
+        borderRadius: 999,
+        padding: 4,
+        background: C.card,
+        border: `1px solid ${C.border}`,
+        boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+      }}
+    >
+      <button
+        type="button"
+        disabled={suggestBusy}
+        onClick={onSuggestCitation}
+        style={miniBtn(suggestBusy)}
+      >
+        {suggestBusy ? '检索中…' : '找引用'}
+      </button>
+      <button
+        type="button"
+        disabled={polishBusy}
+        onClick={onPolish}
+        style={miniBtn(polishBusy)}
+      >
+        {polishBusy ? '润色中…' : '润色'}
+      </button>
+      <button type="button" onClick={onClose} style={miniBtn(false, true)}>
+        关闭
+      </button>
+    </div>
+  );
+}
+
+function CitationSuggestionsModal(props: {
+  selectionText: string;
+  items: CitationCandidate[];
+  existingCitations: DocumentCitation[];
+  onCancel: () => void;
+  onPick: (c: CitationCandidate) => void;
+}) {
+  const { selectionText, items, existingCitations, onCancel, onPick } = props;
+  const existingPaperIds = useMemo(
+    () => new Set(existingCitations.map((c) => c.paper_id)),
+    [existingCitations],
+  );
+  return (
+    <Modal onCancel={onCancel} width={640}>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>引用候选 · Allen 找到 {items.length} 篇</div>
+      <blockquote
+        style={{
+          margin: '0 0 12px',
+          padding: 10,
+          borderLeft: `3px solid ${C.borderStrong}`,
+          background: C.panel,
+          color: C.text,
+          fontSize: 12,
+          maxHeight: 96,
+          overflowY: 'auto',
+        }}
+      >
+        {selectionText}
+      </blockquote>
+      {items.length === 0 ? (
+        <div style={{ color: C.muted, fontSize: 12, padding: 12 }}>
+          没有找到匹配文献。可能选段过短，或者库内尚未有相关向量。
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
+          {items.map((c) => {
+            const already = existingPaperIds.has(c.paper_id);
+            return (
+              <div
+                key={c.paper_id}
+                style={{
+                  border: `1px solid ${C.border}`,
+                  borderRadius: 8,
+                  padding: 10,
+                  background: C.panel,
+                  color: C.text,
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>{c.title || '(无标题)'}</div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {c.in_workspace ? (
+                      <span style={{ color: C.ok, fontSize: 10 }}>本工作区</span>
+                    ) : null}
+                    <span style={{ color: C.muted, fontSize: 10 }}>score {c.score.toFixed(2)}</span>
+                  </div>
+                </div>
+                <div style={{ color: C.muted, fontSize: 11, marginTop: 4 }}>
+                  {c.authors.slice(0, 4).join('；') || '—'}
+                  {c.arxiv_id ? `  ·  arXiv:${c.arxiv_id}` : ''}
+                  {c.year ? `  ·  ${c.year}` : ''}
+                </div>
+                {c.matched_text ? (
+                  <div
+                    style={{
+                      color: C.muted,
+                      fontSize: 11,
+                      marginTop: 6,
+                      borderLeft: `2px solid ${C.border}`,
+                      paddingLeft: 8,
+                      maxHeight: 64,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {c.matched_text}
+                  </div>
+                ) : null}
+                <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    style={{ ...BTN_PRIMARY, opacity: already ? 0.6 : 1 }}
+                    onClick={() => onPick(c)}
+                  >
+                    {already ? '复用编号并插入' : '采纳引用 + 加入参考文献'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+        <button type="button" style={BTN_GHOST} onClick={onCancel}>
+          取消
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function PolishPreviewModal(props: {
+  original: string;
+  polished: string;
+  onCancel: () => void;
+  onAccept: () => void;
+}) {
+  const { original, polished, onCancel, onAccept } = props;
+  return (
+    <Modal onCancel={onCancel} width={720}>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>润色对比</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <div>
+          <div style={{ color: C.muted, fontSize: 11, marginBottom: 4 }}>原文</div>
+          <div style={previewBox()}>{original}</div>
+        </div>
+        <div>
+          <div style={{ color: C.muted, fontSize: 11, marginBottom: 4 }}>润色后</div>
+          <div style={previewBox(true)}>{polished}</div>
+        </div>
+      </div>
+      <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+        <button type="button" style={BTN_GHOST} onClick={onCancel}>
+          拒绝
+        </button>
+        <button type="button" style={BTN_PRIMARY} onClick={onAccept}>
+          接受并覆盖选段
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function ReferencesSection(props: {
+  doc: PaperDocument;
+  onDocChange: (doc: PaperDocument) => void;
+}) {
+  const { doc, onDocChange } = props;
+  const refsSection = doc.sections.find((s) => s.kind === 'references');
+  if (doc.citations.length === 0 && !refsSection) return null;
+  return (
+    <section style={{ marginTop: 22 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: C.text, marginBottom: 8 }}>
+        参考文献（自动维护 · 按引用顺序编号）
+      </div>
+      <div
+        style={{
+          ...CARD,
+          padding: 12,
+          fontSize: 12,
+        }}
+      >
+        {doc.citations.length === 0 ? (
+          <div style={{ color: C.muted }}>暂无引用。选中段落点"找引用"按钮即可添加。</div>
+        ) : (
+          <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.7 }}>
+            {doc.citations.map((c) => (
+              <li key={c.id} style={{ marginBottom: 4 }}>
+                <span style={{ color: C.text }}>{c.title || '(无标题)'}</span>
+                {c.authors.length > 0 ? (
+                  <span style={{ color: C.muted, marginLeft: 6 }}>· {c.authors.slice(0, 4).join('；')}</span>
+                ) : null}
+                {c.year ? (
+                  <span style={{ color: C.muted, marginLeft: 6 }}>· {c.year}</span>
+                ) : null}
+                {c.arxiv_id ? (
+                  <span style={{ color: C.muted, marginLeft: 6 }}>· arXiv:{c.arxiv_id}</span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!window.confirm(`移除引用 [${c.number}] ?\n这不会从正文里自动删除标号 — 请手动调整。`))
+                      return;
+                    const updated = await documentsApi.removeCitation(doc.id, c.id);
+                    onDocChange(updated);
+                  }}
+                  style={{ ...BTN_GHOST, marginLeft: 8, fontSize: 10, padding: '2px 6px' }}
+                >
+                  移除
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Modal(props: { onCancel: () => void; width: number; children: React.ReactNode }) {
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(0,0,0,0.55)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 1100,
+      }}
+      onClick={props.onCancel}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: C.card,
+          border: `1px solid ${C.border}`,
+          borderRadius: 12,
+          padding: 18,
+          width: props.width,
+          maxWidth: '92vw',
+          maxHeight: '85vh',
+          overflow: 'auto',
+          color: C.text,
+        }}
+      >
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
+function miniBtn(disabled: boolean, ghost = false): React.CSSProperties {
+  return {
+    border: ghost ? `1px solid ${C.border}` : 'none',
+    background: ghost ? 'transparent' : C.borderStrong,
+    color: C.text,
+    padding: '6px 10px',
+    borderRadius: 999,
+    fontSize: 12,
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    opacity: disabled ? 0.6 : 1,
+  };
+}
+
+function previewBox(emphasis = false): React.CSSProperties {
+  return {
+    background: C.panel,
+    border: `1px solid ${C.border}`,
+    borderRadius: 8,
+    padding: 10,
+    fontSize: 12,
+    lineHeight: 1.6,
+    maxHeight: 280,
+    overflowY: 'auto',
+    color: emphasis ? C.text : C.muted,
+    whiteSpace: 'pre-wrap',
+  };
+}

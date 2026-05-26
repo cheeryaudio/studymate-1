@@ -1,8 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-import { getPaperPdfUrl, papersApi, translateApi } from '../api/client';
-import { PdfJsViewer } from '../components/PdfJsViewer';
+import { annotationsApi, getPaperPdfUrl, papersApi, translateApi } from '../api/client';
+import {
+  ANNOTATION_COLORS,
+  ANNOTATION_COLOR_CSS,
+  ANNOTATION_COLOR_LABELS,
+  PdfJsViewer,
+  type PdfSelectionInfo,
+} from '../components/PdfJsViewer';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
 import {
@@ -11,6 +17,8 @@ import {
   readerSelectionChatPrompt,
 } from '../utils/paperChatPrompts';
 import type {
+  Annotation,
+  AnnotationColor,
   Paper,
   PaperStatus,
   PaperTranslation,
@@ -48,10 +56,14 @@ type SelectionState = {
   text: string;
   x: number;
   y: number;
+  page: number;
+  occurrenceIndex: number;
 };
 
 export function PaperReaderPage() {
   const { paperId = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const workspaceId = searchParams.get('ws') || null;
   const navigate = useNavigate();
   const setChatIntent = useChatStore((s) => s.setChatIntent);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -66,6 +78,23 @@ export function PaperReaderPage() {
   const [selectionBusy, setSelectionBusy] = useState(false);
   const [fullBusy, setFullBusy] = useState<TranslateMode | null>(null);
   const [scale, setScale] = useState(1.35);
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [annotSaving, setAnnotSaving] = useState(false);
+  const [editAnnot, setEditAnnot] = useState<Annotation | null>(null);
+
+  const loadAnnotations = useCallback(async () => {
+    if (!paperId) return;
+    try {
+      const list = await annotationsApi.list(paperId, workspaceId);
+      setAnnotations(list);
+    } catch {
+      /* 拦截器已提示 */
+    }
+  }, [paperId, workspaceId]);
+
+  useEffect(() => {
+    void loadAnnotations();
+  }, [loadAnnotations]);
 
   const hasPdf = !!(paper?.local_path && String(paper.local_path).trim());
   const pdfUrl = paperId && hasPdf ? getPaperPdfUrl(paperId) : '';
@@ -96,28 +125,62 @@ export function PaperReaderPage() {
     void load();
   }, [load]);
 
-  const captureSelection = () => {
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0 || !contentRef.current) {
+  const onPdfSelection = (info: PdfSelectionInfo | null) => {
+    if (!info) {
       setSelection(null);
       return;
     }
-    const text = sel.toString().trim();
-    if (!text) {
-      setSelection(null);
-      return;
-    }
-    const anchor = sel.anchorNode;
-    if (anchor && !contentRef.current.contains(anchor)) {
-      setSelection(null);
-      return;
-    }
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
     setSelection({
-      text,
-      x: Math.min(rect.left + rect.width / 2, window.innerWidth - 180),
-      y: Math.max(rect.top - 44, 12),
+      text: info.text,
+      page: info.page,
+      occurrenceIndex: info.occurrenceIndex,
+      x: Math.min(info.anchorX, window.innerWidth - 200),
+      y: Math.max(info.anchorY - 40, 12),
     });
+  };
+
+  const saveAnnotation = async (color: AnnotationColor) => {
+    if (!selection || !paperId) return;
+    setAnnotSaving(true);
+    try {
+      const created = await annotationsApi.create({
+        paper_id: paperId,
+        workspace_id: workspaceId,
+        page: selection.page,
+        selection_text: selection.text,
+        occurrence_index: selection.occurrenceIndex,
+        color,
+      });
+      setAnnotations((prev) => [...prev, created]);
+      setSelection(null);
+      window.getSelection()?.removeAllRanges();
+      toast.success('已标注');
+    } catch {
+      /* 拦截器已提示 */
+    } finally {
+      setAnnotSaving(false);
+    }
+  };
+
+  const deleteAnnotation = async (id: string) => {
+    try {
+      await annotationsApi.remove(id);
+      setAnnotations((prev) => prev.filter((a) => a.id !== id));
+      setEditAnnot(null);
+      toast.success('已删除标注');
+    } catch {
+      /* 拦截器已提示 */
+    }
+  };
+
+  const updateAnnotation = async (id: string, patch: { color?: AnnotationColor; note?: string }) => {
+    try {
+      const updated = await annotationsApi.update(id, patch);
+      setAnnotations((prev) => prev.map((a) => (a.id === id ? updated : a)));
+      setEditAnnot(updated);
+    } catch {
+      /* 拦截器已提示 */
+    }
   };
 
   const goChat = (message: string, mode: 'ask' | 'agent' | 'plan' = 'ask') => {
@@ -251,7 +314,9 @@ export function PaperReaderPage() {
               scale={scale}
               contentRef={contentRef}
               onPhaseChange={setPdfPhase}
-              onMouseUp={captureSelection}
+              onSelection={onPdfSelection}
+              annotations={annotations}
+              onAnnotationClick={(a) => setEditAnnot(a)}
               style={{ flex: 1, minHeight: 0 }}
             />
           )}
@@ -386,6 +451,60 @@ export function PaperReaderPage() {
           ) : null}
 
           <section style={sideCard()}>
+            <h2 style={sideTitle()}>
+              标注 · {annotations.length}
+              {workspaceId ? <span style={{ color: C.muted, fontSize: 11, marginLeft: 6 }}>（已绑工作区）</span> : null}
+            </h2>
+            {annotations.length === 0 ? (
+              <p style={{ margin: 0, color: C.muted, fontSize: 12 }}>
+                划词后点工具栏圆点即可创建高亮，标注会保存并在重打开时复现。
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto' }}>
+                {annotations.map((a) => (
+                  <button
+                    type="button"
+                    key={a.id}
+                    onClick={() => setEditAnnot(a)}
+                    style={{
+                      textAlign: 'left',
+                      background: C.panel,
+                      border: `1px solid ${C.border}`,
+                      borderLeft: `4px solid ${ANNOTATION_COLOR_CSS[a.color]}`,
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      color: C.text,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                    title={a.note || undefined}
+                  >
+                    <div style={{ color: C.muted, fontSize: 11, marginBottom: 4 }}>
+                      第 {a.page} 页 · {ANNOTATION_COLOR_LABELS[a.color]}
+                    </div>
+                    <div
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                      }}
+                    >
+                      {a.selection_text}
+                    </div>
+                    {a.note ? (
+                      <div style={{ marginTop: 4, color: C.muted, fontSize: 11 }}>
+                        笔记：{a.note.slice(0, 80)}
+                      </div>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section style={sideCard()}>
             <h2 style={sideTitle()}>划词翻译</h2>
             {selectionResult ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -454,20 +573,42 @@ export function PaperReaderPage() {
             zIndex: 1000,
             display: 'flex',
             gap: 6,
-            borderRadius: 999,
-            padding: 4,
+            alignItems: 'center',
+            borderRadius: 12,
+            padding: 6,
             background: C.card,
             border: `1px solid ${C.border}`,
             boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
           }}
         >
+          <div style={{ display: 'flex', gap: 4, paddingRight: 6, borderRight: `1px solid ${C.border}` }}>
+            {ANNOTATION_COLORS.map((color) => (
+              <button
+                key={color}
+                type="button"
+                disabled={annotSaving}
+                onClick={() => void saveAnnotation(color)}
+                title={`高亮 · ${ANNOTATION_COLOR_LABELS[color]}`}
+                style={{
+                  width: 22,
+                  height: 22,
+                  borderRadius: '50%',
+                  border: `1px solid ${C.borderStrong}`,
+                  background: ANNOTATION_COLOR_CSS[color],
+                  cursor: annotSaving ? 'not-allowed' : 'pointer',
+                  padding: 0,
+                }}
+                aria-label={color}
+              />
+            ))}
+          </div>
           <button
             type="button"
             disabled={selectionBusy || !paper}
             onClick={() => void translateSelection()}
             style={floatActionBtn(selectionBusy)}
           >
-            {selectionBusy ? '翻译中...' : '翻译选中'}
+            {selectionBusy ? '翻译中...' : '翻译'}
           </button>
           <button
             type="button"
@@ -475,10 +616,138 @@ export function PaperReaderPage() {
             onClick={askAgentAboutSelection}
             style={floatActionBtn(false, C.accentBtn)}
           >
-            向 Agent 提问
+            问 Allen
           </button>
         </div>
       ) : null}
+
+      {editAnnot ? (
+        <AnnotationEditPopover
+          annotation={editAnnot}
+          onClose={() => setEditAnnot(null)}
+          onDelete={() => void deleteAnnotation(editAnnot.id)}
+          onUpdate={(patch) => void updateAnnotation(editAnnot.id, patch)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function AnnotationEditPopover(props: {
+  annotation: Annotation;
+  onClose: () => void;
+  onDelete: () => void;
+  onUpdate: (patch: { color?: AnnotationColor; note?: string }) => void;
+}) {
+  const { annotation, onClose, onDelete, onUpdate } = props;
+  const [note, setNote] = useState(annotation.note);
+  useEffect(() => {
+    setNote(annotation.note);
+  }, [annotation.id, annotation.note]);
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(0,0,0,0.5)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 1100,
+      }}
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: C.card,
+          border: `1px solid ${C.border}`,
+          borderRadius: 12,
+          padding: 18,
+          width: 480,
+          maxWidth: '90vw',
+          color: C.text,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>标注详情 · 第 {annotation.page} 页</div>
+          <button type="button" onClick={onClose} style={ghostBtn(C.muted)}>关闭</button>
+        </div>
+        <blockquote
+          style={{
+            margin: '12px 0',
+            padding: 10,
+            background: C.panel,
+            borderLeft: `3px solid ${C.borderStrong}`,
+            borderRadius: 6,
+            color: C.text,
+            fontSize: 13,
+            maxHeight: 160,
+            overflowY: 'auto',
+          }}
+        >
+          {annotation.selection_text}
+        </blockquote>
+        <div style={{ marginBottom: 10 }}>
+          <div style={smallLabel()}>颜色</div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+            {ANNOTATION_COLORS.map((color) => (
+              <button
+                key={color}
+                type="button"
+                onClick={() => onUpdate({ color })}
+                aria-label={color}
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: '50%',
+                  border:
+                    annotation.color === color
+                      ? `2px solid ${C.accent}`
+                      : `1px solid ${C.borderStrong}`,
+                  background: ANNOTATION_COLOR_CSS[color],
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              />
+            ))}
+          </div>
+        </div>
+        <div>
+          <div style={smallLabel()}>笔记</div>
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="写点想法（保存后会随标注一起持久化）"
+            style={{
+              width: '100%',
+              marginTop: 6,
+              minHeight: 80,
+              padding: 10,
+              borderRadius: 8,
+              border: `1px solid ${C.border}`,
+              background: C.panel,
+              color: C.text,
+              fontSize: 13,
+              boxSizing: 'border-box',
+              resize: 'vertical',
+              fontFamily: 'inherit',
+            }}
+          />
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12 }}>
+          <button type="button" onClick={onDelete} style={{ ...ghostBtn(C.muted), color: C.err }}>
+            删除标注
+          </button>
+          <button
+            type="button"
+            onClick={() => onUpdate({ note })}
+            style={primarySmallBtn()}
+          >
+            保存笔记
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
