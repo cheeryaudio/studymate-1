@@ -1,6 +1,6 @@
 // 三栏布局：左侧导航与会话、主内容 Outlet、可收起右侧栏。
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
 import type { Conversation } from '../types';
 import { ChatConversationRow } from './ChatConversationRow';
@@ -27,6 +27,7 @@ export function useLayoutShell(): LayoutShellContextValue {
 
 export function Layout() {
   const location = useLocation();
+  const navigate = useNavigate();
   const showGlobalTaskSidebar = !location.pathname.startsWith('/settings');
 
   const [rightPanel, setRightPanel] = useState<React.ReactNode | null>(null);
@@ -138,7 +139,10 @@ export function Layout() {
             {navItem('/chat', '对话')}
             {navItem('/research', '研究任务')}
             {navItem('/papers', '文献库')}
+            {navItem('/topics', '研究主题')}
             {navItem('/graph', '知识图谱')}
+            {navItem('/memory', '长期记忆')}
+            {navItem('/skills', '技能')}
             {navItem('/settings', '设置')}
           </nav>
           <div
@@ -154,7 +158,14 @@ export function Layout() {
           </div>
           <button
             type="button"
-            onClick={() => void createConversation()}
+            onClick={() => {
+              void (async () => {
+                await createConversation();
+                if (!location.pathname.startsWith('/chat')) {
+                  navigate('/chat');
+                }
+              })();
+            }}
             style={{
               margin: '0 12px 8px',
               padding: '8px 12px',
@@ -182,7 +193,12 @@ export function Layout() {
                 conversation={c}
                 isSelected={currentId === c.id}
                 deleteDisabled={currentId === c.id && isStreaming}
-                onSelect={(id) => void selectConversation(id)}
+                onSelect={(id) => {
+                  void selectConversation(id);
+                  if (!location.pathname.startsWith('/chat')) {
+                    navigate('/chat');
+                  }
+                }}
                 onRename={onRename}
                 onDelete={onDelete}
               />
