@@ -30,3 +30,7 @@ frontend/dist/
 .idea/
 .vscode/
 *.swp
+
+# Local-only docker compose overrides (per-host networking / proxies / ports)
+docker-compose.override.yml
+docker-compose.override.yaml
