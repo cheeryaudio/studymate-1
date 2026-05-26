@@ -192,6 +192,31 @@ class Settings(BaseSettings):
         description="相关性评分阈值（0-1），低于该值的候选不会进入下载候选列表",
     )
 
+    NOTIFY_DISCORD_WEBHOOK_URL: str = Field(
+        default="",
+        description=(
+            "Discord webhook URL（在 channel 设置 → 整合 → Webhook 创建后复制）。"
+            "非空时，符合「长任务」条件的对话完成后会推一条嵌入式消息（含用户问题、"
+            "工具调用次数、耗时、最终回复摘要）。触发条件：调用过 update_task_plan / "
+            "工具调用 ≥5 / 总耗时 ≥30s 之一即可。"
+        ),
+    )
+    NOTIFY_PUBLIC_URL_BASE: str = Field(
+        default="",
+        description=(
+            "对外可访问的 StudyMate 前端 URL base（如 https://studymate.example.com）。"
+            "非空时，Discord 通知里会附对话页面的可点击链接。空则不附。"
+        ),
+    )
+    NOTIFY_LONG_TASK_MIN_SECONDS: float = Field(
+        default=30.0,
+        description="长任务触发通知的最小耗时阈值（秒）；低于该值且工具调用 <5 且无 plan 时不推送",
+    )
+    NOTIFY_LONG_TASK_MIN_TOOLS: int = Field(
+        default=5,
+        description="长任务触发通知的最小工具调用次数阈值",
+    )
+
     SEMANTIC_SCHOLAR_API_KEY: str = Field(
         default="",
         description="可选，提升 Semantic Scholar 配额；申请：https://www.semanticscholar.org/product/api",

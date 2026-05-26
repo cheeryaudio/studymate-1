@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator
@@ -245,6 +246,31 @@ async def run_agent_loop(
         depth=child_depth,
     )
 
+    # 长任务通知统计：耗时 / 工具调用次数 / 是否用过 plan；
+    # 在所有"成功 finish"路径上触发 maybe_notify_long_task（fire-and-forget）。
+    _notify_start_time = time.monotonic()
+    _notify_tool_calls = 0
+    _notify_had_plan = False
+    _notify_chunks: list[str] = []
+
+    def _fire_long_task_notify() -> None:
+        """所有 finish 路径调用一次；如果不够"长"，notify 内部会自行 short-circuit。"""
+        try:
+            from app.utils.notify import maybe_notify_long_task
+
+            asyncio.create_task(
+                maybe_notify_long_task(
+                    conversation_id=conversation_id,
+                    user_message=user_message,
+                    final_text="".join(_notify_chunks),
+                    tool_call_count=_notify_tool_calls,
+                    elapsed_seconds=time.monotonic() - _notify_start_time,
+                    had_plan=_notify_had_plan,
+                )
+            )
+        except Exception as e:
+            logger.warning("[notify] fire failed: %s", e)
+
     # playbook 模式仍按单一 best 跑（确定性流程）；guide 模式走 top-K 语义
     skill_match = resolve_skill(user_message)
     if skill_match and skill_match.skill.playbook and skill_playbook_enabled():
@@ -485,11 +511,13 @@ async def run_agent_loop(
         if not result_obj.tool_calls:
             final_text = (result_obj.content or "").strip()
             if final_text:
+                _notify_chunks.append(final_text)
                 yield AgentLoopEvent("token", final_text)
             else:
                 # finish_reason=length 或 provider 异常返回空 content：尽量保留 ux
                 yield AgentLoopEvent("token", "（未生成回复内容；可重试或换个表述）")
             yield AgentLoopEvent("done", "")
+            _fire_long_task_notify()
             return
 
         # ---- 情形 B：有 tool_calls，做去重 + 并行执行 ----
@@ -575,6 +603,10 @@ async def run_agent_loop(
         exec_results: list[tuple[ToolCall, ToolResult]] = []
         if runnable:
             exec_results = await asyncio.gather(*(_run_one(tc) for tc in runnable))
+        # 通知统计：仅数"实际执行的"调用；用过 update_task_plan 即视为含 plan
+        _notify_tool_calls += len(runnable)
+        if any(tc.name == "update_task_plan" for tc in runnable):
+            _notify_had_plan = True
 
         # 拼装 assistant message（OpenAI 严格格式：tool_calls 数组里的每个 id 都要有对应 tool message）
         assistant_msg: dict[str, Any] = {
@@ -655,5 +687,7 @@ async def run_agent_loop(
     except Exception as e:
         finish_message = f"Agent 循环结束（步数上限），且汇总失败：{e}"
 
+    _notify_chunks.append(finish_message)
     yield AgentLoopEvent("token", finish_message)
     yield AgentLoopEvent("done", "")
+    _fire_long_task_notify()
