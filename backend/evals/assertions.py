@@ -50,6 +50,22 @@ def has_tool_call(name: str, *, status: str | None = None) -> AssertionFn:
     return check
 
 
+def has_any_tool_call(*names: str) -> AssertionFn:
+    """names 任一工具被调用过即通过；用于"Allen 走 A 路径或 B 路径都行"场景。"""
+
+    name_set = set(names)
+
+    def check(events: list[dict[str, Any]], _final: str) -> tuple[bool, str]:
+        for e in _tool_call_events(events):
+            p = _payload(e)
+            tn = p.get("title") or p.get("payload", {}).get("tool_name")
+            if tn in name_set:
+                return True, f"tool_call '{tn}' 出现（候选 {list(names)}）"
+        return False, f"候选 {list(names)} 任一均未出现"
+
+    return check
+
+
 def no_tool_call(name: str) -> AssertionFn:
     """SSE 流里**不应**出现指定 tool_call（用于"简单查询不该建 plan/不该 review"等）。"""
 

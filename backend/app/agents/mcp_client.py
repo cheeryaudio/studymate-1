@@ -28,11 +28,28 @@ logger = logging.getLogger(__name__)
 
 
 def _config_path() -> Path:
-    """优先用 MCP_CONFIG_PATH 环境变量，否则 backend/mcp.json。"""
+    """优先用 MCP_CONFIG_PATH 环境变量；否则按下面顺序找：
+      1. STORAGE_BASE_PATH/mcp.json  （推荐：docker volume 持久化 + 用户在 host 编辑）
+      2. backend/mcp.json            （开发期，源码同级；容器化部署没挂源码就找不到）
+    """
     env = os.environ.get("MCP_CONFIG_PATH", "").strip()
     if env:
         return Path(env)
-    # backend/app/agents/mcp_client.py → backend/
+
+    # 1) storage 目录下；docker compose 挂了 ./backend/storage:/app/storage volume，
+    #    用户在 host 改 backend/storage/mcp.json 立即生效，重启 backend 即可。
+    try:
+        from app.config import get_settings
+
+        storage = (get_settings().STORAGE_BASE_PATH or "").strip()
+        if storage:
+            p = Path(storage).resolve() / "mcp.json"
+            if p.is_file():
+                return p
+    except Exception:
+        pass
+
+    # 2) 源码同级（backend/mcp.json）；纯本地开发或源码 mount 时有效
     return Path(__file__).resolve().parent.parent.parent / "mcp.json"
 
 

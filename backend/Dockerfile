@@ -18,6 +18,8 @@ RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} uv
 
 COPY pyproject.toml ./
 COPY app ./app
+COPY evals ./evals
+COPY mcp.example.json ./
 
 RUN uv pip install --system --index-url ${PIP_INDEX_URL} -e .
 

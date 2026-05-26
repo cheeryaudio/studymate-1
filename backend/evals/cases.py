@@ -13,6 +13,7 @@ from evals.assertions import (
     final_contains,
     final_contains_any,
     final_min_length,
+    has_any_tool_call,
     has_dedup_skip,
     has_tool_call,
     no_errors,
@@ -45,11 +46,12 @@ CASES: list[EvalCase] = [
     ),
     EvalCase(
         id="basic-list-recent",
-        name="基础：列最近 5 篇应调 list_papers",
+        name="基础：列最近 N 篇应调列表类工具",
         user_message="列出最近 5 篇文献的标题。",
         assertions=[
             no_errors(),
-            has_tool_call("list_papers"),
+            # list_papers / get_library_overview 都能拿到 recent_titles；Allen 任一即可
+            has_any_tool_call("list_papers", "get_library_overview"),
             final_min_length(80),
         ],
     ),
@@ -181,6 +183,26 @@ CASES: list[EvalCase] = [
                 "设置",
             ),
         ],
+    ),
+    # ---------------- MCP ----------------
+    # 仅在配 mcp.json 且含 demo server 时跑（启动期会把 mcp__demo__* 工具
+    # 合并到 TOOL_SPECS）。当 demo 未配时跳过。
+    EvalCase(
+        id="mcp-demo-echo",
+        name="MCP：Allen 应能调到 mcp__demo__echo 并把回声带回",
+        user_message=(
+            "请调用 mcp__demo__echo 工具，参数 text=\"mcp eval ping\"。"
+            "拿到结果后把它原样写在回复里。"
+        ),
+        assertions=[
+            no_errors(),
+            has_tool_call("mcp__demo__echo", status="success"),
+            final_contains("mcp eval ping"),
+        ],
+        skip_if=lambda env: (
+            False,  # 暂不动态探测 MCP 状态；MCP 默认启用 demo 即可跑
+            "demo MCP server 未启用时本 case 会 fail",
+        ),
     ),
     EvalCase(
         id="vision-with-multimodal",

@@ -1,23 +1,80 @@
 {
-  "_comment": "MCP server 配置（实际部署时复制为 mcp.json，已 gitignore）。每个 server 是一个独立子进程，backend 启动时 spawn，关闭时停止。工具会以 mcp__<server_key>__<tool_name> 形式暴露给 Allen。",
+  "_about": "MCP server 配置模板。部署用法：复制本文件为 backend/storage/mcp.json（已 gitignore，可放 API key），编辑后重启 backend。每个 server 是独立子进程：backend lifespan 启动时 spawn、关闭时停止；工具以 mcp__<server_key>__<tool_name> 暴露给 Allen。所有 _xxx_disabled 项是模板，把 key 改成正式名（如 'arxiv'）即可启用。查找顺序：MCP_CONFIG_PATH 环境变量 → STORAGE_BASE_PATH/mcp.json → backend/mcp.json。",
   "mcpServers": {
     "demo": {
-      "_comment": "Python 内置的 demo server，仅用于验证 MCP 链路。生产环境可删除。",
+      "_comment": "Python 内置 demo server (echo / get_time)，验证 MCP 链路用；生产可删。",
       "command": "python",
       "args": ["-m", "app.agents.mcp_demo_server"]
     },
-    "_filesystem_disabled": {
-      "_comment": "示例：官方 filesystem MCP server（需要 Node.js）。把 key 改为 'filesystem' 即可启用。",
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp/allen-workspace"]
+
+    "_arxiv_disabled": {
+      "_comment": "arxiv-mcp-server：搜索 / 下载 / 阅读 arXiv 论文。安装：pip install arxiv-mcp-server。把 key 改成 'arxiv' 启用。仓库：github.com/blazickjp/arxiv-mcp-server",
+      "command": "arxiv-mcp-server",
+      "args": ["--storage-path", "/app/storage/arxiv_mcp"],
+      "env": {}
     },
+
+    "_zotero_disabled": {
+      "_comment": "zotero-mcp：搜索 Zotero 文献库 / 添加引用 / 笔记。安装：pip install zotero-mcp。需要 ZOTERO_API_KEY (zotero.org/settings/keys) 与 user/group library id。仓库：github.com/kujenga/zotero-mcp",
+      "command": "zotero-mcp",
+      "args": [],
+      "env": {
+        "ZOTERO_LIBRARY_ID": "your-user-id",
+        "ZOTERO_LIBRARY_TYPE": "user",
+        "ZOTERO_API_KEY": "your-api-key"
+      }
+    },
+
+    "_filesystem_disabled": {
+      "_comment": "官方 filesystem server：让 Allen 读写指定目录的文件。需要 Node.js + npx。把 key 改成 'filesystem' 启用。仓库：github.com/modelcontextprotocol/servers/tree/main/src/filesystem",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/app/storage/allen-fs"]
+    },
+
     "_github_disabled": {
-      "_comment": "示例：GitHub MCP server。需要 GITHUB_TOKEN。",
+      "_comment": "官方 github server：让 Allen 操作 GitHub（issue/PR/repo）。需要 personal access token (github.com/settings/tokens)。",
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-github"],
       "env": {
         "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_xxx"
       }
+    },
+
+    "_brave_search_disabled": {
+      "_comment": "官方 Brave Search server：让 Allen 走 Brave API 做 web 搜索。需要 BRAVE_API_KEY (api.search.brave.com)。",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-brave-search"],
+      "env": {
+        "BRAVE_API_KEY": "your-brave-key"
+      }
+    },
+
+    "_fetch_disabled": {
+      "_comment": "官方 fetch server：让 Allen 抓任意 URL 并按 markdown 返回（含图片/PDF 支持）。仓库：github.com/modelcontextprotocol/servers/tree/main/src/fetch",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-fetch"]
+    },
+
+    "_sequential_thinking_disabled": {
+      "_comment": "官方 sequential-thinking server：把 LLM 当成多步推理引擎，每步显式 sequential_thinking 工具调用。给 Allen 用于复杂论证或调研任务的元工具。",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"]
+    },
+
+    "_memory_disabled": {
+      "_comment": "官方 memory server：基于知识图谱的长期记忆存储。可作为 Allen 内置长期记忆（agent_memory 表）的外部替代，跨产品共享。",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-memory"]
+    },
+
+    "_postgres_disabled": {
+      "_comment": "官方 postgres server：只读 SQL 查询接口。配 PG 连接串后 Allen 可直接查任意表。",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-postgres",
+        "postgresql://user:pass@host:5432/dbname"
+      ]
     }
   }
 }
