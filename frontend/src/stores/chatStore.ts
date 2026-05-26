@@ -40,7 +40,10 @@ interface ChatState {
   createConversation: () => Promise<string>;
   updateConversationTitle: (id: string, title: string) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
-  sendMessage: (content: string, options?: { sources?: string[] }) => Promise<void>;
+  sendMessage: (
+    content: string,
+    options?: { sources?: string[]; images?: string[] },
+  ) => Promise<void>;
   cancelCandidateDownload: (batchId: string, paperId: string) => Promise<void>;
   confirmCandidateDownloads: (batchId: string) => Promise<void>;
   confirmAgentPlan: (planId: string) => Promise<void>;
@@ -166,13 +169,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
   },
 
-  sendMessage: async (content: string, options?: { sources?: string[] }) => {
+  sendMessage: async (
+    content: string,
+    options?: { sources?: string[]; images?: string[] },
+  ) => {
     const trimmed = content.trim();
+    const images = (options?.images ?? []).filter(
+      (s) => typeof s === 'string' && s.startsWith('data:image/'),
+    );
     const modeNow = get().currentMode;
     console.log('[StudyMate chat] sendMessage called, mode:', modeNow);
 
-    if (!trimmed) {
-      console.log('[StudyMate chat] sendMessage bail: empty content');
+    if (!trimmed && images.length === 0) {
+      console.log('[StudyMate chat] sendMessage bail: empty content and no images');
       return;
     }
     if (get().isStreaming) {
@@ -194,11 +203,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
       console.log('[StudyMate chat] sendMessage: using existing conversation_id:', convId);
     }
 
+    // 乐观更新时把图临时拼到 content 末尾，让本地立刻能看到（用 data URL；
+    // 服务器持久化后会回写为 /static/uploads/... 的 web URL，下次拉历史还在）。
+    const optimisticContent = images.length
+      ? `${trimmed}\n\n${images.map((u) => `![image](${u})`).join('\n')}`
+      : trimmed;
     const optimistic: Message = {
       id: `optimistic-${Date.now()}`,
       conversation_id: convId,
       role: 'user',
-      content: trimmed,
+      content: optimisticContent,
       created_at: new Date().toISOString(),
     };
     set((s) => ({
@@ -222,6 +236,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     };
     const defaultSources = ['arxiv', 'pubmed'];
     streamPayload.sources = options?.sources?.length ? options.sources : defaultSources;
+    if (images.length) {
+      streamPayload.images = images;
+    }
     console.log('[StudyMate chat] calling streamChat...', {
       conversation_id: convId,
       mode: streamMode,

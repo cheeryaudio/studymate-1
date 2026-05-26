@@ -57,6 +57,7 @@ from app.schemas.chat import (
     MessagesListResponse,
     UpdateConversationBody,
 )
+from app.utils.chat_uploads import save_chat_image
 from app.utils.logger import get_logger
 
 router = APIRouter()
@@ -287,7 +288,17 @@ async def _latest_pending_batch(
     return result.scalar_one_or_none()
 
 
-async def _parse_search_request(message: str, sources: list[str]) -> tuple[str, int]:
+async def _parse_search_request(
+    message: str,
+    sources: list[str],
+    *,
+    research_focus: str = "",
+) -> tuple[str, int]:
+    """提取 arxiv/PubMed 等数据库要用的英文关键词与数量。
+
+    若提供 research_focus（来自用户长期记忆的 goal/fact），会把它注入提示词，
+    让 LLM 把用户的具体研究方向编入关键词，避免出现"survey"这种宽泛词。
+    """
     labels = {
         "arxiv": "arXiv",
         "semantic_scholar": "Semantic Scholar",
@@ -301,9 +312,15 @@ async def _parse_search_request(message: str, sources: list[str]) -> tuple[str, 
         parsed_max = int(m.group(1))
     try:
         llm = get_llm_provider()
+        focus_block = ""
+        if research_focus.strip():
+            focus_block = (
+                "\n\n用户长期研究方向（必须把对应领域词编入关键词，否则会拉到无关论文）：\n"
+                f"{research_focus.strip()}\n"
+            )
         parse_prompt = f"""从用户的论文下载请求中提取搜索参数。
 用户输入：{message}
-本次将检索以下数据库：{src_str}。请给出适合上述各库检索的通用英文关键词（3–6 个词；若含 PubMed 可兼顾生物医学常用表达）。
+本次将检索以下数据库：{src_str}。请给出适合上述各库检索的通用英文关键词（3–6 个词；若含 PubMed 可兼顾生物医学常用表达）。{focus_block}
 只输出JSON，不要其他文字：
 {{"query": "英文关键词短语", "max_results": 用户指定数量默认5最大20}}
 示例：输入"帮我下载3篇代谢组学论文" 输出{{"query":"metabolomics analysis methods","max_results":3}}"""
@@ -315,6 +332,99 @@ async def _parse_search_request(message: str, sources: list[str]) -> tuple[str, 
     except Exception as e:
         logger.warning("论文下载意图解析失败，使用原始查询: %s", e)
     return parsed_query, max(1, min(20, parsed_max))
+
+
+async def _filter_papers_by_relevance(
+    user_request: str,
+    papers: list[dict],
+    threshold: float,
+    *,
+    research_focus: str = "",
+) -> tuple[list[dict], list[dict]]:
+    """让 LLM 对照用户当前请求 + 长期研究方向评估每篇候选的相关性，剔除明显跑题的结果。
+
+    返回 (保留, 剔除)。LLM 失败时返回原列表不做过滤，保持降级可用。
+    剔除项形如 {"title", "score", "reason", "source"}，便于上层写入 agent 事件。
+    """
+    if not papers:
+        return [], []
+    try:
+        llm = get_llm_provider()
+    except Exception as e:
+        logger.warning("无法获取 LLM，跳过相关性过滤: %s", e)
+        return papers, []
+
+    items_json = json.dumps(
+        [
+            {
+                "i": idx,
+                "title": (p.get("title") or "")[:300],
+                "abstract": (p.get("abstract") or "")[:600],
+            }
+            for idx, p in enumerate(papers)
+        ],
+        ensure_ascii=False,
+    )
+
+    focus_block = ""
+    if research_focus.strip():
+        focus_block = (
+            "\n用户长期研究方向（来自记忆，权重高于本次请求文字本身）：\n"
+            f"{research_focus.strip()}\n"
+        )
+
+    prompt = f"""判断每篇候选论文与用户检索意图的相关性。
+
+用户本次请求（可能为中文，请理解其真实意图）：
+{user_request}
+{focus_block}
+候选论文（JSON 数组，i 是索引）：
+{items_json}
+
+评分标准（按【请求 ∩ 长期方向】严格判定，宁缺勿滥）：
+- 1.0：明确直接相关（主题、方法或问题与用户请求和研究方向都高度吻合）
+- 0.7：相关方向但子领域不同
+- 0.4：边缘相关（仅共享关键词；对用户研究方向几乎无价值）
+- 0.0：完全不相关（即使共享某个泛词如 survey/analysis 也算不相关）
+
+只输出 JSON，不要其他文字。结构：
+{{"scores":[{{"i":索引,"score":0.0到1.0的浮点数,"reason":"10字以内中文理由"}}]}}"""
+
+    try:
+        resp = await llm.chat([{"role": "user", "content": prompt}])
+        clean = re.sub(r"```json|```", "", resp).strip()
+        parsed = json.loads(clean)
+        raw_scores = parsed.get("scores") or []
+        score_map: dict[int, tuple[float, str]] = {}
+        for s in raw_scores:
+            if isinstance(s, dict) and "i" in s:
+                try:
+                    idx = int(s["i"])
+                    score = float(s.get("score", 0.0))
+                except (TypeError, ValueError):
+                    continue
+                score_map[idx] = (score, str(s.get("reason") or ""))
+    except Exception as e:
+        logger.warning("相关性过滤 LLM 解析失败，跳过过滤: %s", e)
+        return papers, []
+
+    kept: list[dict] = []
+    rejected: list[dict] = []
+    for idx, p in enumerate(papers):
+        score, reason = score_map.get(idx, (1.0, ""))
+        if score >= threshold:
+            kept.append(p)
+        else:
+            rejected.append(
+                {
+                    "title": p.get("title") or "",
+                    "score": round(score, 2),
+                    "reason": reason,
+                    "source": p.get("source") or "",
+                    "url": p.get("url") or "",
+                }
+            )
+    return kept, rejected
 
 
 async def _create_candidate_batch(
@@ -447,7 +557,18 @@ async def _prepare_candidate_batch_for_message(
     message: str,
     sources: list[str],
 ) -> ChatPaperBatch:
-    parsed_query, parsed_max = await _parse_search_request(message, sources)
+    # 拉长期研究方向，注入查询构造 + 相关性过滤两步
+    research_focus = ""
+    try:
+        from app.agents.memory_store import get_research_focus
+
+        research_focus = await get_research_focus(session)
+    except Exception as e:
+        logger.warning("读 research focus 失败：%s", e)
+
+    parsed_query, parsed_max = await _parse_search_request(
+        message, sources, research_focus=research_focus
+    )
     search_agent = SearchAgent(session)
     search_task = await search_agent.create_task(
         "search",
@@ -461,6 +582,41 @@ async def _prepare_candidate_batch_for_message(
     )
     search_out = await search_agent.execute(search_task)
     papers: list[dict] = list(search_out.get("papers") or [])
+
+    settings = get_settings()
+    if settings.CHAT_SEARCH_RELEVANCE_GATE and papers:
+        kept, rejected = await _filter_papers_by_relevance(
+            message,
+            papers,
+            settings.CHAT_SEARCH_RELEVANCE_THRESHOLD,
+            research_focus=research_focus,
+        )
+        if rejected:
+            logger.info(
+                "相关性过滤：保留 %s/%s 篇 query=%r threshold=%s rejected=%s",
+                len(kept),
+                len(papers),
+                parsed_query,
+                settings.CHAT_SEARCH_RELEVANCE_THRESHOLD,
+                [(r["title"][:60], r["score"]) for r in rejected],
+            )
+            await _add_agent_event(
+                session,
+                conversation_id,
+                assistant_message_id,
+                AgentEventType.tool_result,
+                f"已剔除 {len(rejected)} 篇与请求不相关的检索结果",
+                "success",
+                {
+                    "kind": "relevance_filter",
+                    "threshold": settings.CHAT_SEARCH_RELEVANCE_THRESHOLD,
+                    "kept": len(kept),
+                    "total": len(papers),
+                    "rejected": rejected,
+                },
+            )
+        papers = kept
+
     return await _create_candidate_batch(
         session,
         conversation_id,
@@ -714,11 +870,32 @@ async def chat_stream(
                     yield _sse_bytes({"type": "error", "content": "会话不存在"})
                     return
 
+                # 用户附带的图：解码 + 存盘 + 把 web URL 追加到正文末尾（让历史气泡可以
+                # 重新加载图），同时把原 base64 data URL 透传给 agent_loop 给 LLM vision 用
+                image_web_urls: list[str] = []
+                image_data_urls: list[str] = list(body.images or [])
+                for data_url in image_data_urls:
+                    try:
+                        web_url = save_chat_image(body.conversation_id, data_url)
+                        image_web_urls.append(web_url)
+                    except ValueError as e:
+                        yield _sse_bytes(
+                            {"type": "error", "content": f"附图无法处理：{e}"}
+                        )
+                        return
+                content_for_db = body.message
+                if image_web_urls:
+                    content_for_db = (
+                        body.message.rstrip()
+                        + "\n\n"
+                        + "\n".join(f"![image]({u})" for u in image_web_urls)
+                    )
+
                 user_msg = Message(
                     id=str(uuid.uuid4()),
                     conversation_id=body.conversation_id,
                     role="user",
-                    content=body.message,
+                    content=content_for_db,
                 )
                 session.add(user_msg)
                 conv.updated_at = datetime.now(timezone.utc)
@@ -843,6 +1020,8 @@ async def chat_stream(
                         user_message=body.message,
                         literature_sources=literature_sources,
                         background_tasks=background_tasks,
+                        deep=(mode == "agent"),
+                        image_data_urls=image_data_urls,
                     ):
                         if ev.type == "tool_call" and isinstance(ev.content, dict):
                             payload = ev.content

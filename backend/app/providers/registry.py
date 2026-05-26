@@ -42,6 +42,30 @@ def get_llm_provider() -> BaseLLMProvider:
 
 
 @lru_cache
+def get_vision_capable_llm_provider() -> BaseLLMProvider | None:
+    """返回一个能处理 vision content parts 的 LLM provider，给 agent_loop 在
+    含用户附图的轮次使用。优先用 MULTIMODAL_VISION_MODEL（与多模态共用配置）；
+    若用户未配多模态，返回 None 让 agent_loop 自行决定是否回退到主 LLM。
+
+    返回的依然是 OpenAICompatLLMProvider 实例（含 chat_with_tools 能力），
+    只是 base_url / api_key / model 换成 multimodal 配置。
+    """
+    s = get_settings()
+    if (s.MULTIMODAL_PROVIDER or "").strip().lower() in ("", "none"):
+        return None
+    api_key = (s.MULTIMODAL_API_KEY or "").strip()
+    base_url = (s.MULTIMODAL_BASE_URL or "").strip()
+    if not api_key and not base_url:
+        return None
+    vision_model = (s.MULTIMODAL_VISION_MODEL or "gpt-4o-mini").strip()
+    return OpenAICompatLLMProvider(
+        base_url=base_url or None,
+        api_key=api_key or None,
+        model=vision_model,
+    )
+
+
+@lru_cache
 def get_embed_provider() -> BaseEmbedProvider:
     s = get_settings()
     base = resolve_embed_api_base(s)

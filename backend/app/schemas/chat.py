@@ -105,6 +105,11 @@ class ChatStreamBody(BaseModel):
     mode: Literal["ask", "plan", "agent", "chat", "search", "analyze"] = "ask"
     """文献检索模式使用的数据源，与 SearchAgent 一致；缺省为 arXiv + PubMed。"""
     sources: Optional[list[str]] = None
+    """用户在本轮附带的图片（base64 data URL，形如 data:image/png;base64,xxx）。
+    最多 4 张，单张解码后 ≤5MB。后端会保存到 conversation_uploads 并以
+    web URL 形式追加到用户消息正文末尾以便重渲染，同时把原 data URL 透传给
+    LLM 的 vision content parts。"""
+    images: list[str] = Field(default_factory=list)
 
     @field_validator("sources")
     @classmethod
@@ -114,3 +119,18 @@ class ChatStreamBody(BaseModel):
         allowed = {"arxiv", "semantic_scholar", "pubmed"}
         out = [s for s in v if s in allowed]
         return out or None
+
+    @field_validator("images")
+    @classmethod
+    def validate_images(cls, v: list[str]) -> list[str]:
+        if not v:
+            return []
+        if len(v) > 4:
+            raise ValueError("最多附 4 张图")
+        clean: list[str] = []
+        for item in v:
+            s = (item or "").strip()
+            if not s.startswith("data:image/"):
+                raise ValueError("images 每项必须是 data:image/<fmt>;base64,... 形式")
+            clean.append(s)
+        return clean

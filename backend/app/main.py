@@ -23,12 +23,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from qdrant_client import AsyncQdrantClient
 
 
 
-from app.api import chat, config_api, papers, research, tasks, translate
+from app.api import annotations, chat, config_api, documents, experiments, media, memories, papers, research, skills, tasks, topics, translate, workspaces
 from app.api.graph import router as graph_router
 
 from app.config import get_settings, llm_is_ready
@@ -55,7 +56,7 @@ def _ensure_storage_dirs() -> None:
 
     root = Path(settings.STORAGE_BASE_PATH).resolve()
 
-    for sub in ("papers", "pending", "to_vectorize", "db"):
+    for sub in ("papers", "pending", "to_vectorize", "db", "media", "conversation_uploads"):
 
         (root / sub).mkdir(parents=True, exist_ok=True)
 
@@ -192,7 +193,33 @@ app.include_router(config_api.router, prefix="/api/config", tags=["config"])
 
 app.include_router(graph_router, prefix="/api/graph", tags=["graph"])
 
+app.include_router(memories.router, prefix="/api/memories", tags=["memories"])
 
+app.include_router(skills.router, prefix="/api/skills", tags=["skills"])
+
+app.include_router(topics.router, prefix="/api/topics", tags=["topics"])
+
+app.include_router(workspaces.router, prefix="/api/workspaces", tags=["workspaces"])
+
+app.include_router(annotations.router, prefix="/api/annotations", tags=["annotations"])
+
+app.include_router(documents.router, prefix="/api/documents", tags=["documents"])
+
+app.include_router(media.router, prefix="/api/media", tags=["media"])
+
+app.include_router(experiments.router, prefix="/api/experiments", tags=["experiments"])
+
+
+# 把 conversation_uploads 目录挂成 /static/uploads，让前端能在用户消息气泡里
+# 直接 <img src="/static/uploads/<conv_id>/<file>"> 加载用户当时附的图。
+# 这条路径不需要鉴权——会话本就是单机单用户，文件名是 uuid 不可猜。
+_upload_root = Path(get_settings().STORAGE_BASE_PATH).resolve() / "conversation_uploads"
+_upload_root.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/static/uploads",
+    StaticFiles(directory=str(_upload_root)),
+    name="chat_uploads",
+)
 
 
 

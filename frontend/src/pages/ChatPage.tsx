@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChatConversationHeader } from '../components/ChatConversationHeader';
 import { StreamOutput } from '../components/StreamOutput';
 import { useChatStore } from '../stores/chatStore';
+import { toast } from '../stores/toastStore';
 import type {
   AgentEvent,
   AgentMode,
@@ -124,7 +125,119 @@ function RagMetaBanner({ meta }: { meta: RagMeta }) {
         <div style={{ marginTop: 4, fontSize: 11, color: C.placeholder }}>本次检索 Top-K：{meta.top_k}</div>
       ) : null}
       {meta.error ? <div style={{ marginTop: 4, color: C.err }}>{meta.error}</div> : null}
+      {meta.graph_rag ? <GraphRagPanel info={meta.graph_rag} /> : null}
     </div>
+  );
+}
+
+function GraphRagPanel({ info }: { info: NonNullable<RagMeta['graph_rag']> }) {
+  if (!info.used) return null;
+  const extracted = info.extracted_terms || [];
+  const matched = new Set(info.matched_entities || []);
+  const voted = info.voted_papers || [];
+  const strategy = info.strategy || 'hybrid';
+  const noHit = matched.size === 0 || voted.length === 0;
+  return (
+    <details
+      style={{
+        marginTop: 8,
+        padding: '8px 10px',
+        borderRadius: 8,
+        background: 'rgba(80, 120, 200, 0.08)',
+        border: '1px solid rgba(120, 160, 220, 0.25)',
+        color: C.muted,
+      }}
+    >
+      <summary
+        style={{
+          cursor: 'pointer',
+          fontSize: 12,
+          color: C.text,
+          listStyle: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+        }}
+      >
+        <span style={{ fontSize: 13 }}>🕸️</span>
+        <span style={{ fontWeight: 600 }}>GraphRAG 路径</span>
+        <span style={{ color: C.muted, fontSize: 11 }}>
+          策略 {strategy}
+          {noHit
+            ? ` · 图谱 0 命中（已降级纯向量）`
+            : ` · 抽 ${extracted.length} 词、命中 ${matched.size} 实体、投出 ${voted.length} 篇`}
+        </span>
+      </summary>
+      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {extracted.length > 0 && (
+          <div style={{ fontSize: 11, lineHeight: 1.6 }}>
+            <span style={{ color: C.placeholder }}>问题里抽出的实体词：</span>
+            {extracted.map((t) => {
+              const hit = matched.has(t);
+              return (
+                <span
+                  key={t}
+                  style={{
+                    display: 'inline-block',
+                    padding: '1px 8px',
+                    margin: '0 4px 2px 0',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    border: `1px solid ${hit ? 'rgba(120,200,150,0.5)' : C.border}`,
+                    background: hit ? 'rgba(80,180,120,0.15)' : 'transparent',
+                    color: hit ? C.text : C.placeholder,
+                  }}
+                  title={hit ? '在图谱里命中了' : '没匹配到图谱实体'}
+                >
+                  {t}
+                  {hit ? ' ✓' : ''}
+                </span>
+              );
+            })}
+          </div>
+        )}
+        {voted.length > 0 && (
+          <div style={{ fontSize: 11, lineHeight: 1.6 }}>
+            <div style={{ color: C.placeholder, marginBottom: 4 }}>
+              图谱投票出的论文（多个实体共指 = 强信号）：
+            </div>
+            {voted.slice(0, 6).map((p, i) => (
+              <div
+                key={p.paper_id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  gap: 6,
+                  paddingLeft: 8,
+                  color: C.text,
+                }}
+              >
+                <span style={{ color: C.muted, minWidth: 14 }}>{i + 1}.</span>
+                <span
+                  style={{
+                    minWidth: 36,
+                    color: C.accent,
+                    fontFamily: 'ui-monospace, Menlo, monospace',
+                    fontSize: 10,
+                  }}
+                >
+                  {p.score.toFixed(2)}
+                </span>
+                <span style={{ flex: 1, fontSize: 11, color: C.text }}>
+                  paper_id={p.paper_id.slice(0, 8)}
+                </span>
+                <span style={{ color: C.placeholder, fontSize: 10 }}>
+                  ← {(p.entities || []).slice(0, 3).join(', ')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        {info.error && (
+          <div style={{ fontSize: 11, color: C.err }}>graph 阶段错误：{info.error}</div>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -456,6 +569,64 @@ function PaperCandidateBlock({
   );
 }
 
+// 用户消息正文渲染：从末尾抽出连续的 markdown image syntax 单独渲染为缩略图，
+// 文字部分用 pre-wrap 保留原样（不走 markdown，避免用户输入的 **xxx** 被误格式化）。
+function UserMessageBody({ content }: { content: string }) {
+  // 匹配末尾连续多行的 ![any](url)；url 可以是 /static/uploads/... 或 data:image/...
+  const re = /(?:\n!\[[^\]]*\]\(([^)]+)\))+$/m;
+  const match = content.match(re);
+  let textPart = content;
+  const urls: string[] = [];
+  if (match) {
+    textPart = content.slice(0, match.index).trimEnd();
+    const all = match[0].matchAll(/!\[[^\]]*\]\(([^)]+)\)/g);
+    for (const m of all) {
+      if (m[1]) urls.push(m[1]);
+    }
+  }
+  return (
+    <>
+      {textPart && (
+        <span style={{ whiteSpace: 'pre-wrap' }}>{textPart}</span>
+      )}
+      {urls.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            gap: 6,
+            flexWrap: 'wrap',
+            marginTop: textPart ? 8 : 0,
+          }}
+        >
+          {urls.map((u, i) => (
+            <a
+              key={i}
+              href={u}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="点击查看原图"
+            >
+              <img
+                src={u}
+                alt={`附图 ${i + 1}`}
+                style={{
+                  maxWidth: 220,
+                  maxHeight: 220,
+                  objectFit: 'cover',
+                  borderRadius: 6,
+                  border: `1px solid ${C.border}`,
+                  cursor: 'zoom-in',
+                  display: 'block',
+                }}
+              />
+            </a>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function ChatPage() {
   const messages = useChatStore((s) => s.messages);
   const streamingContent = useChatStore((s) => s.streamingContent);
@@ -498,9 +669,13 @@ export function ChatPage() {
   }, [conversations, currentConversationId, messages]);
 
   const [input, setInput] = useState('');
+  // 本轮要附给 Allen 的图片：每张是 base64 data URL（data:image/png;base64,...）
+  // 发送时连同 message 一起 POST 到 /api/chat/stream，submit 后清空
+  const [attachedImages, setAttachedImages] = useState<string[]>([]);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     void loadConversations();
@@ -524,17 +699,91 @@ export function ChatPage() {
     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
   };
 
+  // 把 File 转成 base64 data URL；同时校验类型与大小
+  const fileToDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+        reject(new Error(`不支持的图片格式：${file.type || '未知'}`));
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        reject(new Error(`图片 ${file.name || ''} 超过 5MB（${(file.size / 1024 / 1024).toFixed(1)}MB）`));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const r = reader.result;
+        if (typeof r !== 'string' || !r.startsWith('data:image/')) {
+          reject(new Error('读取图片失败'));
+          return;
+        }
+        resolve(r);
+      };
+      reader.onerror = () => reject(new Error('读取图片失败'));
+      reader.readAsDataURL(file);
+    });
+
+  const addImageFiles = async (files: File[]) => {
+    if (!files.length) return;
+    const remaining = 4 - attachedImages.length;
+    if (remaining <= 0) {
+      toast.error('最多附 4 张图');
+      return;
+    }
+    const toProcess = files.slice(0, remaining);
+    const added: string[] = [];
+    for (const f of toProcess) {
+      try {
+        const url = await fileToDataUrl(f);
+        added.push(url);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : '图片处理失败');
+      }
+    }
+    if (added.length) {
+      setAttachedImages((prev) => [...prev, ...added]);
+    }
+  };
+
+  const onAttachClick = () => {
+    fileInputRef.current?.click();
+  };
+
+  const onFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = ''; // 允许重复选同一文件
+    void addImageFiles(files);
+  };
+
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgs = items
+      .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter((f): f is File => !!f);
+    if (imgs.length) {
+      e.preventDefault();
+      void addImageFiles(imgs);
+    }
+  };
+
+  const removeAttached = (idx: number) => {
+    setAttachedImages((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const submit = () => {
     const raw = input.trim();
-    if (!raw) return;
+    if (!raw && attachedImages.length === 0) return;
 
     if (isStreaming) return;
     const t = raw;
+    const imgs = attachedImages;
     setInput('');
+    setAttachedImages([]);
     if (taRef.current) {
       taRef.current.style.height = 'auto';
     }
-    void sendMessage(t);
+    void sendMessage(t, imgs.length ? { images: imgs } : undefined);
   };
 
   const shortcuts = [
@@ -656,7 +905,7 @@ export function ChatPage() {
                   }}
                 >
                   {m.role === 'user' ? (
-                    <span style={{ whiteSpace: 'pre-wrap' }}>{m.content}</span>
+                    <UserMessageBody content={m.content} />
                   ) : (
                     renderMarkdown(m.content)
                   )}
@@ -743,11 +992,96 @@ export function ChatPage() {
         }}
       >
         <ChatModeSelector mode={currentMode} disabled={streamBusy} onChange={setMode} />
-        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
+        {attachedImages.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              gap: 8,
+              flexWrap: 'wrap',
+              marginBottom: 8,
+              padding: 8,
+              border: `1px dashed ${C.border}`,
+              borderRadius: 8,
+              background: C.card,
+            }}
+          >
+            {attachedImages.map((url, i) => (
+              <div
+                key={i}
+                style={{ position: 'relative', width: 64, height: 64 }}
+              >
+                <img
+                  src={url}
+                  alt={`附图 ${i + 1}`}
+                  style={{
+                    width: 64,
+                    height: 64,
+                    objectFit: 'cover',
+                    borderRadius: 6,
+                    border: `1px solid ${C.border}`,
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => removeAttached(i)}
+                  title="移除"
+                  style={{
+                    position: 'absolute',
+                    top: -6,
+                    right: -6,
+                    width: 18,
+                    height: 18,
+                    borderRadius: '50%',
+                    border: 'none',
+                    background: C.err,
+                    color: C.white,
+                    cursor: 'pointer',
+                    fontSize: 11,
+                    lineHeight: '18px',
+                    padding: 0,
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <span style={{ alignSelf: 'center', fontSize: 11, color: C.muted }}>
+              {attachedImages.length}/4 张
+            </span>
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            style={{ display: 'none' }}
+            onChange={onFileInputChange}
+          />
+          <button
+            type="button"
+            onClick={onAttachClick}
+            disabled={streamBusy || attachedImages.length >= 4}
+            title="附图（也可 Ctrl+V 粘贴）"
+            style={{
+              padding: '10px 12px',
+              borderRadius: 10,
+              border: `1px solid ${C.border}`,
+              background: C.card,
+              color: C.muted,
+              cursor: streamBusy || attachedImages.length >= 4 ? 'not-allowed' : 'pointer',
+              fontSize: 16,
+              minWidth: 44,
+            }}
+          >
+            📎
+          </button>
           <textarea
             ref={taRef}
             value={input}
             onChange={onInput}
+            onPaste={onPaste}
             disabled={streamBusy}
             placeholder={MODE_META[currentMode].placeholder}
             rows={1}

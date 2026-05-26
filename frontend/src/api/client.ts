@@ -30,6 +30,22 @@ import type {
   FreeTranslateProvider,
   RagRerankSettings,
   RagSettings,
+  Workspace,
+  WorkspaceDetail,
+  WorkspacePaper,
+  WorkspacePaperRole,
+  Annotation,
+  AnnotationColor,
+  CitationCandidate,
+  DocumentSummary,
+  PaperDocument,
+  SectionKind,
+  MediaAssetDetail,
+  MediaAssetSummary,
+  MultimodalSettings,
+  MultimodalStatus,
+  ExperimentPlan,
+  ExperimentPlanField,
 } from '../types';
 
 function trimTrailingSlashes(s: string): string {
@@ -523,6 +539,10 @@ export const chatApi = {
     mode: ChatMode;
     /** 仅 mode=search 时有效，与后端 SearchAgent sources 一致 */
     sources?: string[];
+    /** 本轮附带的图片：base64 data URLs，形如 data:image/png;base64,xxx。最多 4 张，单张 ≤5MB。
+     * 后端会保存到 /static/uploads/<conv>/<uuid>.<ext> 并把 markdown image 追加到用户消息正文，
+     * 同时把原 data URL 透传给 vision LLM。 */
+    images?: string[];
   }): (handlers: StreamHandlers) => AbortController {
     return (handlers) =>
       createSsePostStream('/api/chat/stream', params, handlers);
@@ -848,6 +868,555 @@ export const configApi = {
     const { data } = await axiosInstance.get<ReadinessResponse>(
       '/api/config/readiness',
       { timeout: 120_000 },
+    );
+    return data;
+  },
+};
+
+function normalizeWorkspacePaper(raw: Record<string, unknown>): WorkspacePaper {
+  return {
+    paper_id: String(raw.paper_id ?? ''),
+    title: String(raw.title ?? ''),
+    status: String(raw.status ?? '') as WorkspacePaper['status'],
+    role: (String(raw.role ?? 'reference') as WorkspacePaperRole),
+    note: String(raw.note ?? ''),
+    added_at: raw.added_at != null ? String(raw.added_at) : undefined,
+  };
+}
+
+function normalizeWorkspace(raw: Record<string, unknown>): Workspace {
+  return {
+    id: String(raw.id ?? ''),
+    name: String(raw.name ?? ''),
+    description: String(raw.description ?? ''),
+    research_question: String(raw.research_question ?? ''),
+    chat_conversation_id:
+      raw.chat_conversation_id != null && raw.chat_conversation_id !== ''
+        ? String(raw.chat_conversation_id)
+        : null,
+    paper_count: Number(raw.paper_count ?? 0),
+    created_at: raw.created_at != null ? String(raw.created_at) : undefined,
+    updated_at: raw.updated_at != null ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizeWorkspaceDetail(raw: Record<string, unknown>): WorkspaceDetail {
+  const base = normalizeWorkspace(raw);
+  const papersRaw = Array.isArray(raw.papers) ? raw.papers : [];
+  return {
+    ...base,
+    papers: papersRaw
+      .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+      .map((x) => normalizeWorkspacePaper(x)),
+  };
+}
+
+export const workspacesApi = {
+  async list(): Promise<Workspace[]> {
+    const { data } = await axiosInstance.get<{ items: Record<string, unknown>[] }>(
+      '/api/workspaces',
+    );
+    return (data.items || []).map((x) => normalizeWorkspace(x));
+  },
+
+  async get(id: string): Promise<WorkspaceDetail> {
+    const { data } = await axiosInstance.get<Record<string, unknown>>(
+      `/api/workspaces/${encodeURIComponent(id)}`,
+    );
+    return normalizeWorkspaceDetail(data);
+  },
+
+  async create(body: {
+    name: string;
+    description?: string;
+    research_question?: string;
+  }): Promise<WorkspaceDetail> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      '/api/workspaces',
+      body,
+    );
+    return normalizeWorkspaceDetail(data);
+  },
+
+  async update(
+    id: string,
+    body: { name?: string; description?: string; research_question?: string },
+  ): Promise<WorkspaceDetail> {
+    const { data } = await axiosInstance.patch<Record<string, unknown>>(
+      `/api/workspaces/${encodeURIComponent(id)}`,
+      body,
+    );
+    return normalizeWorkspaceDetail(data);
+  },
+
+  async remove(id: string): Promise<void> {
+    await axiosInstance.delete(`/api/workspaces/${encodeURIComponent(id)}`);
+  },
+
+  async ensureChat(id: string): Promise<WorkspaceDetail> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      `/api/workspaces/${encodeURIComponent(id)}/ensure-chat`,
+    );
+    return normalizeWorkspaceDetail(data);
+  },
+
+  async attachPapers(
+    id: string,
+    body: { paper_ids: string[]; role?: WorkspacePaperRole; note?: string },
+  ): Promise<WorkspaceDetail> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      `/api/workspaces/${encodeURIComponent(id)}/papers`,
+      body,
+    );
+    return normalizeWorkspaceDetail(data);
+  },
+
+  async updatePaper(
+    id: string,
+    paperId: string,
+    body: { role?: WorkspacePaperRole; note?: string },
+  ): Promise<WorkspaceDetail> {
+    const { data } = await axiosInstance.patch<Record<string, unknown>>(
+      `/api/workspaces/${encodeURIComponent(id)}/papers/${encodeURIComponent(paperId)}`,
+      body,
+    );
+    return normalizeWorkspaceDetail(data);
+  },
+
+  async detachPaper(id: string, paperId: string): Promise<WorkspaceDetail> {
+    const { data } = await axiosInstance.delete<Record<string, unknown>>(
+      `/api/workspaces/${encodeURIComponent(id)}/papers/${encodeURIComponent(paperId)}`,
+    );
+    return normalizeWorkspaceDetail(data);
+  },
+};
+
+function normalizeAnnotation(raw: Record<string, unknown>): Annotation {
+  return {
+    id: String(raw.id ?? ''),
+    paper_id: String(raw.paper_id ?? ''),
+    workspace_id:
+      raw.workspace_id != null && raw.workspace_id !== ''
+        ? String(raw.workspace_id)
+        : null,
+    page: Number(raw.page ?? 1),
+    selection_text: String(raw.selection_text ?? ''),
+    occurrence_index: Number(raw.occurrence_index ?? 0),
+    color: (String(raw.color ?? 'yellow') as AnnotationColor),
+    note: String(raw.note ?? ''),
+    created_at: raw.created_at != null ? String(raw.created_at) : undefined,
+    updated_at: raw.updated_at != null ? String(raw.updated_at) : undefined,
+  };
+}
+
+export const annotationsApi = {
+  async list(paperId: string, workspaceId?: string | null): Promise<Annotation[]> {
+    const params: Record<string, string> = { paper_id: paperId };
+    if (workspaceId) params.workspace_id = workspaceId;
+    const { data } = await axiosInstance.get<{ items: Record<string, unknown>[] }>(
+      '/api/annotations',
+      { params },
+    );
+    return (data.items || []).map((x) => normalizeAnnotation(x));
+  },
+
+  async create(body: {
+    paper_id: string;
+    workspace_id?: string | null;
+    page: number;
+    selection_text: string;
+    occurrence_index?: number;
+    color?: AnnotationColor;
+    note?: string;
+  }): Promise<Annotation> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      '/api/annotations',
+      body,
+    );
+    return normalizeAnnotation(data);
+  },
+
+  async update(
+    id: string,
+    body: { color?: AnnotationColor; note?: string },
+  ): Promise<Annotation> {
+    const { data } = await axiosInstance.patch<Record<string, unknown>>(
+      `/api/annotations/${encodeURIComponent(id)}`,
+      body,
+    );
+    return normalizeAnnotation(data);
+  },
+
+  async remove(id: string): Promise<void> {
+    await axiosInstance.delete(`/api/annotations/${encodeURIComponent(id)}`);
+  },
+};
+
+function normalizeDocument(raw: Record<string, unknown>): PaperDocument {
+  const secs = Array.isArray(raw.sections) ? raw.sections : [];
+  const cits = Array.isArray(raw.citations) ? raw.citations : [];
+  return {
+    id: String(raw.id ?? ''),
+    workspace_id: String(raw.workspace_id ?? ''),
+    title: String(raw.title ?? ''),
+    sections: secs
+      .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+      .map((x) => ({
+        id: String(x.id ?? ''),
+        kind: String(x.kind ?? 'custom'),
+        title: String(x.title ?? ''),
+        order_index: Number(x.order_index ?? 0),
+        content: String(x.content ?? ''),
+        updated_at: x.updated_at != null ? String(x.updated_at) : undefined,
+      })),
+    citations: cits
+      .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+      .map((x) => ({
+        id: String(x.id ?? ''),
+        paper_id: String(x.paper_id ?? ''),
+        number: Number(x.number ?? 0),
+        title: String(x.title ?? ''),
+        authors: Array.isArray(x.authors) ? x.authors.map(String) : [],
+        year: x.year != null ? Number(x.year) : null,
+        arxiv_id: x.arxiv_id != null ? String(x.arxiv_id) : null,
+        doi: x.doi != null ? String(x.doi) : null,
+      })),
+    created_at: raw.created_at != null ? String(raw.created_at) : undefined,
+    updated_at: raw.updated_at != null ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizeDocumentSummary(raw: Record<string, unknown>): DocumentSummary {
+  return {
+    id: String(raw.id ?? ''),
+    workspace_id: String(raw.workspace_id ?? ''),
+    title: String(raw.title ?? ''),
+    section_count: Number(raw.section_count ?? 0),
+    citation_count: Number(raw.citation_count ?? 0),
+    updated_at: raw.updated_at != null ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizeCitationCandidate(raw: Record<string, unknown>): CitationCandidate {
+  return {
+    paper_id: String(raw.paper_id ?? ''),
+    score: Number(raw.score ?? 0),
+    title: String(raw.title ?? ''),
+    authors: Array.isArray(raw.authors) ? raw.authors.map(String) : [],
+    year: raw.year != null ? Number(raw.year) : null,
+    arxiv_id: raw.arxiv_id != null ? String(raw.arxiv_id) : null,
+    doi: raw.doi != null ? String(raw.doi) : null,
+    matched_text: String(raw.matched_text ?? ''),
+    in_workspace: Boolean(raw.in_workspace),
+  };
+}
+
+export const documentsApi = {
+  async list(workspaceId: string): Promise<DocumentSummary[]> {
+    const { data } = await axiosInstance.get<{ items: Record<string, unknown>[] }>(
+      '/api/documents',
+      { params: { workspace_id: workspaceId } },
+    );
+    return (data.items || []).map((x) => normalizeDocumentSummary(x));
+  },
+
+  async get(id: string): Promise<PaperDocument> {
+    const { data } = await axiosInstance.get<Record<string, unknown>>(
+      `/api/documents/${encodeURIComponent(id)}`,
+    );
+    return normalizeDocument(data);
+  },
+
+  async create(body: {
+    workspace_id: string;
+    title: string;
+    use_template: boolean;
+  }): Promise<PaperDocument> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      '/api/documents',
+      body,
+    );
+    return normalizeDocument(data);
+  },
+
+  async updateMeta(id: string, body: { title: string }): Promise<PaperDocument> {
+    const { data } = await axiosInstance.patch<Record<string, unknown>>(
+      `/api/documents/${encodeURIComponent(id)}`,
+      body,
+    );
+    return normalizeDocument(data);
+  },
+
+  async remove(id: string): Promise<void> {
+    await axiosInstance.delete(`/api/documents/${encodeURIComponent(id)}`);
+  },
+
+  async upload(workspaceId: string, file: File, title?: string): Promise<PaperDocument> {
+    const form = new FormData();
+    form.append('workspace_id', workspaceId);
+    if (title) form.append('title', title);
+    form.append('file', file);
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      '/api/documents/upload',
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' } },
+    );
+    return normalizeDocument(data);
+  },
+
+  async addSection(
+    docId: string,
+    body: { kind?: SectionKind | string; title?: string; content?: string },
+  ): Promise<PaperDocument> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      `/api/documents/${encodeURIComponent(docId)}/sections`,
+      body,
+    );
+    return normalizeDocument(data);
+  },
+
+  async updateSection(
+    docId: string,
+    sectionId: string,
+    body: { title?: string; content?: string; order_index?: number },
+  ): Promise<PaperDocument> {
+    const { data } = await axiosInstance.patch<Record<string, unknown>>(
+      `/api/documents/${encodeURIComponent(docId)}/sections/${encodeURIComponent(sectionId)}`,
+      body,
+    );
+    return normalizeDocument(data);
+  },
+
+  async deleteSection(docId: string, sectionId: string): Promise<PaperDocument> {
+    const { data } = await axiosInstance.delete<Record<string, unknown>>(
+      `/api/documents/${encodeURIComponent(docId)}/sections/${encodeURIComponent(sectionId)}`,
+    );
+    return normalizeDocument(data);
+  },
+
+  async suggestCitations(
+    docId: string,
+    body: { selection_text: string; top_k?: number },
+  ): Promise<CitationCandidate[]> {
+    const { data } = await axiosInstance.post<{ candidates: Record<string, unknown>[] }>(
+      `/api/documents/${encodeURIComponent(docId)}/suggest-citations`,
+      body,
+      { timeout: 60_000 },
+    );
+    return (data.candidates || []).map((x) => normalizeCitationCandidate(x));
+  },
+
+  async addCitation(docId: string, paperId: string): Promise<PaperDocument> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      `/api/documents/${encodeURIComponent(docId)}/citations`,
+      { paper_id: paperId },
+    );
+    return normalizeDocument(data);
+  },
+
+  async removeCitation(docId: string, citationId: string): Promise<PaperDocument> {
+    const { data } = await axiosInstance.delete<Record<string, unknown>>(
+      `/api/documents/${encodeURIComponent(docId)}/citations/${encodeURIComponent(citationId)}`,
+    );
+    return normalizeDocument(data);
+  },
+
+  async polish(
+    docId: string,
+    body: { selection_text: string; instruction?: string },
+  ): Promise<{ original: string; polished: string }> {
+    const { data } = await axiosInstance.post<{ original: string; polished: string }>(
+      `/api/documents/${encodeURIComponent(docId)}/polish`,
+      body,
+      { timeout: 120_000 },
+    );
+    return data;
+  },
+};
+
+function normalizeMediaSummary(raw: Record<string, unknown>): MediaAssetSummary {
+  return {
+    id: String(raw.id ?? ''),
+    workspace_id: String(raw.workspace_id ?? ''),
+    kind: String(raw.kind ?? 'image'),
+    title: String(raw.title ?? ''),
+    prompt: String(raw.prompt ?? ''),
+    latest_version_index: Number(raw.latest_version_index ?? 0),
+    version_count: Number(raw.version_count ?? 0),
+    created_at: raw.created_at != null ? String(raw.created_at) : undefined,
+    updated_at: raw.updated_at != null ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizeMediaDetail(raw: Record<string, unknown>): MediaAssetDetail {
+  const base = normalizeMediaSummary(raw);
+  const vs = Array.isArray(raw.versions) ? raw.versions : [];
+  return {
+    ...base,
+    versions: vs
+      .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+      .map((x) => ({
+        id: String(x.id ?? ''),
+        asset_id: String(x.asset_id ?? ''),
+        version_index: Number(x.version_index ?? 0),
+        file_url: String(x.file_url ?? ''),
+        mime_type: String(x.mime_type ?? 'image/png'),
+        source: String(x.source ?? 'generated'),
+        prompt: String(x.prompt ?? ''),
+        analysis_text: String(x.analysis_text ?? ''),
+        model_id: String(x.model_id ?? ''),
+        created_at: x.created_at != null ? String(x.created_at) : undefined,
+      })),
+  };
+}
+
+export const mediaApi = {
+  async status(): Promise<MultimodalStatus> {
+    const { data } = await axiosInstance.get<MultimodalStatus>('/api/media/status');
+    return data;
+  },
+
+  async list(workspaceId: string): Promise<MediaAssetSummary[]> {
+    const { data } = await axiosInstance.get<{ items: Record<string, unknown>[] }>(
+      '/api/media/assets',
+      { params: { workspace_id: workspaceId } },
+    );
+    return (data.items || []).map((x) => normalizeMediaSummary(x));
+  },
+
+  async get(assetId: string): Promise<MediaAssetDetail> {
+    const { data } = await axiosInstance.get<Record<string, unknown>>(
+      `/api/media/assets/${encodeURIComponent(assetId)}`,
+    );
+    return normalizeMediaDetail(data);
+  },
+
+  async remove(assetId: string): Promise<void> {
+    await axiosInstance.delete(`/api/media/assets/${encodeURIComponent(assetId)}`);
+  },
+
+  async generate(body: {
+    workspace_id: string;
+    prompt: string;
+    asset_id?: string;
+    title?: string;
+    size?: string;
+  }): Promise<MediaAssetDetail> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      '/api/media/generate',
+      body,
+      { timeout: 180_000 },
+    );
+    return normalizeMediaDetail(data);
+  },
+
+  async analyze(body: {
+    asset_id: string;
+    prompt: string;
+    version_index?: number;
+  }): Promise<MediaAssetDetail> {
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      '/api/media/analyze',
+      body,
+      { timeout: 120_000 },
+    );
+    return normalizeMediaDetail(data);
+  },
+
+  async upload(workspaceId: string, file: File, title?: string): Promise<MediaAssetDetail> {
+    const form = new FormData();
+    form.append('workspace_id', workspaceId);
+    if (title) form.append('title', title);
+    form.append('file', file);
+    const { data } = await axiosInstance.post<Record<string, unknown>>(
+      '/api/media/upload',
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' } },
+    );
+    return normalizeMediaDetail(data);
+  },
+};
+
+function normalizeExperimentPlan(raw: Record<string, unknown>): ExperimentPlan {
+  return {
+    id: String(raw.id ?? ''),
+    workspace_id: String(raw.workspace_id ?? ''),
+    research_question: String(raw.research_question ?? ''),
+    hypothesis: String(raw.hypothesis ?? ''),
+    variables_independent: String(raw.variables_independent ?? ''),
+    variables_dependent: String(raw.variables_dependent ?? ''),
+    variables_control: String(raw.variables_control ?? ''),
+    method: String(raw.method ?? ''),
+    data_sources: String(raw.data_sources ?? ''),
+    metrics: String(raw.metrics ?? ''),
+    baselines: String(raw.baselines ?? ''),
+    risks: String(raw.risks ?? ''),
+    updated_at: raw.updated_at != null ? String(raw.updated_at) : undefined,
+  };
+}
+
+export const experimentsApi = {
+  async get(workspaceId: string): Promise<ExperimentPlan> {
+    const { data } = await axiosInstance.get<Record<string, unknown>>(
+      '/api/experiments',
+      { params: { workspace_id: workspaceId } },
+    );
+    return normalizeExperimentPlan(data);
+  },
+
+  async update(
+    planId: string,
+    patch: Partial<Omit<ExperimentPlan, 'id' | 'workspace_id' | 'updated_at'>>,
+  ): Promise<ExperimentPlan> {
+    const { data } = await axiosInstance.patch<Record<string, unknown>>(
+      `/api/experiments/${encodeURIComponent(planId)}`,
+      patch,
+    );
+    return normalizeExperimentPlan(data);
+  },
+
+  async aiFill(
+    planId: string,
+    field: ExperimentPlanField,
+    extraInstruction?: string,
+  ): Promise<{ field: ExperimentPlanField; suggestion: string }> {
+    const { data } = await axiosInstance.post<{ field: ExperimentPlanField; suggestion: string }>(
+      `/api/experiments/${encodeURIComponent(planId)}/ai-fill`,
+      { field, extra_instruction: extraInstruction },
+      { timeout: 180_000 },
+    );
+    return data;
+  },
+
+  async exportToDocument(
+    planId: string,
+    body: { title?: string; target_doc_id?: string },
+  ): Promise<{ doc_id: string; section_id: string; created_doc: boolean }> {
+    const { data } = await axiosInstance.post<{
+      doc_id: string;
+      section_id: string;
+      created_doc: boolean;
+    }>(`/api/experiments/${encodeURIComponent(planId)}/export-to-document`, body);
+    return data;
+  },
+};
+
+export const multimodalConfigApi = {
+  async get(): Promise<MultimodalSettings> {
+    const { data } = await axiosInstance.get<MultimodalSettings>('/api/config/multimodal');
+    return data;
+  },
+
+  async update(payload: {
+    provider: string;
+    base_url?: string;
+    api_key?: string;
+    image_model?: string;
+    vision_model?: string;
+  }): Promise<{ success: boolean; message: string }> {
+    const { data } = await axiosInstance.post<{ success: boolean; message: string }>(
+      '/api/config/multimodal/update',
+      payload,
     );
     return data;
   },
