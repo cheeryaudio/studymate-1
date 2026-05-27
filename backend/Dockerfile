@@ -23,6 +23,10 @@ COPY mcp.example.json ./
 
 RUN uv pip install --system --index-url ${PIP_INDEX_URL} -e .
 
+# Playwright Chromium：用作 PDF 下载兜底，绕过 Akamai JS Interstitial / Cookie Wall。
+# 一次性装好二进制 + 它要的系统依赖（libnss / libatk / fonts 等）。
+RUN playwright install --with-deps chromium
+
 EXPOSE 8000
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

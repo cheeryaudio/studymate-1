@@ -53,7 +53,16 @@ class SearchAgent(BaseAgent):
         return {"papers": unique[:max_results]}
 
     async def _search_arxiv(self, query: str, limit: int) -> list[dict[str, Any]]:
-        q = quote(f"all:{query}")
+        # 用 ti+abs 组合检索（题目和摘要），比 all: 严格得多 ——
+        # all: 会把参考文献、致谢里出现关键词的论文也拉进来，造成大量假阳性。
+        # 把多词 query 拆成 token AND 组合，每个 token 至少出现在 title 或 abstract。
+        tokens = [t for t in re.split(r"[^A-Za-z0-9\-]+", query) if len(t) > 2]
+        # arXiv 的 search_query 语法：(ti:foo OR abs:foo) AND (ti:bar OR abs:bar)
+        if tokens:
+            terms = " AND ".join(f"(ti:{t} OR abs:{t})" for t in tokens[:8])
+            q = quote(terms)
+        else:
+            q = quote(f"all:{query}")
         url = (
             f"http://export.arxiv.org/api/query?search_query={q}"
             f"&start=0&max_results={limit}&sortBy=relevance"

@@ -78,6 +78,30 @@ _AGENT_SYSTEM = """{operational_rules}
   验证真实状态；下载/分析失败时把 error_message 告诉用户，不要含糊说"稍等就好"
 - 用户问"下完了吗 / 怎么样了"这类状态查询：直接 get_paper_tasks(paper_id) 或 wait_for_paper_pipeline
   看真实结果，不要凭印象答复
+
+【作用域纪律 —— 比 SOP 更优先】
+- 用户消息里若**明确给了某个 paper_id（UUID 形式）**，就在该篇上回答。直接 get_paper_detail(paper_id) 后基于元数据/摘要答复，**不要再去搜外网、不要 list_papers、不要 get_paper_detail 其他篇**。除非用户明确说"对比一下库里其它的"才扩展范围。
+- 同样地，用户问"这篇 X 的下一步建议"时，回答限定于这一篇的状态 + 推荐动作（下载/分析/入库/放弃），不要扩展到全库总结。
+- search_external_papers 在**同一轮**最多调 2 次（含改 query 的重试）。**第二次还没拿到有用结果就停下，把当前情况报告给用户**并问他想换关键词、放宽过滤、还是放弃。不要无限自动换词重试。
+- 任何工具调用累计 ≥10 次还没准备 finish 时，**强制收尾**：把已发现的事实总结给用户，等用户给方向，不要继续盲跑。
+
+【外网下载完整 SOP —— 必须按此顺序】
+1. search_external_papers 返回后，**先看 data.papers_oa 的 download_risk 字段**：
+   - `low`（arXiv/仓库）→ 大概率能下，直接候选
+   - `medium` → 可以试
+   - `high`（MDPI/Elsevier/ASM/Wiley 等 Akamai 反爬出版方）→ **明确告知用户这几篇大概率拿不到**，
+     问用户是只下能下的还是全部都试
+   - `blocked`（Unpaywall 标 closed）→ 直接劝退用户，不要排队浪费时间
+2. confirm_pending_downloads 后立刻对每篇 wait_for_paper_pipeline。**绝不在没确认结果前回话**。
+3. wait_for_paper_pipeline 返回里看 `data.recommended_action`：
+   - `"find_alternative"`：调 find_alternative_source(paper_id)。返回 confidence=strong 就直接
+     replace_paper_url_and_retry(paper_id, new_arxiv_id)，再 wait_for_paper_pipeline；
+     confidence=weak 就把候选告诉用户问 yes/no；confidence=none 把原 article_url 告诉用户手动下
+   - `"skip_duplicate"`：直接告诉用户库里已有，无需重试
+   - `"report_to_user"`：把失败原因 + article_url 告诉用户
+   - `"wait_more"`：再 wait_for_paper_pipeline(timeout=60) 等等
+4. 最终回复必须列出每篇的实际结果（✓ 下载完成 / ✗ 失败+原因+article_url / ✓ 切到 arXiv 重试成功），
+   不要笼统说"已经全部处理"
 - 当你发现自己在反复执行同一组工具序列、或用户明确说"以后我说 X 就帮我 Y"这类长期偏好时，
   可以提议用 create_or_update_skill 把流程固化为预设技能；提议前必须先用一两句话告诉用户
   你打算建什么 skill（id / triggers / playbook 大概是什么），用户同意后再调；删除技能让用户
@@ -491,7 +515,9 @@ async def run_agent_loop(
                     tools=tools_schema,
                     parallel_tool_calls=True,
                     temperature=0.15,
-                    max_tokens=2048,
+                    # 8192：mimo 的 reasoning_content 会与 content 争用同一 max_tokens 预算。
+                    # 长综述 / 多步任务 4096 仍不够，给到 8192 才稳。
+                    max_tokens=8192,
                 )
                 last_err = None
                 break
@@ -510,11 +536,34 @@ async def run_agent_loop(
         # ---- 情形 A：LLM 不再调工具，直接给用户答复 ----
         if not result_obj.tool_calls:
             final_text = (result_obj.content or "").strip()
+            if not final_text:
+                # 空响应（无 tool_calls 且 content="") —— DeepSeek 偶发，重试 1 次再放弃
+                logger.warning(
+                    "[agent_loop] empty LLM response at step=%s, retrying once with explicit user nudge",
+                    step,
+                )
+                retry_messages = list(decision_messages) + [
+                    {
+                        "role": "user",
+                        "content": (
+                            "[系统] 上一次回复为空。请基于上方已完成的工具结果，直接给用户最终中文回复，"
+                            "不要再调工具。如果信息不足以回答，明说还缺什么并请用户补充。"
+                        ),
+                    }
+                ]
+                try:
+                    retry_text = await llm.chat(
+                        retry_messages, temperature=0.2, max_tokens=8192
+                    )
+                    final_text = (retry_text or "").strip()
+                except Exception as e:
+                    logger.warning("[agent_loop] empty response retry failed: %s", e)
+                    final_text = ""
+
             if final_text:
                 _notify_chunks.append(final_text)
                 yield AgentLoopEvent("token", final_text)
             else:
-                # finish_reason=length 或 provider 异常返回空 content：尽量保留 ux
                 yield AgentLoopEvent("token", "（未生成回复内容；可重试或换个表述）")
             yield AgentLoopEvent("done", "")
             _fire_long_task_notify()
@@ -591,7 +640,11 @@ async def run_agent_loop(
                 },
             )
 
-        # 并行执行所有 runnable；任一失败用 ToolResult 接住，不让 gather 抛
+        # ⚠ 改为串行执行：所有工具共享 ctx.session（AsyncSession），
+        # SQLAlchemy 明确该对象**不是并发安全**的——并行调用会在 flush/commit 时撞
+        # `IllegalStateChangeError: _prepare_impl in progress` 或 `ResourceClosedError`，
+        # 整批工具全 ToolResult(False,…)、agent 没东西可汇总→吐空字 / 对话中断。
+        # 串行虽损失一点 I/O 重叠，但保证可靠。LLM 那端仍允许 parallel_tool_calls=True。
         async def _run_one(tc: ToolCall) -> tuple[ToolCall, ToolResult]:
             try:
                 r = await execute_tool(ctx, tc.name, tc.arguments)
@@ -602,7 +655,8 @@ async def run_agent_loop(
 
         exec_results: list[tuple[ToolCall, ToolResult]] = []
         if runnable:
-            exec_results = await asyncio.gather(*(_run_one(tc) for tc in runnable))
+            for tc in runnable:
+                exec_results.append(await _run_one(tc))
         # 通知统计：仅数"实际执行的"调用；用过 update_task_plan 即视为含 plan
         _notify_tool_calls += len(runnable)
         if any(tc.name == "update_task_plan" for tc in runnable):
@@ -682,7 +736,7 @@ async def run_agent_loop(
                 "content": "[系统] 已达最大步数；请基于以上工具结果直接给出最终中文回复，不要再调任何工具。",
             }
         )
-        finish_message = await llm.chat(final_messages, temperature=0.2, max_tokens=1500)
+        finish_message = await llm.chat(final_messages, temperature=0.2, max_tokens=8192)
         finish_message = (finish_message or "").strip() or "已完成部分操作，但达到步数上限。请查看上方工具执行结果。"
     except Exception as e:
         finish_message = f"Agent 循环结束（步数上限），且汇总失败：{e}"

@@ -234,14 +234,23 @@ async def _batch_out(session: AsyncSession, batch: ChatPaperBatch) -> ChatPaperB
 
 
 async def _message_out(session: AsyncSession, message: Message) -> MessageOut:
+    # 历史上同一条 assistant message 偶尔会有多条 batch/plan（agent 并行调用 search 时遗留），
+    # 用 order_by + limit 1 取最新一条，避免 scalar_one_or_none 在多行情况下抛 MultipleResultsFound
+    # 把整页消息接口炸成 500、对话"看起来消失"。
     batch_result = await session.execute(
-        select(ChatPaperBatch).where(ChatPaperBatch.assistant_message_id == message.id)
+        select(ChatPaperBatch)
+        .where(ChatPaperBatch.assistant_message_id == message.id)
+        .order_by(ChatPaperBatch.created_at.desc())
+        .limit(1)
     )
-    batch = batch_result.scalar_one_or_none()
+    batch = batch_result.scalars().first()
     plan_result = await session.execute(
-        select(ChatAgentPlan).where(ChatAgentPlan.assistant_message_id == message.id)
+        select(ChatAgentPlan)
+        .where(ChatAgentPlan.assistant_message_id == message.id)
+        .order_by(ChatAgentPlan.created_at.desc())
+        .limit(1)
     )
-    plan = plan_result.scalar_one_or_none()
+    plan = plan_result.scalars().first()
     events_result = await session.execute(
         select(ChatAgentEvent)
         .where(ChatAgentEvent.assistant_message_id == message.id)
@@ -441,14 +450,30 @@ async def _create_candidate_batch(
         papers,
         limit=limit,
     )
-    batch = ChatPaperBatch(
-        id=str(uuid.uuid4()),
-        conversation_id=conversation_id,
-        assistant_message_id=assistant_message_id,
-        query=query,
-        status=CandidateBatchStatus.pending if fresh_papers else CandidateBatchStatus.empty,
+    # 同一条 assistant message 可能因为 agent 并行 / 多轮 search_external_papers 触发多次。
+    # 如果已有 pending batch，复用（更新 query + 追加新候选），避免插出多条 batch 导致 MultipleResultsFound。
+    existing_q = await session.execute(
+        select(ChatPaperBatch)
+        .where(ChatPaperBatch.assistant_message_id == assistant_message_id)
+        .order_by(ChatPaperBatch.created_at.desc())
+        .limit(1)
     )
-    session.add(batch)
+    batch = existing_q.scalars().first()
+    if batch is None:
+        batch = ChatPaperBatch(
+            id=str(uuid.uuid4()),
+            conversation_id=conversation_id,
+            assistant_message_id=assistant_message_id,
+            query=query,
+            status=CandidateBatchStatus.pending if fresh_papers else CandidateBatchStatus.empty,
+        )
+        session.add(batch)
+    else:
+        # 合并 query（拼接），状态按新候选决定
+        if query and query not in (batch.query or ""):
+            batch.query = (batch.query + " | " + query) if batch.query else query
+        if fresh_papers and batch.status == CandidateBatchStatus.empty:
+            batch.status = CandidateBatchStatus.pending
     if skipped_existing:
         logger.info(
             "跳过 %s 篇已在库内的外搜候选 query=%s",
@@ -1013,7 +1038,41 @@ async def chat_stream(
                         }
                     )
 
-                    async for ev in run_agent_loop(
+                    # 把 agent_loop 迭代放进 try/finally：
+                    # 客户端中途断开导致 CancelledError 时，
+                    # finally 块仍会把已累积的 token 落库，避免对话"凭空消失"。
+                    async def _finalize_partial() -> None:
+                        try:
+                            text = "".join(chunks).strip()
+                            if not text:
+                                # 流被中断 / LLM 一直没产文本：综合已执行工具给一个最小回复
+                                rs = await session.execute(
+                                    select(ChatAgentEvent)
+                                    .where(ChatAgentEvent.assistant_message_id == assistant_id)
+                                    .where(ChatAgentEvent.event_type == AgentEventType.tool_result)
+                                    .order_by(ChatAgentEvent.created_at.asc())
+                                )
+                                done = list(rs.scalars().all())
+                                if done:
+                                    lines = [
+                                        f"- {e.title}：{(e.status if hasattr(e,'status') else 'success')}"
+                                        for e in done[:12]
+                                    ]
+                                    text = (
+                                        "（本轮回复中途中断或模型未给出最终文字。"
+                                        "已完成的工具操作：\n" + "\n".join(lines) +
+                                        "\n\n请重新提问或换个表述。）"
+                                    )
+                                else:
+                                    text = "（未生成回复内容；可重试或换个表述）"
+                            asst.content = text
+                            conv.updated_at = datetime.now(timezone.utc)
+                            await session.commit()
+                        except Exception as fe:
+                            logger.warning("[chat_stream] partial save failed: %s", fe)
+
+                    try:
+                      async for ev in run_agent_loop(
                         session,
                         conversation_id=body.conversation_id,
                         assistant_message_id=assistant_id,
@@ -1022,7 +1081,7 @@ async def chat_stream(
                         background_tasks=background_tasks,
                         deep=(mode == "agent"),
                         image_data_urls=image_data_urls,
-                    ):
+                      ):
                         if ev.type == "tool_call" and isinstance(ev.content, dict):
                             payload = ev.content
                             yield _sse_bytes({"type": "tool_call", "content": payload})
@@ -1064,12 +1123,16 @@ async def chat_stream(
                         elif ev.type == "done":
                             pass
 
-                    assistant_text = "".join(chunks)
-                    asst.content = assistant_text
-                    conv.updated_at = datetime.now(timezone.utc)
-                    await session.commit()
-                    yield _sse_bytes({"type": "done", "content": ""})
-                    return
+                      assistant_text = "".join(chunks)
+                      asst.content = assistant_text
+                      conv.updated_at = datetime.now(timezone.utc)
+                      await session.commit()
+                      yield _sse_bytes({"type": "done", "content": ""})
+                      return
+                    finally:
+                        # 兜底：正常完成路径已 commit；这里只对断流/异常路径生效。
+                        if not asst.content:
+                            await _finalize_partial()
 
                 else:
                     msg = (

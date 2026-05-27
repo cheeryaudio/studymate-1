@@ -21,6 +21,10 @@ dependencies = [
     "mammoth>=1.6.0",
     "striprtf>=0.0.26",
     "mcp>=1.0.0",
+    # PDF 下载用：伪装 Chrome 的 TLS 指纹，绕过出版方 Akamai/Cloudflare Bot Manager。
+    "curl_cffi>=0.7.0",
+    # PDF 下载兜底：当 Akamai JS interstitial / cookie wall 拦截时启动 headless Chromium。
+    "playwright>=1.45.0",
 ]
 
 [project.optional-dependencies]

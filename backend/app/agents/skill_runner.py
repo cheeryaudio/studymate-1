@@ -149,7 +149,7 @@ async def run_skill_playbook(
                     {"role": "user", "content": f"用户问题：{ctx.user_message}\n\n工具结果：\n{obs}"},
                 ],
                 temperature=0.2,
-                max_tokens=1200,
+                max_tokens=3000,
             )
             if raw.strip():
                 finish = raw.strip()

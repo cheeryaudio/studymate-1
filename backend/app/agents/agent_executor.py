@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -336,6 +337,40 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "url_or_id": {"type": "string", "description": "完整链接、arxiv_id 或 DOI"},
             },
             "required": ["url_or_id"],
+        },
+    },
+    {
+        "name": "find_alternative_source",
+        "description": (
+            "已知某篇论文（通常是被出版方反爬挡住、download_risk=high 或刚失败）的 paper_id，"
+            "去 arXiv 搜该论文是否有 preprint 版本。返回最佳匹配（含 arxiv_id + 相似度分数 + 标题/作者预览）。"
+            "工作流：search_external_papers → 看 download_risk → 高风险/失败的篇调用本工具 → "
+            "若找到 score>=0.6 的匹配，用 replace_paper_url_and_retry 把它切到 arXiv 重试"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "paper_id": {"type": "string", "description": "库内的 paper UUID"},
+            },
+            "required": ["paper_id"],
+        },
+    },
+    {
+        "name": "replace_paper_url_and_retry",
+        "description": (
+            "把库内一篇论文的下载源换成新的 arXiv（或自定义 URL），并重排下载。"
+            "用法：find_alternative_source 找到匹配后，用这里切换；"
+            "或用户直接给了新链接想替代。会清掉旧任务的 rejected 状态，重新走完整下载流水线。"
+            "排完后必须用 wait_for_paper_pipeline 确认结果"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "paper_id": {"type": "string"},
+                "new_arxiv_id": {"type": "string", "description": "arXiv id，如 2401.04088（与 new_url 二选一）"},
+                "new_url": {"type": "string", "description": "完整 PDF 直链（与 new_arxiv_id 二选一）"},
+            },
+            "required": ["paper_id"],
         },
     },
     {
@@ -1441,6 +1476,10 @@ async def execute_tool(
             return await _tool_find_similar_papers(ctx, args)
         if name == "import_paper_from_url":
             return await _tool_import_paper_from_url(ctx, args)
+        if name == "find_alternative_source":
+            return await _tool_find_alternative_source(ctx, args)
+        if name == "replace_paper_url_and_retry":
+            return await _tool_replace_paper_url_and_retry(ctx, args)
         if name == "read_document":
             return await _tool_read_document(ctx, args)
         if name == "update_document_section":
@@ -1718,6 +1757,8 @@ async def _tool_set_rag_top_k(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
+    import asyncio as _asyncio
+
     from app.api.chat import (
         _batch_out,
         _create_candidate_batch,
@@ -1725,6 +1766,7 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
         _parse_search_request,
     )
     from app.agents.memory_store import get_research_focus
+    from app.agents.download_agent import assess_download_risk, check_oa_status
     from app.config import get_settings as _gs
 
     # 长期研究方向：进 query 构造 + relevance 过滤两道闸门
@@ -1776,6 +1818,53 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
             rejected_summaries = rejected
         papers = kept
 
+    # T1: 在排队下载前，并发查每篇的 OA 状态（Unpaywall by DOI / arxiv 直判 open）。
+    # 拿到结果后，把 oa_status 拼到 paper 的 meta 上，并在工具返回里给 agent 一份 per-paper 概览，
+    # 让 agent 在 confirm 之前能识别哪些大概率拿不到。
+    oa_summaries: list[dict[str, Any]] = []
+    if papers:
+        oa_sem = _asyncio.Semaphore(8)
+
+        async def _one_oa(meta: dict) -> dict[str, Any]:
+            async with oa_sem:
+                info = await check_oa_status(
+                    doi=meta.get("doi"),
+                    arxiv_id=meta.get("arxiv_id"),
+                    timeout=8.0,
+                )
+            risk = assess_download_risk(
+                oa_status=info["oa_status"],
+                arxiv_id=meta.get("arxiv_id"),
+                oa_url=info["oa_url"],
+                paper_url=meta.get("url"),
+                host_type=info["host_type"],
+            )
+            meta["oa_status"] = info["oa_status"]
+            meta["oa_url"] = info["oa_url"]
+            meta["oa_host_type"] = info["host_type"]
+            meta["download_risk"] = risk
+            return {
+                "title": (meta.get("title") or "")[:80],
+                "doi": meta.get("doi"),
+                "arxiv_id": meta.get("arxiv_id"),
+                "oa_status": info["oa_status"],
+                "host_type": info["host_type"],
+                "download_risk": risk,
+            }
+
+        try:
+            oa_summaries = await _asyncio.gather(*[_one_oa(p) for p in papers])
+        except Exception as e:
+            logger.warning("OA pre-check failed (non-fatal): %s", e)
+
+    oa_open_count = sum(1 for s in oa_summaries if s.get("oa_status") == "open")
+    oa_closed_count = sum(1 for s in oa_summaries if s.get("oa_status") == "closed")
+    oa_unknown_count = sum(1 for s in oa_summaries if s.get("oa_status") == "unknown")
+    risk_low = sum(1 for s in oa_summaries if s.get("download_risk") == "low")
+    risk_medium = sum(1 for s in oa_summaries if s.get("download_risk") == "medium")
+    risk_high = sum(1 for s in oa_summaries if s.get("download_risk") == "high")
+    risk_blocked = sum(1 for s in oa_summaries if s.get("download_risk") == "blocked")
+
     batch = await _create_candidate_batch(
         ctx.session,
         ctx.conversation_id,
@@ -1796,8 +1885,17 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
     parts = []
     if n:
         parts.append(
-            f"外网检索完成，找到 {n} 篇新的候选。请用户在界面勾选后说「确认下载」或调用 confirm_pending_downloads。"
+            f"外网检索完成，找到 {n} 篇新的候选。"
+            f"下载难度评估：稳 {risk_low}、可试 {risk_medium}、高风险 {risk_high}、闭源 {risk_blocked}。"
         )
+        bad = risk_high + risk_blocked
+        if bad > 0:
+            parts.append(
+                f"⚠ 有 {bad} 篇大概率拿不到（出版方反爬 / 闭源）。"
+                "建议：(1) 排队前先跟用户讲清楚哪几篇没把握；"
+                "(2) 失败后用 find_alternative_source 找 arXiv preprint 替代。"
+            )
+        parts.append("准备好后用 confirm_pending_downloads 排队，并务必跟进 wait_for_paper_pipeline。")
     else:
         parts.append("外网检索完成，但搜到的结果与库内重复或全部被相关性过滤剔除，未生成新的下载候选。")
     if rejected_summaries:
@@ -1816,6 +1914,19 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
             "query": parsed_query,
             "rejected": rejected_summaries,
             "research_focus_used": bool(research_focus.strip()),
+            # T1: 给 agent 看 per-paper OA 状态，决定要不要劝退 / 找替代
+            "oa_summary": {
+                "open": oa_open_count,
+                "closed": oa_closed_count,
+                "unknown": oa_unknown_count,
+            },
+            "risk_summary": {
+                "low": risk_low,
+                "medium": risk_medium,
+                "high": risk_high,
+                "blocked": risk_blocked,
+            },
+            "papers_oa": oa_summaries,
         },
         sse_events=sse,
     )
@@ -4403,13 +4514,14 @@ async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolRe
     if not pid:
         return ToolResult(False, "缺少 paper_id。", {"error": "missing_paper_id"})
     try:
-        timeout = max(1, min(int(args.get("timeout_seconds") or 30), 120))
+        # 默认 60s（之前 30s 在多篇 + Akamai 兜底场景下经常不够）；最大 180s
+        timeout = max(1, min(int(args.get("timeout_seconds") or 60), 180))
     except (TypeError, ValueError):
-        timeout = 30
+        timeout = 60
     try:
-        interval = max(1, min(int(args.get("poll_interval_seconds") or 2), 30))
+        interval = max(1, min(int(args.get("poll_interval_seconds") or 3), 30))
     except (TypeError, ValueError):
-        interval = 2
+        interval = 3
 
     paper = await ctx.session.get(Paper, pid)
     if paper is None:
@@ -4457,6 +4569,7 @@ async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolRe
             "task_type": t.task_type.value,
             "status": t.status.value,
             "error_message": t.error_message,
+            "output_data": t.output_data if isinstance(t.output_data, dict) else None,
             "created_at": t.created_at.isoformat() if t.created_at else None,
             "finished_at": t.finished_at.isoformat() if t.finished_at else None,
         }
@@ -4467,19 +4580,74 @@ async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolRe
     intermediate_now = last_status in INTERMEDIATE
     running_now = [t for t in task_items if t["status"] in ("running", "pending")]
 
+    # T4: 失败时给 agent 明确的下一步建议
+    recommended_action: str | None = None
+    next_tool: str | None = None
+
     if intermediate_now or running_now:
         summary = (
             f"《{paper.title or pid}》仍在流水线中：status={last_status.value}；"
-            f"{len(running_now)} 个任务进行中。已等 {polls * interval}s 超时。"
-            "可以再调一次 wait_for_paper_pipeline 等更久"
+            f"{len(running_now)} 个任务进行中。等了 {polls * interval}s 还在跑。"
+            "下载/向量化未结束**不是失败**——再调一次 wait_for_paper_pipeline(timeout_seconds=120) 等下去。"
         )
-        ok = False
+        # 仍在跑 ≠ 失败：返回 ok=True 但用 recommended_action 通知 agent 继续等
+        ok = True
+        recommended_action = "wait_more"
+        next_tool = "wait_for_paper_pipeline"
     elif failed:
         latest = failed[0]
+        err = (latest.get("error_message") or "").lower()
+        out_data = latest.get("output_data") or {}
+        bot = bool(out_data.get("bot_challenge"))
+        already_exists = "库内已存在" in (latest.get("error_message") or "")
+
+        # 分类建议
+        if already_exists:
+            recommended_action = "skip_duplicate"
+            next_tool = None
+            suggestion = (
+                "原因是库内已有同篇文献，直接告诉用户即可，无需重试。"
+            )
+        elif bot or "出版方返回 html" in err or "akamai" in err or "403" in err:
+            # bot challenge / publisher 拦截 → 找 arXiv 替代
+            recommended_action = "find_alternative"
+            next_tool = "find_alternative_source"
+            suggestion = (
+                f"判定为出版方反爬拦截（bot_challenge=True 或 403/HTML 响应）。"
+                f"立刻调用 find_alternative_source(paper_id={pid}) 找 arXiv preprint，"
+                f"找到后用 replace_paper_url_and_retry 切换并重试。"
+                f"若 arXiv 没收录，向用户解释并提供 article_url 让其手动下载。"
+            )
+        elif paper.arxiv_id:
+            # arXiv 自己失败 → 罕见，可能 paper 被撤回 / id 错
+            recommended_action = "report_to_user"
+            next_tool = None
+            suggestion = (
+                "arXiv 直链失败（罕见情况）。可能 paper 被撤回或 arxiv_id 有误，"
+                "建议告知用户、必要时核对 arxiv_id。"
+            )
+        elif paper.doi:
+            # 非 bot 失败但有 DOI → 仍可试 arXiv 替代
+            recommended_action = "find_alternative"
+            next_tool = "find_alternative_source"
+            suggestion = (
+                f"下载失败但论文有 DOI。可尝试 find_alternative_source(paper_id={pid}) "
+                f"看 arXiv 是否有 preprint 版本；找不到则告知用户失败原因。"
+            )
+        else:
+            recommended_action = "report_to_user"
+            next_tool = None
+            suggestion = (
+                "无 DOI / arxiv_id，且非 bot 拦截。可能是 URL 失效或网络问题，"
+                "告知用户并附上原 article_url。"
+            )
+
+        article_url = out_data.get("article_url")
         summary = (
             f"《{paper.title or pid}》流水线**失败**：最后失败的任务是 {latest['task_type']}，"
-            f"原因：{latest['error_message']}。当前 status={last_status.value}。"
-            "可以建议用户：换 paper（arXiv 不存在/被撤回）、检查网络、或换数据源"
+            f"原因：{latest['error_message']}。当前 status={last_status.value}。\n"
+            f"➜ 建议：{suggestion}"
+            + (f" 原文章页：{article_url}" if article_url else "")
         )
         ok = False
     else:
@@ -4501,6 +4669,9 @@ async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolRe
             "timed_out": intermediate_now or bool(running_now),
             "tasks": task_items,
             "failed_tasks": failed,
+            # T4: 明确告诉 agent 下一步该做什么
+            "recommended_action": recommended_action,
+            "next_tool": next_tool,
         },
     )
 
@@ -4999,6 +5170,266 @@ async def _tool_find_similar_papers(ctx: AgentContext, args: dict) -> ToolResult
     return ToolResult(True, head, {"paper_id": pid, "similar": items})
 
 
+def _normalize_title_tokens(t: str) -> set[str]:
+    """简单分词：小写、移非字母数字、去单字符和常见停用词。"""
+    if not t:
+        return set()
+    s = re.sub(r"[^A-Za-z0-9]+", " ", t.lower())
+    stop = {
+        "a","an","the","of","and","or","in","on","for","to","with","by","from","at",
+        "is","are","was","were","be","been","being","this","that","these","those",
+        "we","i","our","you","they","he","she","it","its","as","but","not","no",
+        "via","using","based","through","study","studies","analysis","review",
+    }
+    return {w for w in s.split() if len(w) > 2 and w not in stop}
+
+
+def _title_similarity(a: str, b: str) -> float:
+    """Jaccard token similarity 0~1。"""
+    ta, tb = _normalize_title_tokens(a), _normalize_title_tokens(b)
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / len(ta | tb)
+
+
+async def _search_arxiv_for_alternative(
+    title: str,
+    first_authors: list[str],
+    *,
+    max_results: int = 8,
+) -> list[dict[str, Any]]:
+    """用标题 + 第一作者搜 arXiv，返回原始结果（含 arxiv_id / title / authors）。"""
+    import httpx
+    import xml.etree.ElementTree as ET
+    from urllib.parse import quote as _q
+
+    # 构造较精确的查询：title 全词 + au 限定 第一作者
+    q_parts = []
+    norm_title = re.sub(r"[^A-Za-z0-9 ]+", " ", title or "").strip()
+    if norm_title:
+        # arXiv api 用空格分词 + ti: 字段
+        ti = " AND ".join(f"ti:{w}" for w in norm_title.split() if len(w) > 2)[:600]
+        if ti:
+            q_parts.append(f"({ti})")
+    if first_authors:
+        a = first_authors[0]
+        last = a.split()[-1] if a else ""
+        if last:
+            q_parts.append(f"au:{last}")
+    if not q_parts:
+        return []
+    q = " AND ".join(q_parts)
+    url = (
+        "http://export.arxiv.org/api/query"
+        f"?search_query={_q(q)}&start=0&max_results={max_results}&sortBy=relevance"
+    )
+
+    out: list[dict[str, Any]] = []
+    atom = "{http://www.w3.org/2005/Atom}"
+    # arXiv 的 API 对高频请求会 429，要求约 3s/次。失败时退避重试一次
+    root = None
+    for attempt in range(2):
+        try:
+            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+                r = await client.get(url)
+                if r.status_code == 429:
+                    await asyncio.sleep(4.0)
+                    continue
+                r.raise_for_status()
+                root = ET.fromstring(r.text)
+                break
+        except Exception:
+            if attempt == 0:
+                await asyncio.sleep(2.0)
+                continue
+            return out
+    if root is None:
+        return out
+
+    for entry in root.findall(f"{atom}entry"):
+        te = entry.find(f"{atom}title")
+        ie = entry.find(f"{atom}id")
+        title_ = (te.text or "").strip().replace("\n", " ") if te is not None else ""
+        raw_id = (ie.text or "").strip() if ie is not None else ""
+        m = re.search(r"arxiv\.org/abs/([^/]+)", raw_id)
+        arxiv_id = m.group(1) if m else raw_id.rsplit("/", 1)[-1]
+        # 去掉版本号尾巴 vN
+        clean_id = re.sub(r"v\d+$", "", arxiv_id) if arxiv_id else None
+        authors_ = []
+        for a in entry.findall(f"{atom}author"):
+            ne = a.find(f"{atom}name")
+            if ne is not None and ne.text:
+                authors_.append(ne.text.strip())
+        out.append(
+            {
+                "arxiv_id": clean_id,
+                "title": title_,
+                "authors": authors_,
+            }
+        )
+    return out
+
+
+async def _tool_find_alternative_source(ctx: AgentContext, args: dict) -> ToolResult:
+    """给一个 paper_id，找它在 arXiv 上的可下载 preprint 版本。"""
+    from app.models.paper import Paper as _Paper
+
+    paper_id = str(args.get("paper_id") or "").strip()
+    if not paper_id:
+        return ToolResult(False, "缺少 paper_id。", {"error": "missing_paper_id"})
+
+    paper = await ctx.session.get(_Paper, paper_id)
+    if paper is None:
+        return ToolResult(False, f"未找到 paper_id={paper_id}。", {"error": "not_found"})
+
+    if paper.arxiv_id:
+        return ToolResult(
+            True,
+            f"该论文本身已经是 arXiv 来源 (arxiv_id={paper.arxiv_id})，不需要找替代源。",
+            {"already_arxiv": True, "arxiv_id": paper.arxiv_id},
+        )
+
+    title = (paper.title or "").strip()
+    if not title:
+        return ToolResult(
+            False,
+            "该 paper 没有标题，无法在 arXiv 搜索匹配。",
+            {"error": "no_title"},
+        )
+
+    # authors 字段在 DB 里通常存 JSON 字符串或逗号串
+    raw_authors = paper.authors or ""
+    try:
+        import json as _json
+
+        parsed = _json.loads(raw_authors) if raw_authors.startswith("[") else None
+    except Exception:
+        parsed = None
+    if isinstance(parsed, list):
+        first_authors = [str(a) for a in parsed[:3]]
+    else:
+        first_authors = [s.strip() for s in str(raw_authors).split(",") if s.strip()][:3]
+
+    results = await _search_arxiv_for_alternative(title, first_authors, max_results=8)
+    if not results:
+        return ToolResult(
+            True,
+            f"arXiv 没搜到与《{title[:60]}》匹配的 preprint。可能这篇没上 arXiv，建议告知用户手动下载。",
+            {"found": False, "candidates": []},
+        )
+
+    # 计算相似度并排序
+    scored: list[dict[str, Any]] = []
+    for r in results:
+        if not r.get("arxiv_id"):
+            continue
+        sim = _title_similarity(title, r.get("title") or "")
+        scored.append({**r, "similarity": round(sim, 3)})
+    scored.sort(key=lambda x: x["similarity"], reverse=True)
+
+    best = scored[0] if scored else None
+    if not best:
+        return ToolResult(
+            True,
+            "arXiv 搜到结果但没有可用 arxiv_id。",
+            {"found": False, "candidates": []},
+        )
+
+    THRESHOLD_STRONG = 0.6
+    THRESHOLD_WEAK = 0.35
+    if best["similarity"] >= THRESHOLD_STRONG:
+        msg = (
+            f"✓ 找到强匹配：《{best['title'][:80]}》arxiv_id={best['arxiv_id']} "
+            f"相似度 {best['similarity']:.2f}。"
+            f"可直接调 replace_paper_url_and_retry(paper_id={paper_id}, new_arxiv_id={best['arxiv_id']})。"
+        )
+        confidence = "strong"
+    elif best["similarity"] >= THRESHOLD_WEAK:
+        msg = (
+            f"找到弱匹配：《{best['title'][:80]}》arxiv_id={best['arxiv_id']} "
+            f"相似度 {best['similarity']:.2f}。"
+            f"建议先跟用户确认是不是同一篇再 replace_paper_url_and_retry。"
+        )
+        confidence = "weak"
+    else:
+        msg = (
+            f"没找到足够相似的 arXiv preprint（最高分 {best['similarity']:.2f}<{THRESHOLD_WEAK}）。"
+            "建议提示用户手动下载。"
+        )
+        confidence = "none"
+
+    return ToolResult(
+        True,
+        msg,
+        {
+            "paper_id": paper_id,
+            "original_title": title,
+            "best_match": best,
+            "all_candidates": scored[:5],
+            "confidence": confidence,
+        },
+    )
+
+
+async def _tool_replace_paper_url_and_retry(ctx: AgentContext, args: dict) -> ToolResult:
+    """把 paper 的 arxiv_id / url 换成新值，重置状态，重排下载。"""
+    from app.api.tasks import _background_download, queue_download_task
+    from app.models.paper import Paper as _Paper, PaperSource, PaperStatus
+
+    paper_id = str(args.get("paper_id") or "").strip()
+    new_arxiv_id = (args.get("new_arxiv_id") or "").strip() if args.get("new_arxiv_id") else None
+    new_url = (args.get("new_url") or "").strip() if args.get("new_url") else None
+    if not paper_id:
+        return ToolResult(False, "缺少 paper_id。", {"error": "missing_paper_id"})
+    if not new_arxiv_id and not new_url:
+        return ToolResult(False, "需要 new_arxiv_id 或 new_url 至少一个。", {"error": "missing_target"})
+
+    paper = await ctx.session.get(_Paper, paper_id)
+    if paper is None:
+        return ToolResult(False, f"未找到 paper_id={paper_id}。", {"error": "not_found"})
+
+    if new_arxiv_id:
+        # arxiv_id 形如 2401.04088 或 cs/0703109 —— 去掉可能的 .pdf / vN 尾巴
+        aid = re.sub(r"\.pdf$", "", new_arxiv_id, flags=re.I)
+        aid = re.sub(r"v\d+$", "", aid)
+        paper.arxiv_id = aid
+        paper.url = f"https://arxiv.org/abs/{aid}"
+        paper.source = PaperSource.arxiv
+    if new_url:
+        paper.url = new_url
+        # 不动 source；保持原来的来源
+
+    paper.status = PaperStatus.found
+    paper.local_path = None
+    paper.error_message = None
+    await ctx.session.commit()
+
+    # 重新排队
+    try:
+        task_id = await queue_download_task(ctx.session, paper)
+    except Exception as e:
+        return ToolResult(
+            False,
+            f"重排下载失败：{e}",
+            {"error": "queue_failed", "paper_id": paper_id},
+        )
+    # queue_download_task 只 add 不 commit，必须显式 commit 否则后台 session 看不到
+    await ctx.session.commit()
+    ctx.background_tasks.add_task(_background_download, task_id)
+
+    desc = []
+    if new_arxiv_id:
+        desc.append(f"arxiv_id→{paper.arxiv_id}")
+    if new_url:
+        desc.append(f"url→{paper.url[:60]}")
+    return ToolResult(
+        True,
+        f"已把 paper_id={paper_id} 切换到 {' / '.join(desc)} 并重排下载 task_id={task_id}。"
+        "**必须**用 wait_for_paper_pipeline 确认实际结果。",
+        {"paper_id": paper_id, "task_id": task_id, "new_arxiv_id": paper.arxiv_id, "new_url": paper.url},
+    )
+
+
 async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResult:
     """识别 arXiv / DOI 输入；查元数据；建 Paper 行；排队下载流水线。"""
     import re as _re
@@ -5345,7 +5776,19 @@ async def _tool_update_task_plan(ctx: AgentContext, args: dict) -> ToolResult:
     Allen 每次调用必须传入**完整**的 items 列表，含每项当前状态。
     我们解析后写入 ctx.task_plan，下一轮 _build_decision_messages 会把它注入到提示。
     """
+    # 容错：LLM 偶尔传 todos / tasks / plan / list；按需 fallback。
     items_raw = args.get("items")
+    if items_raw is None:
+        for alias in ("todos", "tasks", "plan", "list", "steps"):
+            if alias in args:
+                items_raw = args[alias]
+                break
+    # 还可能传成 JSON 字符串
+    if isinstance(items_raw, str):
+        try:
+            items_raw = json.loads(items_raw)
+        except json.JSONDecodeError:
+            return ToolResult(False, "items 必须是数组，收到字符串但 JSON 解析失败。", {"error": "bad_items_str"})
     if not isinstance(items_raw, list):
         return ToolResult(False, "items 必须是数组。", {"error": "bad_items_type"})
     if not items_raw:
@@ -5540,7 +5983,8 @@ async def _tool_self_review(ctx: AgentContext, args: dict) -> ToolResult:
         from app.providers.registry import get_llm_provider as _get_llm
 
         llm = _get_llm()
-        raw = await llm.chat(reviewer_messages, temperature=0.1, max_tokens=1200)
+        # 8192：mimo 的 reasoning_content 与 content 共享预算，长 draft + reasoning 极易被截
+        raw = await llm.chat(reviewer_messages, temperature=0.1, max_tokens=8192)
     except Exception as e:
         logger.warning("[self_review] reviewer LLM 调用失败：%s", e)
         return ToolResult(
