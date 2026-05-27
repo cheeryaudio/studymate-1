@@ -1,8 +1,10 @@
 // 对话主界面：消息列表、Markdown、模式切换、流式输入与侧栏联动。
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Volume2, Loader2, Mic, MicOff } from 'lucide-react';
 
 import { ChatConversationHeader } from '../components/ChatConversationHeader';
 import { StreamOutput } from '../components/StreamOutput';
+import { voiceApi } from '../api/client';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
 import type {
@@ -21,92 +23,38 @@ import { renderMarkdown } from '../utils/renderMarkdown';
 
 const ASSISTANT_NAME = 'Allen';
 
-const MODE_META: Record<AgentMode, { label: string; desc: string; placeholder: string }> = {
+const MODE_META: Record<AgentMode, { label: string; placeholder: string }> = {
   ask: {
     label: 'Ask',
-    desc: `${ASSISTANT_NAME}：科研馆员助手，自动选工具查库、入库、外搜、分析（多步）`,
-    placeholder: `跟 ${ASSISTANT_NAME} 说：库里有没有 attention 的论文？帮我把它们向量化…`,
+    placeholder: `问点什么，比如：库里有没有 attention 相关的论文？`,
   },
   plan: {
     label: 'Plan',
-    desc: `${ASSISTANT_NAME} 先列计划，确认后再执行敏感步骤`,
-    placeholder: '描述目标，我先拆成 To-do 再等你确认…',
+    placeholder: '说出目标，我先列计划再做',
   },
   agent: {
     label: 'Agent',
-    desc: `${ASSISTANT_NAME} 驱动整套系统：下载、分析、RAG、图谱、任务队列`,
-    placeholder: '用自然语言说你想做什么，例如：搜 3 篇 RL 论文下载并分析…',
+    placeholder: '直接说你想做什么，比如：帮我搜 3 篇 RL 论文',
   },
 };
 
-const TOOL_LABELS: Record<string, string> = {
-  agent_loop: 'Agent 多步编排',
-  get_library_overview: '文献库概览',
-  list_papers: '列出文献',
-  search_local_library: '搜索本地库',
-  query_library_rag: 'RAG 语义检索',
-  set_rag_top_k: '设置 RAG Top-K',
-  search_external_papers: '外网检索候选',
-  confirm_pending_downloads: '确认下载',
-  queue_paper_download: '排队下载',
-  analyze_paper: '分析论文',
-  ingest_paper: '入库向量化',
-  list_tasks: '查看任务',
-  summarize_library: '总结文献库',
-  suggest_research_angles: '研究切入点',
-  extract_knowledge_graph: '知识图谱抽取',
-  run_fulltext_search_pipeline: '检索+流水线',
-  ask_rag: '检索本地文献库',
-  prepare_download_candidates: '外网检索候选论文',
-  general_chat: '一般对话',
-};
+// TOOL_LABELS 之前在路由 banner 里展示原始工具名（如 RAG 语义检索 / 入库向量化），属内部诊断信息。
+// banner 已移除；如未来要复用，从 backend 拿到的 title 已是面向用户的标签，无需再映射工具名。
 
-function SkillMatchBanner({ skill }: { skill: SkillMatchInfo }) {
-  const modeLabel = skill.mode === 'playbook' ? '预设流程（免逐步规划）' : '技能指引';
-  const steps =
-    skill.steps?.length ? skill.steps.join(' → ') : null;
-  return (
-    <div
-      style={{
-        marginBottom: 8,
-        fontSize: 11,
-        color: C.muted,
-        lineHeight: 1.45,
-      }}
-    >
-      <span style={{ color: C.ok }}>{modeLabel}</span>
-      {' · '}
-      <span style={{ color: C.text }}>{skill.name}</span>
-      {steps ? <span style={{ display: 'block', marginTop: 2 }}>{steps}</span> : null}
-      {skill.description ? (
-        <span style={{ display: 'block', marginTop: 2 }}>{skill.description}</span>
-      ) : null}
-    </div>
-  );
+function SkillMatchBanner(_: { skill: SkillMatchInfo }) {
+  // 之前展示"预设流程 / 技能指引 · skill_name · 步骤拼接"，内部路由信息，不展示给用户。
+  return null;
 }
 
-function ToolRouteBanner({ route }: { route: ToolRouteInfo }) {
-  const label = TOOL_LABELS[route.tool] ?? route.tool;
-  const via = route.method === 'llm' ? 'LLM 路由' : '关键词回退';
-  return (
-    <div
-      style={{
-        marginBottom: 8,
-        fontSize: 11,
-        color: C.muted,
-        lineHeight: 1.45,
-      }}
-    >
-      <span style={{ color: C.accent }}>{via}</span>
-      {' → '}
-      <span style={{ color: C.text }}>{label}</span>
-      {route.reason ? <span style={{ display: 'block', marginTop: 2 }}>{route.reason}</span> : null}
-    </div>
-  );
+function ToolRouteBanner(_: { route: ToolRouteInfo }) {
+  // 之前展示"LLM 路由 → 工具名"，属于内部诊断信息，对用户无意义，隐藏。
+  return null;
 }
 
 function RagMetaBanner({ meta }: { meta: RagMeta }) {
   const warn = meta.hits === 0 || meta.vectorized_papers === 0;
+  // 没有警告 + 没有错误时不展示（去掉一切多余内部信息）
+  if (!warn && !meta.error) return null;
   return (
     <div
       style={{
@@ -121,125 +69,13 @@ function RagMetaBanner({ meta }: { meta: RagMeta }) {
       }}
     >
       {meta.hint}
-      {meta.top_k != null ? (
-        <div style={{ marginTop: 4, fontSize: 11, color: C.placeholder }}>本次检索 Top-K：{meta.top_k}</div>
-      ) : null}
       {meta.error ? <div style={{ marginTop: 4, color: C.err }}>{meta.error}</div> : null}
-      {meta.graph_rag ? <GraphRagPanel info={meta.graph_rag} /> : null}
     </div>
   );
 }
 
-function GraphRagPanel({ info }: { info: NonNullable<RagMeta['graph_rag']> }) {
-  if (!info.used) return null;
-  const extracted = info.extracted_terms || [];
-  const matched = new Set(info.matched_entities || []);
-  const voted = info.voted_papers || [];
-  const strategy = info.strategy || 'hybrid';
-  const noHit = matched.size === 0 || voted.length === 0;
-  return (
-    <details
-      style={{
-        marginTop: 8,
-        padding: '8px 10px',
-        borderRadius: 8,
-        background: 'rgba(80, 120, 200, 0.08)',
-        border: '1px solid rgba(120, 160, 220, 0.25)',
-        color: C.muted,
-      }}
-    >
-      <summary
-        style={{
-          cursor: 'pointer',
-          fontSize: 12,
-          color: C.text,
-          listStyle: 'none',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-        }}
-      >
-        <span style={{ fontSize: 13 }}>🕸️</span>
-        <span style={{ fontWeight: 600 }}>GraphRAG 路径</span>
-        <span style={{ color: C.muted, fontSize: 11 }}>
-          策略 {strategy}
-          {noHit
-            ? ` · 图谱 0 命中（已降级纯向量）`
-            : ` · 抽 ${extracted.length} 词、命中 ${matched.size} 实体、投出 ${voted.length} 篇`}
-        </span>
-      </summary>
-      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {extracted.length > 0 && (
-          <div style={{ fontSize: 11, lineHeight: 1.6 }}>
-            <span style={{ color: C.placeholder }}>问题里抽出的实体词：</span>
-            {extracted.map((t) => {
-              const hit = matched.has(t);
-              return (
-                <span
-                  key={t}
-                  style={{
-                    display: 'inline-block',
-                    padding: '1px 8px',
-                    margin: '0 4px 2px 0',
-                    borderRadius: 999,
-                    fontSize: 11,
-                    border: `1px solid ${hit ? 'rgba(120,200,150,0.5)' : C.border}`,
-                    background: hit ? 'rgba(80,180,120,0.15)' : 'transparent',
-                    color: hit ? C.text : C.placeholder,
-                  }}
-                  title={hit ? '在图谱里命中了' : '没匹配到图谱实体'}
-                >
-                  {t}
-                  {hit ? ' ✓' : ''}
-                </span>
-              );
-            })}
-          </div>
-        )}
-        {voted.length > 0 && (
-          <div style={{ fontSize: 11, lineHeight: 1.6 }}>
-            <div style={{ color: C.placeholder, marginBottom: 4 }}>
-              图谱投票出的论文（多个实体共指 = 强信号）：
-            </div>
-            {voted.slice(0, 6).map((p, i) => (
-              <div
-                key={p.paper_id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'baseline',
-                  gap: 6,
-                  paddingLeft: 8,
-                  color: C.text,
-                }}
-              >
-                <span style={{ color: C.muted, minWidth: 14 }}>{i + 1}.</span>
-                <span
-                  style={{
-                    minWidth: 36,
-                    color: C.accent,
-                    fontFamily: 'ui-monospace, Menlo, monospace',
-                    fontSize: 10,
-                  }}
-                >
-                  {p.score.toFixed(2)}
-                </span>
-                <span style={{ flex: 1, fontSize: 11, color: C.text }}>
-                  paper_id={p.paper_id.slice(0, 8)}
-                </span>
-                <span style={{ color: C.placeholder, fontSize: 10 }}>
-                  ← {(p.entities || []).slice(0, 3).join(', ')}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-        {info.error && (
-          <div style={{ fontSize: 11, color: C.err }}>graph 阶段错误：{info.error}</div>
-        )}
-      </div>
-    </details>
-  );
-}
+// GraphRagPanel 之前展示 GraphRAG 内部信息（实体词命中、投票论文、策略 hybrid…），
+// 属于开发调试 UI，对普通用户没意义。已移除。
 
 const AGENT_EVENTS_PREVIEW = 2;
 
@@ -339,7 +175,6 @@ function ChatModeSelector({
           type="button"
           disabled={disabled}
           onClick={() => onChange(m)}
-          title={MODE_META[m].desc}
           style={{
             padding: '6px 12px',
             borderRadius: 999,
@@ -354,7 +189,6 @@ function ChatModeSelector({
           {MODE_META[m].label}
         </button>
       ))}
-      <span style={{ color: C.placeholder, fontSize: 12 }}>{MODE_META[mode].desc}</span>
     </div>
   );
 }
@@ -386,9 +220,7 @@ function ToolCallBlock({ events }: { events: AgentEvent[] }) {
                 {e.status}
               </span>
             </div>
-            {e.payload?.tool_name ? (
-              <div style={{ color: C.muted, marginTop: 4 }}>工具：{String(e.payload.tool_name)}</div>
-            ) : null}
+            {/* 不展示原始 tool_name —— title 已是友好标签 */}
           </div>
         ))}
       </div>
@@ -627,6 +459,188 @@ function UserMessageBody({ content }: { content: string }) {
   );
 }
 
+/** 麦克风按钮：用浏览器原生 SpeechRecognition（webkit）做实时语音转写，
+ *  转写期间 interim + final 持续 push 进 textarea，停止后保留 final。
+ *  仅 Chrome / Edge / Chromium 系浏览器支持；Safari/Firefox 隐藏按钮。 */
+function MicButton(props: {
+  disabled: boolean;
+  baseText: string;
+  setBaseText: (v: string) => void;
+}) {
+  const { disabled, baseText, setBaseText } = props;
+  const [active, setActive] = useState(false);
+  const [supported, setSupported] = useState<boolean | null>(null);
+  const recognitionRef = useRef<unknown>(null);
+  const baseRef = useRef<string>('');
+  const finalSoFarRef = useRef<string>('');
+
+  useEffect(() => {
+    const SR =
+      (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+        .SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
+    setSupported(!!SR);
+  }, []);
+
+  const stop = () => {
+    const r = recognitionRef.current as { stop?: () => void } | null;
+    r?.stop?.();
+  };
+
+  const start = () => {
+    const SR =
+      (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
+        .SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
+    if (!SR) {
+      toast.error('当前浏览器不支持语音输入（建议 Chrome / Edge）');
+      return;
+    }
+    baseRef.current = baseText;
+    finalSoFarRef.current = '';
+    const rec = new SR() as {
+      continuous: boolean;
+      interimResults: boolean;
+      lang: string;
+      onresult: (e: unknown) => void;
+      onerror: (e: unknown) => void;
+      onend: () => void;
+      start: () => void;
+      stop: () => void;
+    };
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = 'zh-CN';
+    rec.onresult = (e: unknown) => {
+      const ev = e as { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> };
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        const t = r[0].transcript;
+        if (r.isFinal) {
+          finalSoFarRef.current += t;
+        } else {
+          interim += t;
+        }
+      }
+      const sep = baseRef.current && !/[ \n]$/.test(baseRef.current) ? ' ' : '';
+      setBaseText(baseRef.current + sep + finalSoFarRef.current + interim);
+    };
+    rec.onerror = (e: unknown) => {
+      const code = (e as { error?: string }).error || 'unknown';
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        toast.error('麦克风权限被拒绝');
+      } else if (code !== 'no-speech' && code !== 'aborted') {
+        toast.error(`语音识别错误：${code}`);
+      }
+      setActive(false);
+    };
+    rec.onend = () => {
+      setActive(false);
+      recognitionRef.current = null;
+    };
+    recognitionRef.current = rec;
+    setActive(true);
+    rec.start();
+  };
+
+  if (supported === false) return null; // 浏览器不支持就不显示
+  return (
+    <button
+      type="button"
+      onClick={active ? stop : start}
+      disabled={disabled}
+      title={active ? '停止录音' : '语音输入'}
+      style={{
+        padding: '10px 12px',
+        borderRadius: 10,
+        border: `1px solid ${active ? '#f87171' : C.border}`,
+        background: active ? 'rgba(248,113,113,0.18)' : C.card,
+        color: active ? '#fca5a5' : C.muted,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        minWidth: 44,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        animation: active ? 'mic-pulse 1.2s ease-in-out infinite' : 'none',
+      }}
+    >
+      {active ? <MicOff size={18} /> : <Mic size={18} />}
+    </button>
+  );
+}
+
+/** 助手消息底部的 🔊 按钮：点击 → /api/voice/synthesize → 播放 audio。 */
+function TTSButton({ text }: { text: string }) {
+  const [loading, setLoading] = useState(false);
+  const [urlCache, setUrlCache] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const onClick = async () => {
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      return;
+    }
+    // 复用已合成的 blob URL（避免重复调 TTS）
+    if (urlCache) {
+      const a = new Audio(urlCache);
+      audioRef.current = a;
+      try {
+        await a.play();
+      } catch {
+        toast.error('浏览器拒绝自动播放');
+      }
+      return;
+    }
+    setLoading(true);
+    try {
+      const url = await voiceApi.synthesize(text.slice(0, 4000));
+      setUrlCache(url);
+      const a = new Audio(url);
+      audioRef.current = a;
+      a.addEventListener('ended', () => {
+        /* 保留 url 缓存供下次复播 */
+      });
+      await a.play().catch(() => toast.error('浏览器拒绝自动播放'));
+    } catch {
+      /* 拦截器已提示 */
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void onClick()}
+      disabled={loading || !text.trim()}
+      title="朗读这条回复"
+      style={{
+        marginTop: 8,
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 5,
+        padding: '4px 10px',
+        borderRadius: 999,
+        border: `1px solid ${C.border}`,
+        background: 'transparent',
+        color: C.muted,
+        fontSize: 11.5,
+        cursor: loading || !text.trim() ? 'not-allowed' : 'pointer',
+        opacity: loading || !text.trim() ? 0.5 : 1,
+      }}
+    >
+      {loading ? (
+        <Loader2 size={12} className="spin" style={{ animation: 'spin 1s linear infinite' }} />
+      ) : (
+        <Volume2 size={12} />
+      )}
+      {loading ? '合成中…' : '朗读'}
+    </button>
+  );
+}
+
 export function ChatPage() {
   const messages = useChatStore((s) => s.messages);
   const streamingContent = useChatStore((s) => s.streamingContent);
@@ -789,7 +803,7 @@ export function ChatPage() {
 
   const shortcuts = [
     '帮我下载 3 篇最新 LLM Agent 论文',
-    '分析我的文献库里关于 RAG 的内容',
+    '总结一下我的文献库',
     '帮我设计实验方案',
   ];
 
@@ -860,7 +874,7 @@ export function ChatPage() {
               你好，我是 {ASSISTANT_NAME}
             </h1>
             <p style={{ color: C.muted, marginBottom: 24 }}>
-              StudyMate 的科研助手。选择 Ask / Plan / Agent，直接说你想完成什么。
+              告诉我你想完成什么。
             </p>
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: '1fr' }}>
               {shortcuts.map((s) => (
@@ -910,6 +924,9 @@ export function ChatPage() {
                   ) : (
                     renderMarkdown(m.content)
                   )}
+                  {m.role === 'assistant' && m.content && m.content.trim() ? (
+                    <TTSButton text={m.content} />
+                  ) : null}
                   {m.role === 'assistant' && m.agent_events?.length ? (
                     <ToolCallBlock events={m.agent_events} />
                   ) : null}
@@ -1104,6 +1121,11 @@ export function ChatPage() {
           >
             📎
           </button>
+          <MicButton
+            disabled={streamBusy}
+            baseText={input}
+            setBaseText={setInput}
+          />
           <textarea
             ref={taRef}
             value={input}

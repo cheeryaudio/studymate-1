@@ -355,9 +355,9 @@ export function MemoryPage() {
                     </span>
                     {m.pinned && <span title="固定">📌</span>}
                     {m.vectorized ? (
-                      <span title="已向量化">● 向量</span>
+                      <span title="已索引，可被检索">● 已索引</span>
                     ) : (
-                      <span title="未向量化（Embedding 未配置或失败）" style={{ color: C.placeholder }}>○ 未向量化</span>
+                      <span title="尚未索引" style={{ color: C.placeholder }}>○ 待索引</span>
                     )}
                     <span style={{ marginLeft: 'auto', color: C.placeholder }}>
                       更新于 {fmtDate(m.updated_at)}

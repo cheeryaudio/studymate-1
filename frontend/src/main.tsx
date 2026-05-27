@@ -9,18 +9,66 @@ import { applyThemeCssVars, C } from './theme/colors';
 applyThemeCssVars();
 
 const globalCss = `
+:root {
+  /* 统一缓动函数：iOS / Apple 风格的 emphasized ease-out */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root {
   height: 100%;
   margin: 0;
-  background: ${C.bg};
   color: ${C.text};
+}
+html, body {
+  /* 主背景：在纯黑上叠一层从屏幕中央散开的极轻径向高光，避免大片纯黑显得"死" */
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, 0.045) 0%, transparent 55%),
+    radial-gradient(80% 60% at 50% 100%, rgba(255, 255, 255, 0.025) 0%, transparent 60%),
+    ${C.bg};
+  background-attachment: fixed;
 }
 body {
   margin: 0;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-feature-settings: 'cv11', 'ss01', 'ss03';
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.005em;
 }
+
+/* 骨架屏脉冲 */
+@keyframes sm-skeleton-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* TTS 按钮 loader 转 + 麦克风录音脉冲 */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.4); }
+  50% { box-shadow: 0 0 0 6px rgba(248, 113, 113, 0); }
+}
+
+/* 自定义滚动条 —— 6px 细滑块，hover 略亮 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: ${C.border};
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background 200ms var(--ease-out);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: ${C.borderStrong};
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+* { scrollbar-color: ${C.border} transparent; scrollbar-width: thin; }
 
 /* 全局按钮点击反馈：按下缩放 + 亮度变化，提示操作已触发 */
 button,
@@ -65,11 +113,15 @@ input[type="reset"]:focus-visible {
 
 /* 主导航里像按钮的链接，同样给按下反馈 */
 nav a[href] {
-  transition: transform 0.12s ease-out, filter 0.12s ease-out;
+  transition: transform 0.12s ease-out, filter 0.12s ease-out, background 200ms var(--ease-out);
 }
 nav a[href]:active {
   transform: scale(0.98);
   filter: brightness(0.92);
+}
+.sm-nav-link:hover {
+  background: rgba(255, 255, 255, 0.035) !important;
+  color: ${C.text} !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,11 +1,14 @@
 // 论文写作工作台：基于 TipTap 的多章节编辑 + Allen 引用 / 润色流。
+// 布局：左侧主编辑区（A4 纸张样式）+ 右侧功能栏。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 
 import { Citation } from './citationMark';
 import type { DockContext } from './WorkspaceChatDock';
+import { Badge } from './ui/Badge';
+import { Skeleton } from './ui/Skeleton';
 import { documentsApi } from '../api/client';
 import { toast } from '../stores/toastStore';
 import { C } from '../theme/colors';
@@ -68,6 +71,7 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
   const [activeDoc, setActiveDoc] = useState<PaperDocument | null>(null);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const uploadRef = useRef<HTMLInputElement | null>(null);
 
   const refreshList = useCallback(async () => {
@@ -80,11 +84,8 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
     (async () => {
       setLoading(true);
       try {
-        const list = await refreshList();
-        if (list.length > 0) {
-          const doc = await documentsApi.get(list[0].id);
-          setActiveDoc(doc);
-        }
+        await refreshList();
+        // 不再自动打开第一篇 —— 空状态展示「开始写作 / 编辑文档」两个入口
       } catch {
         /* 拦截器已提示 */
       } finally {
@@ -96,6 +97,7 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
   const openDoc = async (id: string) => {
     const doc = await documentsApi.get(id);
     setActiveDoc(doc);
+    setPickerOpen(false);
   };
 
   const refreshActiveDoc = useCallback(async () => {
@@ -115,14 +117,14 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
     onContextChange(buildWritingContext(workspaceId, activeDoc, refreshActiveDoc));
   }, [activeDoc, workspaceId, refreshActiveDoc, onContextChange]);
 
-  const onCreate = async (useTemplate: boolean) => {
-    const title = window.prompt('文档标题', '未命名论文')?.trim();
-    if (!title) return;
+  /** 直接创建并打开文档；不再弹 prompt，标题用默认值，用户可在头部重命名。 */
+  const createDocument = async (useTemplate: boolean, title?: string) => {
+    const finalTitle = (title ?? '').trim() || (useTemplate ? '未命名论文' : '空白文档');
     setCreating(true);
     try {
       const doc = await documentsApi.create({
         workspace_id: workspaceId,
-        title,
+        title: finalTitle,
         use_template: useTemplate,
       });
       await refreshList();
@@ -178,12 +180,55 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
     }
   };
 
+  const onExportPdf = () => {
+    if (!activeDoc) return;
+    // 用浏览器自带打印 → 另存为 PDF。print CSS 仅保留 .paper-page 与正文。
+    document.body.classList.add('printing-paper');
+    const cleanup = () => {
+      document.body.classList.remove('printing-paper');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+  };
+
   return (
     <div style={{ display: 'flex', gap: 16, height: '100%', minHeight: 0 }}>
-      {/* 左：文档列表 */}
-      <aside
+      {/* 左：主编辑区 */}
+      <div
         style={{
-          width: 220,
+          flex: 1,
+          minWidth: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+          overflow: 'hidden',
+        }}
+      >
+        {!activeDoc ? (
+          <EmptyState
+            loading={loading}
+            creating={creating}
+            hasDocs={docs.length > 0}
+            onStartWriting={() => void createDocument(false)}
+            onPickExisting={() => setPickerOpen(true)}
+          />
+        ) : (
+          <DocumentEditor
+            doc={activeDoc}
+            onDocChange={setActiveDoc}
+            onRename={onRename}
+            onDelete={() => void onDeleteDoc(activeDoc.id)}
+            onClose={() => setActiveDoc(null)}
+          />
+        )}
+      </div>
+
+      {/* 右：功能栏 */}
+      <aside
+        className="writing-sidebar"
+        style={{
+          width: 240,
           flexShrink: 0,
           display: 'flex',
           flexDirection: 'column',
@@ -191,23 +236,24 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
         }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ fontSize: 11, color: C.muted, padding: '2px 2px 4px' }}>操作</div>
           <button
             type="button"
             style={{ ...BTN_PRIMARY, width: '100%', opacity: creating ? 0.6 : 1 }}
-            onClick={() => void onCreate(true)}
+            onClick={() => void createDocument(false)}
             disabled={creating}
-            title="按 7 节模板新建（摘要 / 引言 / 相关工作 / 正文 / 总结与展望 / 致谢 / 参考文献）"
+            title="只含一节「正文」的空白文档"
           >
-            按模板新建论文
+            开始写作（新建空白）
           </button>
           <button
             type="button"
             style={{ ...BTN_GHOST, width: '100%' }}
-            onClick={() => void onCreate(false)}
+            onClick={() => void createDocument(true)}
             disabled={creating}
-            title="只含一节「正文」的空白文档"
+            title="按 7 节模板新建（摘要 / 引言 / 相关工作 / 正文 / 总结与展望 / 致谢 / 参考文献）"
           >
-            新建空白文档
+            按模板新建论文
           </button>
           <input
             type="file"
@@ -228,13 +274,28 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
           >
             导入文档
           </button>
+          <button
+            type="button"
+            style={{ ...BTN_GHOST, width: '100%', opacity: activeDoc ? 1 : 0.5 }}
+            onClick={onExportPdf}
+            disabled={!activeDoc}
+            title={activeDoc ? '通过浏览器打印对话框另存为 PDF' : '请先打开或新建一篇文档'}
+          >
+            导出 PDF
+          </button>
         </div>
+
+        <div style={{ fontSize: 11, color: C.muted, padding: '6px 2px 2px' }}>文档</div>
         <div style={{ ...CARD, padding: 8, flex: 1, minHeight: 0, overflowY: 'auto' }}>
           {loading ? (
-            <div style={{ color: C.muted, fontSize: 12, padding: 8 }}>加载中…</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 4 }}>
+              <Skeleton h={28} />
+              <Skeleton h={28} w="80%" />
+              <Skeleton h={28} w="65%" />
+            </div>
           ) : docs.length === 0 ? (
             <div style={{ color: C.muted, fontSize: 12, padding: 8 }}>
-              还没有文档，点上面新建一篇。
+              还没有文档，点上面「开始写作」。
             </div>
           ) : (
             docs.map((d) => (
@@ -267,8 +328,11 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
                 >
                   {d.title}
                 </div>
-                <div style={{ color: C.muted, fontSize: 11, marginTop: 2 }}>
-                  {d.section_count} 节 · {d.citation_count} 引用
+                <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
+                  <Badge>{d.section_count} 节</Badge>
+                  <Badge tone={d.citation_count > 0 ? 'accent' : 'neutral'}>
+                    {d.citation_count} 引用
+                  </Badge>
                 </div>
               </button>
             ))
@@ -276,22 +340,158 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
         </div>
       </aside>
 
-      {/* 右：编辑器 */}
-      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {!activeDoc ? (
-          <div style={{ ...CARD, padding: 32, textAlign: 'center', color: C.muted }}>
-            选择左侧文档开始写作，或新建一篇。
-          </div>
-        ) : (
-          <DocumentEditor
-            doc={activeDoc}
-            onDocChange={setActiveDoc}
-            onRename={onRename}
-            onDelete={() => void onDeleteDoc(activeDoc.id)}
-          />
-        )}
-      </div>
+      {pickerOpen && (
+        <DocumentPickerModal
+          docs={docs}
+          onCancel={() => setPickerOpen(false)}
+          onPick={(id) => void openDoc(id)}
+        />
+      )}
     </div>
+  );
+}
+
+function EmptyState(props: {
+  loading: boolean;
+  creating: boolean;
+  hasDocs: boolean;
+  onStartWriting: () => void;
+  onPickExisting: () => void;
+}) {
+  const { loading, creating, hasDocs, onStartWriting, onPickExisting } = props;
+  if (loading) {
+    return (
+      <div style={{ ...CARD, padding: 32, textAlign: 'center', color: C.muted, margin: 'auto' }}>
+        加载中…
+      </div>
+    );
+  }
+  return (
+    <div
+      style={{
+        flex: 1,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 20,
+        padding: 24,
+      }}
+    >
+      <BigActionCard
+        title="开始写作"
+        subtitle="创建一篇新的空白文档"
+        primary
+        disabled={creating}
+        onClick={onStartWriting}
+        icon="✎"
+      />
+      <BigActionCard
+        title="编辑文档"
+        subtitle={hasDocs ? '从已有文档中选一篇打开' : '暂无文档，先点开始写作'}
+        disabled={!hasDocs}
+        onClick={onPickExisting}
+        icon="≡"
+      />
+    </div>
+  );
+}
+
+function BigActionCard(props: {
+  title: string;
+  subtitle: string;
+  icon: string;
+  primary?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const { title, subtitle, icon, primary, disabled, onClick } = props;
+  return (
+    <button
+      type="button"
+      className="big-action-card"
+      onClick={onClick}
+      disabled={disabled}
+      style={{
+        width: 260,
+        height: 240,
+        borderRadius: 16,
+        border: `1px solid ${primary ? C.borderStrong : C.border}`,
+        background: primary ? C.card : C.panel,
+        color: C.text,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        opacity: disabled ? 0.5 : 1,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 14,
+        padding: 28,
+      }}
+    >
+      <div
+        style={{
+          fontSize: 44,
+          color: primary ? C.text : C.muted,
+          lineHeight: 1,
+          fontFamily: "'Newsreader', Georgia, serif",
+          fontWeight: 500,
+        }}
+      >
+        {icon}
+      </div>
+      <div style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.01em' }}>{title}</div>
+      <div style={{ fontSize: 12, color: C.muted, textAlign: 'center', lineHeight: 1.5 }}>
+        {subtitle}
+      </div>
+    </button>
+  );
+}
+
+function DocumentPickerModal(props: {
+  docs: DocumentSummary[];
+  onCancel: () => void;
+  onPick: (id: string) => void;
+}) {
+  const { docs, onCancel, onPick } = props;
+  return (
+    <Modal onCancel={onCancel} width={520}>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>选择要编辑的文档</div>
+      {docs.length === 0 ? (
+        <div style={{ color: C.muted, fontSize: 12, padding: 12 }}>暂无文档。</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 420, overflowY: 'auto' }}>
+          {docs.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => onPick(d.id)}
+              style={{
+                display: 'block',
+                width: '100%',
+                textAlign: 'left',
+                background: C.panel,
+                border: `1px solid ${C.border}`,
+                borderRadius: 8,
+                padding: '10px 12px',
+                color: C.text,
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              <div style={{ fontWeight: 600 }}>{d.title}</div>
+              <div style={{ color: C.muted, fontSize: 11, marginTop: 4 }}>
+                {d.section_count} 节 · {d.citation_count} 引用
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+      <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+        <button type="button" style={BTN_GHOST} onClick={onCancel}>
+          取消
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -305,7 +505,7 @@ function buildWritingContext(
       preamble:
         `[写作区上下文]\n` +
         `- 工作区 ID: ${workspaceId}\n` +
-        `- 当前没有打开任何文档。要操作文档，先让用户从左侧选一篇，或建议新建。\n`,
+        `- 当前没有打开任何文档。要操作文档，先让用户从右侧选一篇，或建议新建。\n`,
       refresh,
       label: '写作 · 未选中文档',
     };
@@ -335,28 +535,59 @@ function buildWritingContext(
   };
 }
 
+type SaveState = 'idle' | 'saving' | 'saved';
+
 function DocumentEditor(props: {
   doc: PaperDocument;
   onDocChange: (doc: PaperDocument) => void;
   onRename: () => void;
   onDelete: () => void;
+  onClose: () => void;
 }) {
-  const { doc, onDocChange, onRename, onDelete } = props;
+  const { doc, onDocChange, onRename, onDelete, onClose } = props;
+  const [activeEditor, setActiveEditor] = useState<Editor | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [, forceTick] = useState(0);
+
+  // 订阅 active editor 的选区/事务，强刷工具条按钮的 active 高亮
+  useEffect(() => {
+    if (!activeEditor) return;
+    const bump = () => forceTick((t) => t + 1);
+    activeEditor.on('selectionUpdate', bump);
+    activeEditor.on('transaction', bump);
+    return () => {
+      activeEditor.off('selectionUpdate', bump);
+      activeEditor.off('transaction', bump);
+    };
+  }, [activeEditor]);
+
+  const wordCount = useMemo(() => {
+    return doc.sections.reduce((sum, s) => sum + countChars(s.content), 0);
+  }, [doc.sections]);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minHeight: 0, height: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, height: '100%' }}>
+      {/* 文档头部操作条（打印时隐藏） */}
       <div
+        className="writing-doc-header"
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 12,
+          flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, minWidth: 0 }}>
+          <button type="button" style={BTN_GHOST} onClick={onClose} title="返回">
+            ← 返回
+          </button>
           <div
             style={{
               fontSize: 16,
-              fontWeight: 700,
+              fontWeight: 600,
+              letterSpacing: '-0.01em',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
@@ -369,23 +600,146 @@ function DocumentEditor(props: {
             重命名
           </button>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <StatusBar state={saveState} lastSavedAt={lastSavedAt} wordCount={wordCount} />
           <button type="button" style={{ ...BTN_GHOST, color: C.err }} onClick={onDelete}>
             删除文档
           </button>
         </div>
       </div>
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>
-        {doc.sections.map((s) => (
-          <SectionEditor
-            key={s.id}
-            doc={doc}
-            section={s}
-            onDocChange={onDocChange}
-          />
-        ))}
-        <ReferencesSection doc={doc} onDocChange={onDocChange} />
+
+      {/* 滚动容器 —— A4 纸张样式 + 浮动格式工具条 */}
+      <div
+        className="paper-scroll"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          padding: '12px 0 24px',
+        }}
+      >
+        <FormatToolbar editor={activeEditor} />
+        <div className="paper-page">
+          <div className="paper-page-inner">
+            <div className="paper-title">{doc.title}</div>
+            {doc.sections.map((s) => (
+              <SectionEditor
+                key={s.id}
+                doc={doc}
+                section={s}
+                onDocChange={onDocChange}
+                onFocus={(ed) => setActiveEditor(ed)}
+                onSaveStateChange={(state) => {
+                  setSaveState(state);
+                  if (state === 'saved') setLastSavedAt(Date.now());
+                }}
+              />
+            ))}
+            <ReferencesSection doc={doc} onDocChange={onDocChange} />
+          </div>
+        </div>
       </div>
+    </div>
+  );
+}
+
+function StatusBar(props: { state: SaveState; lastSavedAt: number | null; wordCount: number }) {
+  const { state, lastSavedAt, wordCount } = props;
+  // 让"几秒前"自动刷新
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => tick((n) => n + 1), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  let dotClass = 'dot idle';
+  let label = '草稿';
+  if (state === 'saving') {
+    dotClass = 'dot saving';
+    label = '保存中…';
+  } else if (state === 'saved') {
+    dotClass = 'dot saved';
+    label = lastSavedAt ? `已保存 · ${formatRelative(lastSavedAt)}` : '已保存';
+  }
+  return (
+    <div className="doc-status-bar">
+      <span>
+        <span className={dotClass} />
+        {label}
+      </span>
+      <span style={{ color: C.borderStrong }}>·</span>
+      <span>{wordCount.toLocaleString()} 字</span>
+    </div>
+  );
+}
+
+function formatRelative(ts: number): string {
+  const diff = Math.max(0, Date.now() - ts);
+  const sec = Math.floor(diff / 1000);
+  if (sec < 5) return '刚刚';
+  if (sec < 60) return `${sec} 秒前`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min} 分钟前`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr} 小时前`;
+  return new Date(ts).toLocaleString('zh-CN');
+}
+
+function countChars(content: string): number {
+  return (content || '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\[\d+\]/g, '')
+    .replace(/\s+/g, '')
+    .length;
+}
+
+function FormatToolbar(props: { editor: Editor | null }) {
+  const { editor } = props;
+  const can = editor;
+  const fire = (fn: (chain: ReturnType<Editor['chain']>) => unknown) => {
+    if (!editor) return;
+    fn(editor.chain().focus());
+  };
+  // 用 mousedown preventDefault 防止失焦
+  const guard = (e: React.MouseEvent) => e.preventDefault();
+
+  const btn = (key: string, label: string, isActive: boolean, onClick: () => void) => (
+    <button
+      key={key}
+      type="button"
+      className={isActive ? 'is-active' : ''}
+      disabled={!can}
+      onMouseDown={guard}
+      onClick={onClick}
+      title={label}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="format-toolbar paper-print-hide">
+      {btn('b', 'B', !!editor?.isActive('bold'), () => fire((c) => c.toggleBold().run()))}
+      {btn('i', 'I', !!editor?.isActive('italic'), () => fire((c) => c.toggleItalic().run()))}
+      <span className="sep" />
+      {btn('h2', 'H2', !!editor?.isActive('heading', { level: 2 }), () =>
+        fire((c) => c.toggleHeading({ level: 2 }).run()),
+      )}
+      {btn('h3', 'H3', !!editor?.isActive('heading', { level: 3 }), () =>
+        fire((c) => c.toggleHeading({ level: 3 }).run()),
+      )}
+      <span className="sep" />
+      {btn('ul', '• 列表', !!editor?.isActive('bulletList'), () =>
+        fire((c) => c.toggleBulletList().run()),
+      )}
+      {btn('ol', '1. 列表', !!editor?.isActive('orderedList'), () =>
+        fire((c) => c.toggleOrderedList().run()),
+      )}
+      <span className="sep" />
+      {btn('quote', '引用块', !!editor?.isActive('blockquote'), () =>
+        fire((c) => c.toggleBlockquote().run()),
+      )}
+      {btn('code', '代码', !!editor?.isActive('code'), () => fire((c) => c.toggleCode().run()))}
     </div>
   );
 }
@@ -400,7 +754,6 @@ function buildCitationMap(citations: DocumentCitation[]): Map<number, DocumentCi
  */
 function renderContentWithCitations(content: string, citations: DocumentCitation[]): string {
   const map = buildCitationMap(citations);
-  // 把 [N] 替换为带 data-cite 的 span，TipTap 会保留 HTML 语义
   return (content || '').replace(/\[(\d+)\]/g, (_match, num) => {
     const n = Number(num);
     const c = map.get(n);
@@ -411,10 +764,8 @@ function renderContentWithCitations(content: string, citations: DocumentCitation
 }
 
 function serializeContentFromHtml(html: string): string {
-  // 还原：把 <span class="cite-mark" ...>[N]</span> → [N]
   const parsed = html
     .replace(/<span[^>]*class="cite-mark"[^>]*>(\[\d+\])<\/span>/g, '$1')
-    // 删去残留的零宽 / 多余空白
     .replace(/&nbsp;/g, ' ');
   return parsed;
 }
@@ -423,8 +774,10 @@ function SectionEditor(props: {
   doc: PaperDocument;
   section: DocumentSection;
   onDocChange: (doc: PaperDocument) => void;
+  onFocus?: (editor: Editor) => void;
+  onSaveStateChange?: (state: SaveState) => void;
 }) {
-  const { doc, section, onDocChange } = props;
+  const { doc, section, onDocChange, onFocus, onSaveStateChange } = props;
   const lastSavedRef = useRef<string>(section.content);
   const debounceRef = useRef<number | null>(null);
   const [bubble, setBubble] = useState<BubbleState | null>(null);
@@ -445,9 +798,7 @@ function SectionEditor(props: {
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({
-        // 我们只想要常规段落与基础格式，关掉链接等高阶
-      }),
+      StarterKit.configure({}),
       Placeholder.configure({
         placeholder: ({ node }) =>
           node.type.name === 'paragraph' ? `在此撰写「${section.title || SECTION_LABEL[section.kind] || '章节'}」…` : '',
@@ -457,7 +808,7 @@ function SectionEditor(props: {
     content: renderContentWithCitations(section.content, doc.citations),
     editorProps: {
       attributes: {
-        class: 'tiptap-prose',
+        class: 'tiptap-prose paper-prose',
       },
     },
     onSelectionUpdate({ editor }) {
@@ -471,7 +822,6 @@ function SectionEditor(props: {
         setBubble(null);
         return;
       }
-      // 计算选区视口坐标
       const coord = editor.view.coordsAtPos(from);
       setBubble({
         text,
@@ -484,37 +834,41 @@ function SectionEditor(props: {
     onBlur() {
       setBubble(null);
     },
+    onFocus({ editor }) {
+      onFocus?.(editor);
+    },
     onUpdate({ editor }) {
       const html = editor.getHTML();
       const md = serializeContentFromHtml(html);
       if (md === lastSavedRef.current) return;
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      onSaveStateChange?.('saving');
       debounceRef.current = window.setTimeout(() => {
         lastSavedRef.current = md;
         void documentsApi
           .updateSection(doc.id, section.id, { content: md })
-          .then((updated) => onDocChange(updated))
+          .then((updated) => {
+            onDocChange(updated);
+            onSaveStateChange?.('saved');
+          })
           .catch(() => {
             /* 拦截器已提示 */
+            onSaveStateChange?.('idle');
           });
       }, DEBOUNCE_MS);
     },
   });
 
-  // 当 citations 变化时，刷新编辑器内容（把 [N] 重新渲染成可视标号）
   useEffect(() => {
     if (!editor) return;
     const html = renderContentWithCitations(section.content, doc.citations);
     if (editor.getHTML() !== html) {
       editor.commands.setContent(html, false);
     }
-    // 这里不更新 lastSavedRef，因为内容是同一个；renderContentWithCitations 只是视觉差。
-    // 但为防止 onUpdate 误触发持久化，先同步一次 lastSavedRef。
     lastSavedRef.current = section.content;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.citations, editor]);
 
-  // 当外部更新了同章节内容（例如润色 accept），重新 setContent
   useEffect(() => {
     if (!editor) return;
     if (section.content !== lastSavedRef.current) {
@@ -544,20 +898,17 @@ function SectionEditor(props: {
   const onPickCitation = async (cand: CitationCandidate) => {
     if (!suggestions || !editor) return;
     const updated = await documentsApi.addCitation(doc.id, cand.paper_id);
-    // 找到这篇 paper 对应的 number
     const cit = updated.citations.find((c) => c.paper_id === cand.paper_id);
     if (!cit) {
       onDocChange(updated);
       return;
     }
-    // 在选区尾插入 [N]
     const insertText = ` [${cit.number}]`;
     editor
       .chain()
       .focus()
       .insertContentAt(suggestions.to, insertText)
       .run();
-    // 持久化新内容
     const html = editor.getHTML();
     const md = serializeContentFromHtml(html);
     lastSavedRef.current = md;
@@ -604,34 +955,14 @@ function SectionEditor(props: {
   };
 
   return (
-    <section style={{ marginBottom: 18 }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          marginBottom: 6,
-        }}
-      >
-        <div style={{ fontSize: 13, fontWeight: 600, color: C.text }}>
+    <section className="paper-section">
+      <div className="paper-section-heading">
+        <div className="paper-section-title">
           {section.title || SECTION_LABEL[section.kind] || '章节'}
         </div>
-        <div style={{ fontSize: 11, color: C.muted }}>
-          {SECTION_LABEL[section.kind] || section.kind}
-        </div>
+        <div className="paper-section-kind">{SECTION_LABEL[section.kind] || section.kind}</div>
       </div>
-      <div
-        style={{
-          ...CARD,
-          padding: '10px 14px',
-          minHeight: 80,
-        }}
-        onMouseLeave={() => {
-          /* 选区悬浮气泡只通过编辑器内选区更新控制；不在 mouseleave 隐藏 */
-        }}
-      >
-        <EditorContent editor={editor} />
-      </div>
+      <EditorContent editor={editor} />
 
       {bubble && (
         <SelectionBubble
@@ -686,6 +1017,7 @@ function SelectionBubble(props: {
   return (
     <div
       role="toolbar"
+      className="writing-selection-bubble"
       onMouseDown={(e) => e.preventDefault()}
       style={{
         position: 'fixed',
@@ -865,50 +1197,40 @@ function ReferencesSection(props: {
   const refsSection = doc.sections.find((s) => s.kind === 'references');
   if (doc.citations.length === 0 && !refsSection) return null;
   return (
-    <section style={{ marginTop: 22 }}>
-      <div style={{ fontSize: 13, fontWeight: 600, color: C.text, marginBottom: 8 }}>
-        参考文献（自动维护 · 按引用顺序编号）
+    <section className="paper-section paper-references">
+      <div className="paper-section-heading">
+        <div className="paper-section-title">参考文献</div>
+        <div className="paper-section-kind">自动维护 · 按引用顺序编号</div>
       </div>
-      <div
-        style={{
-          ...CARD,
-          padding: 12,
-          fontSize: 12,
-        }}
-      >
-        {doc.citations.length === 0 ? (
-          <div style={{ color: C.muted }}>暂无引用。选中段落点"找引用"按钮即可添加。</div>
-        ) : (
-          <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.7 }}>
-            {doc.citations.map((c) => (
-              <li key={c.id} style={{ marginBottom: 4 }}>
-                <span style={{ color: C.text }}>{c.title || '(无标题)'}</span>
-                {c.authors.length > 0 ? (
-                  <span style={{ color: C.muted, marginLeft: 6 }}>· {c.authors.slice(0, 4).join('；')}</span>
-                ) : null}
-                {c.year ? (
-                  <span style={{ color: C.muted, marginLeft: 6 }}>· {c.year}</span>
-                ) : null}
-                {c.arxiv_id ? (
-                  <span style={{ color: C.muted, marginLeft: 6 }}>· arXiv:{c.arxiv_id}</span>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!window.confirm(`移除引用 [${c.number}] ?\n这不会从正文里自动删除标号 — 请手动调整。`))
-                      return;
-                    const updated = await documentsApi.removeCitation(doc.id, c.id);
-                    onDocChange(updated);
-                  }}
-                  style={{ ...BTN_GHOST, marginLeft: 8, fontSize: 10, padding: '2px 6px' }}
-                >
-                  移除
-                </button>
-              </li>
-            ))}
-          </ol>
-        )}
-      </div>
+      {doc.citations.length === 0 ? (
+        <div style={{ color: C.muted, fontSize: 12 }}>暂无引用。选中段落点"找引用"按钮即可添加。</div>
+      ) : (
+        <ol style={{ margin: 0, paddingLeft: 24, lineHeight: 1.8, fontSize: 13 }}>
+          {doc.citations.map((c) => (
+            <li key={c.id} style={{ marginBottom: 4 }}>
+              <span style={{ color: '#1a1a1a' }}>{c.title || '(无标题)'}</span>
+              {c.authors.length > 0 ? (
+                <span style={{ color: '#525252', marginLeft: 6 }}>· {c.authors.slice(0, 4).join('；')}</span>
+              ) : null}
+              {c.year ? <span style={{ color: '#525252', marginLeft: 6 }}>· {c.year}</span> : null}
+              {c.arxiv_id ? <span style={{ color: '#525252', marginLeft: 6 }}>· arXiv:{c.arxiv_id}</span> : null}
+              <button
+                type="button"
+                className="paper-print-hide"
+                onClick={async () => {
+                  if (!window.confirm(`移除引用 [${c.number}] ?\n这不会从正文里自动删除标号 — 请手动调整。`))
+                    return;
+                  const updated = await documentsApi.removeCitation(doc.id, c.id);
+                  onDocChange(updated);
+                }}
+                style={{ ...BTN_GHOST, marginLeft: 8, fontSize: 10, padding: '2px 6px' }}
+              >
+                移除
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
     </section>
   );
 }

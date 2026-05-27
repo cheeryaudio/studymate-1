@@ -498,6 +498,16 @@ export interface MultimodalSettings {
   ready: boolean;
 }
 
+export interface TtsSettings {
+  provider: string;
+  base_url: string;
+  model: string;
+  voice: string;
+  key_configured: boolean;
+  api_key_preview?: string | null;
+  ready: boolean;
+}
+
 export interface Annotation {
   id: string;
   paper_id: string;

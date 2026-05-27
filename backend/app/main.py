@@ -29,7 +29,7 @@ from qdrant_client import AsyncQdrantClient
 
 
 
-from app.api import annotations, chat, config_api, documents, experiments, media, memories, papers, research, skills, tasks, topics, translate, workspaces
+from app.api import annotations, chat, config_api, documents, experiments, media, memories, papers, research, skills, tasks, topics, translate, voice, workspaces
 from app.api.graph import router as graph_router
 
 from app.config import get_settings, llm_is_ready
@@ -226,6 +226,8 @@ app.include_router(skills.router, prefix="/api/skills", tags=["skills"])
 app.include_router(topics.router, prefix="/api/topics", tags=["topics"])
 
 app.include_router(workspaces.router, prefix="/api/workspaces", tags=["workspaces"])
+
+app.include_router(voice.router, prefix="/api/voice", tags=["voice"])
 
 app.include_router(annotations.router, prefix="/api/annotations", tags=["annotations"])
 

@@ -1279,3 +1279,55 @@ async def update_multimodal(body: MultimodalUpdateBody) -> ProviderUpdateRespons
     msg = "已关闭多模态" if prov == "none" else "多模态配置已更新"
     return ProviderUpdateResponse(message=msg)
 
+
+@router.get("/tts")
+async def get_tts() -> dict:
+    s = get_settings()
+    prov = (s.TTS_PROVIDER or "none").strip().lower()
+    return {
+        "provider": prov,
+        "base_url": s.TTS_BASE_URL or "",
+        "model": s.TTS_MODEL,
+        "voice": s.TTS_VOICE,
+        "key_configured": bool((s.TTS_API_KEY or "").strip()),
+        "api_key_preview": _mask_key(s.TTS_API_KEY),
+        "ready": prov not in ("", "none")
+                 and bool((s.TTS_API_KEY or "").strip()),
+    }
+
+
+class TtsUpdateBody(BaseModel):
+    provider: str = "openai"
+    base_url: str = ""
+    api_key: str = ""
+    model: str = ""
+    voice: str = ""
+
+
+@router.post("/tts/update", response_model=ProviderUpdateResponse)
+async def update_tts(body: TtsUpdateBody) -> ProviderUpdateResponse:
+    prov = (body.provider or "none").strip().lower() or "none"
+    if prov not in {"none", "openai", "openai_compat"}:
+        raise HTTPException(status_code=400, detail="provider 仅支持 none / openai / openai_compat")
+    updates: dict[str, str] = {"TTS_PROVIDER": prov}
+    if body.base_url:
+        updates["TTS_BASE_URL"] = body.base_url.strip()
+    if body.api_key:
+        updates["TTS_API_KEY"] = body.api_key.strip()
+    if body.model:
+        updates["TTS_MODEL"] = body.model.strip()
+    if body.voice:
+        updates["TTS_VOICE"] = body.voice.strip()
+    if prov == "none":
+        updates["TTS_API_KEY"] = ""
+    try:
+        merge_env_updates(_ENV_PATH, updates)
+        reload_settings()
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"写入 .env 失败: {e}") from e
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"配置格式无效: {e}") from e
+    clear_provider_caches()
+    msg = "已关闭 TTS" if prov == "none" else "TTS 配置已更新"
+    return ProviderUpdateResponse(message=msg)
+

@@ -1,9 +1,25 @@
 // 三栏布局：左侧导航与会话、主内容 Outlet、可收起右侧栏。
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+  MessageSquare,
+  Briefcase,
+  Library,
+  Lightbulb,
+  Network,
+  BrainCircuit,
+  Wrench,
+  Settings,
+  Plus,
+  PanelRightOpen,
+  PanelRightClose,
+  type LucideIcon,
+} from 'lucide-react';
 
 import type { Conversation } from '../types';
 import { ChatConversationRow } from './ChatConversationRow';
+import { CommandPalette } from './CommandPalette';
+import { StudyMateLogo } from './StudyMateLogo';
 import { TaskActivitySidebar } from './TaskActivitySidebar';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
@@ -31,7 +47,7 @@ export function Layout() {
   const showGlobalTaskSidebar = !location.pathname.startsWith('/settings');
 
   const [rightPanel, setRightPanel] = useState<React.ReactNode | null>(null);
-  const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(true);
 
   const ctx = useMemo(
     () =>
@@ -86,23 +102,48 @@ export function Layout() {
     })();
   };
 
-  const navItem = (to: string, label: string) => (
+  const navItem = (to: string, label: string, Icon: LucideIcon) => (
     <NavLink
       to={to}
-      style={({ isActive }) => ({
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        padding: '10px 12px',
-        borderRadius: 8,
-        textDecoration: 'none',
-        color: isActive ? C.text : C.muted,
-        background: isActive ? C.card : 'transparent',
-        borderLeft: isActive ? `3px solid ${C.accent}` : '3px solid transparent',
-        fontWeight: isActive ? 600 : 400,
-      })}
+      className="sm-nav-link"
+      style={({ isActive }) =>
+        ({
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          padding: '9px 12px',
+          borderRadius: 10,
+          textDecoration: 'none',
+          color: isActive ? C.text : C.muted,
+          background: isActive ? 'rgba(255,255,255,0.06)' : 'transparent',
+          fontWeight: isActive ? 600 : 500,
+          fontSize: 13,
+          letterSpacing: '-0.005em',
+          position: 'relative',
+          transition: 'background 200ms var(--ease-out), color 200ms var(--ease-out)',
+        }) as React.CSSProperties
+      }
     >
-      <span>{label}</span>
+      {({ isActive }) => (
+        <>
+          {isActive && (
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 8,
+                bottom: 8,
+                width: 3,
+                borderRadius: 3,
+                background: C.accent,
+              }}
+            />
+          )}
+          <Icon size={16} strokeWidth={isActive ? 2.2 : 1.8} />
+          <span>{label}</span>
+        </>
+      )}
     </NavLink>
   );
 
@@ -131,19 +172,39 @@ export function Layout() {
             minHeight: 0,
           }}
         >
-          <div style={{ padding: '16px 14px', borderBottom: `1px solid ${C.border}` }}>
-            <div style={{ fontWeight: 700, fontSize: 18, color: C.text }}>StudyMate</div>
-            <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>学术研究助手</div>
+          <div
+            style={{
+              padding: '16px 14px',
+              borderBottom: `1px solid ${C.border}`,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+            }}
+          >
+            <StudyMateLogo size={30} style={{ color: C.text, flexShrink: 0 }} title="StudyMate" />
+            <div style={{ lineHeight: 1.2, textAlign: 'left' }}>
+              <div
+                style={{
+                  fontWeight: 700,
+                  fontSize: 18,
+                  color: C.text,
+                  letterSpacing: '-0.01em',
+                }}
+              >
+                StudyMate
+              </div>
+              <div style={{ fontSize: 11.5, color: C.muted, marginTop: 3 }}>学术研究助手</div>
+            </div>
           </div>
-          <nav style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {navItem('/chat', '对话')}
-            {navItem('/research', '研究任务')}
-            {navItem('/papers', '文献库')}
-            {navItem('/topics', '研究主题')}
-            {navItem('/graph', '知识图谱')}
-            {navItem('/memory', '长期记忆')}
-            {navItem('/skills', '技能')}
-            {navItem('/settings', '设置')}
+          <nav style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {navItem('/chat', '对话', MessageSquare)}
+            {navItem('/research', '研究任务', Briefcase)}
+            {navItem('/papers', '文献库', Library)}
+            {navItem('/topics', '研究主题', Lightbulb)}
+            {navItem('/graph', '知识图谱', Network)}
+            {navItem('/memory', '长期记忆', BrainCircuit)}
+            {navItem('/skills', '技能', Wrench)}
+            {navItem('/settings', '设置', Settings)}
           </nav>
           <div
             style={{
@@ -175,9 +236,15 @@ export function Layout() {
               color: C.text,
               cursor: 'pointer',
               fontSize: 13,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              fontWeight: 500,
             }}
           >
-            + 新对话
+            <Plus size={14} strokeWidth={2.2} />
+            新对话
           </button>
           <div
             style={{
@@ -223,7 +290,7 @@ export function Layout() {
 
         <aside
           style={{
-            width: rightCollapsed ? 0 : 320,
+            width: rightCollapsed ? 0 : 280,
             flexShrink: 0,
             transition: 'width 0.2s ease',
             overflow: 'hidden',
@@ -235,65 +302,77 @@ export function Layout() {
             position: 'relative',
           }}
         >
-          {!rightCollapsed && (
-            <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minWidth: 320 }}>
-              <div
+          {/* 始终挂载内部内容：任务轮询继续在收起态运行，新任务出现时 setRightCollapsed(false) 自动展开 */}
+          <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minWidth: 280 }}>
+            <div
+              style={{
+                padding: '10px 12px',
+                borderBottom: `1px solid ${C.border}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <span style={{ fontSize: 13, fontWeight: 600, color: C.muted, letterSpacing: '-0.005em' }}>
+                侧栏
+              </span>
+              <button
+                type="button"
+                aria-label="收起侧栏"
+                title="收起"
+                onClick={() => setRightCollapsed(true)}
                 style={{
-                  padding: '10px 12px',
-                  borderBottom: `1px solid ${C.border}`,
-                  display: 'flex',
+                  border: 'none',
+                  background: 'transparent',
+                  color: C.muted,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
+                  padding: 4,
+                  borderRadius: 6,
                 }}
               >
-                <span style={{ fontSize: 13, fontWeight: 600, color: C.muted }}>侧栏</span>
-                <button
-                  type="button"
-                  aria-label="收起侧栏"
-                  onClick={() => setRightCollapsed(true)}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: C.muted,
-                    cursor: 'pointer',
-                    fontSize: 12,
-                  }}
-                >
-                  收起
-                </button>
-              </div>
-              <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
-                {showGlobalTaskSidebar ? <TaskActivitySidebar /> : null}
-                {rightPanel}
-              </div>
+                <PanelRightClose size={16} />
+              </button>
             </div>
-          )}
+            <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
+              {showGlobalTaskSidebar ? <TaskActivitySidebar /> : null}
+              {rightPanel}
+            </div>
+          </div>
         </aside>
 
         {rightCollapsed && (
           <button
             type="button"
             aria-label="展开侧栏"
+            title="展开侧栏"
             onClick={() => setRightCollapsed(false)}
             style={{
               position: 'fixed',
               right: 0,
               top: 96,
               zIndex: 20,
-              width: 44,
-              height: 44,
-              borderTopLeftRadius: 8,
-              borderBottomLeftRadius: 8,
+              width: 38,
+              height: 38,
+              borderTopLeftRadius: 10,
+              borderBottomLeftRadius: 10,
               border: `1px solid ${C.border}`,
               borderRight: 'none',
-              background: C.panel,
+              background: 'rgba(20, 20, 20, 0.7)',
+              backdropFilter: 'blur(12px)',
+              WebkitBackdropFilter: 'blur(12px)',
               color: C.muted,
               cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
           >
-            展开
+            <PanelRightOpen size={16} />
           </button>
         )}
+        <CommandPalette />
       </div>
     </LayoutShellContext.Provider>
   );

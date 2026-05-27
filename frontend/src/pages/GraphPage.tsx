@@ -268,7 +268,6 @@ export function GraphPage() {
           color: C.muted,
         }}
       >
-        <span>图谱用于浏览已向量化文献的结构；抽取与更新请优先在对话中发起。</span>
         <button
           type="button"
           style={chatShortcutBtn()}
@@ -277,7 +276,7 @@ export function GraphPage() {
             navigate('/chat');
           }}
         >
-          对话：全库抽图谱
+          抽取全库图谱
         </button>
         {selectedPaperId ? (
           <button
@@ -361,12 +360,12 @@ export function GraphPage() {
           </span>
           <button
             type="button"
-            title="向量化后 scheduler 会自动抽图谱；仅当需要强制重建时使用"
+            title="强制重建图谱"
             onClick={() => void handleExtract()}
             style={extractBtnSecondary}
             disabled={extracting}
           >
-            {extracting ? '提交中...' : '高级：手动重建'}
+            {extracting ? '提交中...' : '重建图谱'}
           </button>
         </div>
       </div>
@@ -376,7 +375,7 @@ export function GraphPage() {
           {isLoading ? (
             <div style={emptyStyle}>图谱加载中...</div>
           ) : !filteredData || filteredData.nodes.length === 0 ? (
-            <div style={emptyStyle}>暂无图谱数据；向量化后自动抽取，或在上方用对话发起</div>
+            <div style={emptyStyle}>暂无图谱数据</div>
           ) : (
             <KnowledgeGraph
               nodes={filteredData.nodes}

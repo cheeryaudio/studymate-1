@@ -8,6 +8,7 @@ import { ProviderEditCard } from '../components/ProviderEditCard';
 import { ReadinessPanel } from '../components/ReadinessPanel';
 import { RagSettingsCard } from '../components/RagSettingsCard';
 import { MultimodalSettingsCard } from '../components/MultimodalSettingsCard';
+import { VoiceSettingsCard } from '../components/VoiceSettingsCard';
 import { TranslationSettingsCard } from '../components/TranslationSettingsCard';
 import { useLayoutShell } from '../components/Layout';
 import { toast } from '../stores/toastStore';
@@ -499,6 +500,8 @@ export function SettingsPage() {
           <TranslationSettingsCard />
 
           <MultimodalSettingsCard />
+
+          <VoiceSettingsCard />
 
         </div>
 

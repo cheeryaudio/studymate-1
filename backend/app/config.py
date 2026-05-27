@@ -93,6 +93,23 @@ class Settings(BaseSettings):
         default="gpt-4o-mini",
         description="图像分析（vision）模型 ID；可与主 LLM 不同",
     )
+
+    # TTS（文本转语音）：助手消息底部 🔊 播放按钮 → /api/voice/synthesize
+    # 兼容 OpenAI audio.speech 接口（tts-1 / gpt-4o-mini-tts / 自有 mimo-v2-tts 等）
+    TTS_PROVIDER: str = Field(
+        default="none",
+        description="TTS 供应商：none=未配置；openai=OpenAI；openai_compat=OpenAI 兼容自有网关",
+    )
+    TTS_BASE_URL: Optional[str] = None
+    TTS_API_KEY: Optional[str] = None
+    TTS_MODEL: str = Field(
+        default="tts-1",
+        description="TTS 模型 ID（OpenAI 兼容）",
+    )
+    TTS_VOICE: str = Field(
+        default="alloy",
+        description="发音人名称（OpenAI 兼容声学风格，如 alloy/echo/fable/nova/shimmer）",
+    )
     RAG_USE_RERANK: bool = Field(
         default=True,
         description="RAG 检索是否调用 Rerank 重排；关闭则仅用向量相似度排序，可节省算力",
@@ -188,8 +205,11 @@ class Settings(BaseSettings):
         description="对话检索时，下载入库前用 LLM 评估每篇候选与用户原始请求的相关性，剔除明显跑题的结果",
     )
     CHAT_SEARCH_RELEVANCE_THRESHOLD: float = Field(
-        default=0.4,
-        description="相关性评分阈值（0-1），低于该值的候选不会进入下载候选列表",
+        default=0.55,
+        description=(
+            "相关性评分阈值（0-1），低于该值的候选不会进入下载候选列表。"
+            "0.4 太宽容，常把 arXiv NLP/CV 论文漏进来；0.55 严格剔除仅共享关键词的边缘项"
+        ),
     )
 
     NOTIFY_DISCORD_WEBHOOK_URL: str = Field(

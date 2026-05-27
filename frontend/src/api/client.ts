@@ -44,6 +44,7 @@ import type {
   MediaAssetSummary,
   MultimodalSettings,
   MultimodalStatus,
+  TtsSettings,
   ExperimentPlan,
   ExperimentPlanField,
 } from '../types';
@@ -1435,5 +1436,37 @@ export const multimodalConfigApi = {
       payload,
     );
     return data;
+  },
+};
+
+export const ttsConfigApi = {
+  async get(): Promise<TtsSettings> {
+    const { data } = await axiosInstance.get<TtsSettings>('/api/config/tts');
+    return data;
+  },
+  async update(payload: {
+    provider: string;
+    base_url?: string;
+    api_key?: string;
+    model?: string;
+    voice?: string;
+  }): Promise<{ success: boolean; message: string }> {
+    const { data } = await axiosInstance.post<{ success: boolean; message: string }>(
+      '/api/config/tts/update',
+      payload,
+    );
+    return data;
+  },
+};
+
+export const voiceApi = {
+  /** TTS：把文字合成成音频，返回可直接 <audio src> 的 blob URL（mp3 / wav）。 */
+  async synthesize(text: string, opts?: { voice?: string; format?: 'mp3' | 'wav' }): Promise<string> {
+    const resp = await axiosInstance.post<Blob>(
+      '/api/voice/synthesize',
+      { text, voice: opts?.voice, format: opts?.format ?? 'mp3' },
+      { responseType: 'blob' },
+    );
+    return URL.createObjectURL(resp.data);
   },
 };

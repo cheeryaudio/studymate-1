@@ -15,6 +15,8 @@ import type { Paper, PaperStatus } from '../types';
 import { librarySearchChatPrompt, paperChatPrompt } from '../utils/paperChatPrompts';
 
 import { C } from '../theme/colors';
+import { Badge, type BadgeTone } from '../components/ui/Badge';
+import { Skeleton } from '../components/ui/Skeleton';
 
 type BusyKey = 'download' | 'analyze' | 'vectorize' | 'preprocess';
 
@@ -25,12 +27,26 @@ const STATUS_TABS: { key: PaperStatus | 'all'; label: string }[] = [
   { key: 'rejected', label: '已拒绝' },
 ];
 
-function statusColor(st: PaperStatus): string {
-  if (st === 'vectorized') return C.ok;
-  if (st === 'pending_review') return C.warn;
-  if (st === 'rejected') return C.err;
-  if (st === 'analyzing' || st === 'downloading') return C.accent;
-  return C.muted;
+function statusTone(st: PaperStatus): BadgeTone {
+  if (st === 'vectorized') return 'success';
+  if (st === 'pending_review') return 'warn';
+  if (st === 'rejected') return 'error';
+  if (st === 'analyzing' || st === 'downloading') return 'info';
+  return 'neutral';
+}
+
+function statusLabel(st: PaperStatus): string {
+  const m: Record<string, string> = {
+    vectorized: '已向量化',
+    pending_review: '待确认',
+    rejected: '已拒绝',
+    analyzing: '分析中',
+    downloading: '下载中',
+    preprocessing: '预处理中',
+    embedded: '已嵌入',
+    failed: '失败',
+  };
+  return m[st] ?? st;
 }
 
 function sourceLabel(src: string): string {
@@ -114,11 +130,8 @@ export function PapersPage() {
   }, [papers, loadPaperTopicsAction]);
 
   useEffect(() => {
-    setRightPanel(
-      <div style={{ padding: 12, fontSize: 13, color: C.muted, borderTop: `1px solid ${C.border}` }}>
-        检索与分析请用「在对话中继续」；手动下载/向量化见卡片内「高级」。
-      </div>,
-    );
+    // 之前右侧栏挂了一条"检索/向量化用法说明"，属于教程性技术描述，已移除。
+    setRightPanel(null);
     return () => setRightPanel(null);
   }, [setRightPanel]);
 
@@ -366,7 +379,36 @@ export function PapersPage() {
 
       <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
         {isLoading && papers.length === 0 ? (
-          <div style={{ color: C.muted }}>加载中…</div>
+          <div
+            style={{
+              display: 'grid',
+              gap: 14,
+              gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+            }}
+          >
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                style={{
+                  padding: 16,
+                  border: `1px solid ${C.border}`,
+                  borderRadius: 10,
+                  background: C.card,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <Skeleton h={16} w="68%" />
+                <Skeleton h={12} />
+                <Skeleton h={12} w="86%" />
+                <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                  <Skeleton h={20} w={56} r={999} />
+                  <Skeleton h={20} w={44} r={999} />
+                </div>
+              </div>
+            ))}
+          </div>
         ) : filtered.length === 0 ? (
           <div style={{ color: C.placeholder, padding: 32, textAlign: 'center' }}>暂无文献</div>
         ) : (
@@ -468,34 +510,13 @@ export function PapersPage() {
                   {(p.authors || []).slice(0, 3).join(' · ')}
                   {(p.authors || []).length > 3 ? ' …' : ''}
                 </div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      padding: '2px 8px',
-                      borderRadius: 6,
-                      background: C.card,
-                      color: C.muted,
-                    }}
-                  >
-                    {sourceLabel(p.source)}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      padding: '2px 8px',
-                      borderRadius: 6,
-                      background: C.card,
-                      color: statusColor(p.status),
-                      border: `1px solid ${C.border}`,
-                    }}
-                  >
-                    {p.status}
-                  </span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Badge>{sourceLabel(p.source)}</Badge>
+                  <Badge tone={statusTone(p.status)}>{statusLabel(p.status)}</Badge>
                   {p.relevance_score != null && (
-                    <span style={{ fontSize: 11, color: C.muted }}>
+                    <Badge tone="accent" title="相关性评分">
                       相关性 {p.relevance_score.toFixed(2)}
-                    </span>
+                    </Badge>
                   )}
                 </div>
                 <button
@@ -800,7 +821,7 @@ function ImportPapersModal({
           <div>
             <h2 style={{ margin: 0, fontSize: 18 }}>导入已有文献</h2>
             <p style={{ margin: '6px 0 0', color: C.muted, fontSize: 13 }}>
-              拖入 PDF 后会自动预处理并向量化，完成后状态为「已向量化」，对话即可 RAG 检索。
+              把 PDF 拖进来即可，处理完会自动出现在文献库里。
             </p>
           </div>
           <button type="button" onClick={onClose} style={textActBtn(false, C.muted)}>

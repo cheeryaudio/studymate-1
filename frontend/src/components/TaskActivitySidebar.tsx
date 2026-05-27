@@ -2,11 +2,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { RefreshCcw, X as XIcon } from 'lucide-react';
+
 import { tasksApi } from '../api/client';
 import { usePapersStore } from '../stores/papersStore';
 import { toast } from '../stores/toastStore';
 import type { Paper, Task } from '../types';
 import { C } from '../theme/colors';
+import { useLayoutShell } from './Layout';
+import { Badge, type BadgeTone } from './ui/Badge';
+import { Skeleton } from './ui/Skeleton';
 
 const TASK_TYPE_LABEL: Record<Task['task_type'], string> = {
   search: '外网检索',
@@ -99,12 +104,37 @@ export function TaskActivitySidebar() {
   const loadPending = usePapersStore((s) => s.loadPendingPapers);
   const updatePaperStatus = usePapersStore((s) => s.updatePaperStatus);
 
+  // 自动展开：检测到新任务 ID（之前没见过的）→ 弹出右栏
+  const { setRightCollapsed } = useLayoutShell();
+  // 用 null 标记"首次拉取尚未完成"。首次拉到的快照不触发展开（避免页面刷新就弹）
+  const seenTaskIdsRef = useRef<Set<string> | null>(null);
+  const seenPendingPaperIdsRef = useRef<Set<string> | null>(null);
+  // 挂载后 2.5s 内不触发自动展开 —— 让 store 初始 fetch 完成、避免"页面一加载就弹"
+  const armedRef = useRef(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      armedRef.current = true;
+    }, 2500);
+    return () => window.clearTimeout(id);
+  }, []);
+
   useEffect(() => {
     let alive = true;
     const tick = async () => {
       try {
         const t = await tasksApi.getTasks({ limit: 12 });
-        if (alive) setTasks(t.filter((task) => !deletingTaskIdsRef.current.has(task.id)));
+        if (alive) {
+          const incoming = t.filter((task) => !deletingTaskIdsRef.current.has(task.id));
+          setTasks(incoming);
+          const ids = incoming.map((task) => task.id);
+          if (seenTaskIdsRef.current === null) {
+            seenTaskIdsRef.current = new Set(ids);
+          } else if (armedRef.current) {
+            const fresh = ids.filter((id) => !seenTaskIdsRef.current!.has(id));
+            if (fresh.length > 0) setRightCollapsed(false);
+          }
+          ids.forEach((id) => seenTaskIdsRef.current!.add(id));
+        }
       } catch {
         if (alive) setTasks([]);
       }
@@ -120,7 +150,19 @@ export function TaskActivitySidebar() {
       alive = false;
       window.clearInterval(id);
     };
-  }, [loadPending]);
+  }, [loadPending, setRightCollapsed]);
+
+  // pendingPapers 是 store 状态：新待定文献到来时也展开（用户需要在右栏点确认/拒绝）
+  useEffect(() => {
+    const ids = pendingPapers.map((p) => p.id);
+    if (seenPendingPaperIdsRef.current === null) {
+      seenPendingPaperIdsRef.current = new Set(ids);
+    } else if (armedRef.current) {
+      const fresh = ids.filter((id) => !seenPendingPaperIdsRef.current!.has(id));
+      if (fresh.length > 0) setRightCollapsed(false);
+    }
+    ids.forEach((id) => seenPendingPaperIdsRef.current!.add(id));
+  }, [pendingPapers, setRightCollapsed]);
 
   const deleteTask = async (taskId: string) => {
     deletingTaskIdsRef.current.add(taskId);
@@ -153,15 +195,15 @@ export function TaskActivitySidebar() {
   const taskStatusLabel = (st: Task['status']) => {
     if (st === 'pending') return '等待中';
     if (st === 'running') return '运行中';
-    if (st === 'success') return '成功';
+    if (st === 'success') return '完成';
     return '失败';
   };
 
-  const statusColor = (st: Task['status']) => {
-    if (st === 'success') return C.ok;
-    if (st === 'failed') return C.err;
-    if (st === 'running') return C.accent;
-    return C.muted;
+  const taskStatusTone = (st: Task['status']): BadgeTone => {
+    if (st === 'success') return 'success';
+    if (st === 'failed') return 'error';
+    if (st === 'running') return 'info';
+    return 'warn';
   };
 
   return (
@@ -178,7 +220,14 @@ export function TaskActivitySidebar() {
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {tasks.length === 0 ? (
-            <div style={{ fontSize: 13, color: C.placeholder }}>暂无任务</div>
+            seenTaskIdsRef.current === null ? (
+              <>
+                <Skeleton h={56} />
+                <Skeleton h={56} w="92%" />
+              </>
+            ) : (
+              <div style={{ fontSize: 13, color: C.placeholder }}>暂无任务</div>
+            )
           ) : (
             tasks.map((t) => {
               const errorMessage = taskErrorMessage(t);
@@ -208,9 +257,7 @@ export function TaskActivitySidebar() {
                         </Link>
                       ) : null}
                     </div>
-                    <span style={{ color: statusColor(t.status), whiteSpace: 'nowrap' }}>
-                      {taskStatusLabel(t.status)}
-                    </span>
+                    <Badge tone={taskStatusTone(t.status)}>{taskStatusLabel(t.status)}</Badge>
                     {t.status === 'failed' ? (
                       <button
                         type="button"
@@ -219,12 +266,14 @@ export function TaskActivitySidebar() {
                         disabled={retryingTaskIds.has(t.id)}
                         style={{
                           ...btnIcon,
-                          fontSize: 12,
                           opacity: retryingTaskIds.has(t.id) ? 0.5 : 1,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
                         }}
                         onClick={() => void retryTask(t.id)}
                       >
-                        ↻
+                        <RefreshCcw size={12} />
                       </button>
                     ) : null}
                     <button
@@ -236,10 +285,13 @@ export function TaskActivitySidebar() {
                         ...btnIcon,
                         opacity: deletingTaskIds.has(t.id) ? 0.5 : 1,
                         cursor: deletingTaskIds.has(t.id) ? 'not-allowed' : 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                       }}
                       onClick={() => void deleteTask(t.id)}
                     >
-                      ×
+                      <XIcon size={12} />
                     </button>
                   </div>
                   {dl ? (
@@ -286,6 +338,36 @@ export function TaskActivitySidebar() {
                   {errorMessage ? (
                     <div style={{ color: C.err, marginTop: 6, lineHeight: 1.4 }}>{errorMessage}</div>
                   ) : null}
+                  {(() => {
+                    // 失败的下载任务：把文章 URL 暴露成"打开文章页"按钮 —— 给用户手动下载兜底
+                    if (t.status !== 'failed' || t.task_type !== 'download') return null;
+                    const articleUrl =
+                      (t.output_data as Record<string, unknown> | null | undefined)?.article_url;
+                    if (typeof articleUrl !== 'string' || !articleUrl) return null;
+                    return (
+                      <a
+                        href={articleUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          marginTop: 6,
+                          fontSize: 11,
+                          color: C.accent,
+                          textDecoration: 'none',
+                          padding: '3px 8px',
+                          borderRadius: 6,
+                          border: `1px solid ${C.border}`,
+                          background: C.panel,
+                        }}
+                        title="出版方拦截了自动下载，可在浏览器手动打开并保存 PDF"
+                      >
+                        打开文章页 ↗
+                      </a>
+                    );
+                  })()}
                 </div>
               );
             })
@@ -347,9 +429,7 @@ export function TaskActivitySidebar() {
         )}
       </section>
 
-      <section style={{ fontSize: 11, color: C.placeholder, lineHeight: 1.5 }}>
-        显示最近 12 条任务，每 3s 刷新。失败任务可点 ↻ 重试；详见 docs/ACCEPTANCE.md。
-      </section>
+      {/* 移除了"显示最近 12 条任务，每 3s 刷新…详见 docs/ACCEPTANCE.md" —— 内部说明，不展示。 */}
     </div>
   );
 }

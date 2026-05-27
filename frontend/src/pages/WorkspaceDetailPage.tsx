@@ -9,6 +9,7 @@ import { ExperimentDesignWorkspace } from '../components/ExperimentDesignWorkspa
 import { MultimediaWorkspace } from '../components/MultimediaWorkspace';
 import { WorkspaceChatDock, type DockContext } from '../components/WorkspaceChatDock';
 import { WritingWorkspace } from '../components/WritingWorkspace';
+import { SegmentedTabs } from '../components/ui/SegmentedTabs';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
 import { C } from '../theme/colors';
@@ -261,40 +262,17 @@ export function WorkspaceDetailPage() {
         </div>
       </header>
 
-      <nav
-        style={{
-          display: 'flex',
-          gap: 4,
-          padding: '12px 24px 0',
-          borderBottom: `1px solid ${C.border}`,
-        }}
-      >
-        {(
-          [
+      <nav style={{ padding: '14px 24px 12px', display: 'flex' }}>
+        <SegmentedTabs
+          value={tab}
+          onChange={(k) => setTab(k as TabKey)}
+          items={[
             { key: 'reading', label: '阅读' },
             { key: 'writing', label: '写作' },
             { key: 'experiment', label: '实验设计' },
             { key: 'media', label: '多媒体' },
-          ] as { key: TabKey; label: string }[]
-        ).map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setTab(t.key)}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: tab === t.key ? C.text : C.muted,
-              padding: '10px 14px',
-              fontSize: 13,
-              fontWeight: tab === t.key ? 600 : 400,
-              borderBottom: `2px solid ${tab === t.key ? C.accent : 'transparent'}`,
-              cursor: 'pointer',
-            }}
-          >
-            {t.label}
-          </button>
-        ))}
+          ]}
+        />
       </nav>
 
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: 24 }}>

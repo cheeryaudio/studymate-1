@@ -177,7 +177,7 @@ export function SkillsPage() {
         <div>
           <h1 style={{ fontSize: 20, fontWeight: 600, color: C.text, margin: '0 0 8px' }}>技能</h1>
           <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
-            Agent 起手按语义匹配 top-3 注入；编辑后点「刷新缓存」让 agent 立即认到。
+            管理 Allen 可用的预设流程。
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>

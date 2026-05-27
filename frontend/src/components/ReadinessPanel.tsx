@@ -43,7 +43,7 @@ export function ReadinessPanel() {
         <div>
           <h2 style={{ margin: 0, fontSize: 16, color: C.text }}>系统自检</h2>
           <p style={{ margin: '6px 0 0', fontSize: 12, color: C.muted, lineHeight: 1.5 }}>
-            检测数据库、Qdrant、LLM、Embedding 等；通过后再进行下载与 RAG。
+            检测各项依赖是否就绪。
           </p>
         </div>
         <button
@@ -117,9 +117,7 @@ export function ReadinessPanel() {
         </ul>
       ) : null}
 
-      <p style={{ margin: '12px 0 0', fontSize: 11, color: C.muted }}>
-        完整验收步骤见仓库根目录 <code style={{ color: C.text }}>docs/ACCEPTANCE.md</code>。
-      </p>
+      {/* 移除了"完整验收步骤见 docs/ACCEPTANCE.md"提示 —— 内部文档指引不应出现在前端。 */}
     </section>
   );
 }
