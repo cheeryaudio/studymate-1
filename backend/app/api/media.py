@@ -27,6 +27,33 @@ router = APIRouter()
 
 _ALLOWED_KIND = {"image"}
 
+# magic bytes 校验：避免 PDF/HTML/任意文件伪装 image/png 进库
+_IMAGE_MAGIC: list[tuple[bytes, str]] = [
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+    (b"RIFF", "image/webp"),  # 完整 RIFF...WEBP，需要看到 8 字节后的 "WEBP"
+    (b"BM", "image/bmp"),
+    (b"<svg", "image/svg+xml"),
+    (b"<?xml", "image/svg+xml"),  # SVG 可能以 xml decl 开头
+]
+
+_MEDIA_UPLOAD_MAX_BYTES = 10 * 1024 * 1024  # 10MB；超过让用户先压缩
+
+
+def _detect_image_mime(data: bytes) -> str | None:
+    head = data[:32]
+    for prefix, mime in _IMAGE_MAGIC:
+        if head.startswith(prefix):
+            if mime == "image/webp":
+                # RIFF....WEBP 才是 WEBP，否则 RIFF 可能是 WAV 等
+                if len(data) >= 12 and data[8:12] == b"WEBP":
+                    return mime
+                continue
+            return mime
+    return None
+
 
 class MediaVersionOut(BaseModel):
     id: str
@@ -301,16 +328,26 @@ async def generate_image(
     try:
         images = await provider.generate_image(prompt, size=body.size, n=1)
     except ProviderError as e:
-        if used_fallback:
+        msg = str(e)
+        # 上游返 HTML（nginx 404 / 反爬页面）时不把 HTML 暴露给用户：截短 + 加提示。
+        # 常见症状：mimo 不支持 /v1/images/generations 接口 → 网关 404 → HTML
+        is_html_or_404 = "<html" in msg.lower() or "404 not found" in msg.lower()
+        friendly = (
+            "当前 provider 不支持图像生成接口"
+            if is_html_or_404
+            else None
+        )
+        if used_fallback or friendly:
             raise HTTPException(
                 status_code=502,
                 detail=(
-                    "当前 LLM 看起来不支持图像生成（已自动尝试用 LLM 配置回退）。"
-                    "请在设置 → 多模态中配置专用图像生成 provider，例如 OpenAI 兼容的 gpt-image-1 / DALL-E。"
-                    f"\n（原始：{e}）"
+                    f"{friendly or '图像生成未成功'}。"
+                    "请在设置 → 多模态中配置专用图像生成 provider，例如 OpenAI 兼容的"
+                    " gpt-image-1 / DALL-E。"
+                    + (f"\n（错误片段：{msg[:120]}）" if not is_html_or_404 else "")
                 ),
             )
-        raise HTTPException(status_code=502, detail=str(e))
+        raise HTTPException(status_code=502, detail=msg[:300])
 
     img_bytes = images[0]
     version_index = await _next_version_index(session, asset.id)
@@ -432,12 +469,25 @@ async def upload_image(
     ws = await session.get(Workspace, workspace_id)
     if ws is None:
         raise HTTPException(status_code=404, detail="工作区不存在")
-    mime = file.content_type or "image/png"
-    if not mime.startswith("image/"):
+    declared_mime = file.content_type or "image/png"
+    if not declared_mime.startswith("image/"):
         raise HTTPException(status_code=400, detail="仅支持上传图像文件")
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="上传文件为空")
+    if len(data) > _MEDIA_UPLOAD_MAX_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"图片过大（{len(data)/1024/1024:.1f}MB），请压缩到 {_MEDIA_UPLOAD_MAX_BYTES/1024/1024:.0f}MB 以内",
+        )
+    # 用 magic bytes 校验真实类型，避免 PDF/HTML 伪装 image/png 进库
+    detected = _detect_image_mime(data)
+    if detected is None:
+        raise HTTPException(
+            status_code=400,
+            detail="文件内容不是有效图片（不识别 PNG / JPEG / GIF / WEBP / BMP / SVG 文件头）",
+        )
+    mime = detected  # 用真实检测结果而非客户端 content-type
     asset = MediaAsset(
         id=str(uuid.uuid4()),
         workspace_id=workspace_id,

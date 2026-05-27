@@ -22,24 +22,36 @@ _MD_IMG = re.compile(r"!\[[^\]]*\]\([^\)]+\)")
 _MD_CODE = re.compile(r"`+([^`]*)`+")
 _MD_HEAD = re.compile(r"^#{1,6}\s+", re.MULTILINE)
 _MD_BOLD_ITAL = re.compile(r"(\*{1,3}|_{1,3})([^*_]+)\1")
+_MD_HR = re.compile(r"^\s*[-*_]{3,}\s*$", re.MULTILINE)  # ---  ***  ___
+_MD_FENCE = re.compile(r"^\s*```[^\n]*\n([\s\S]*?)^\s*```\s*$", re.MULTILINE)  # ```code block```
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+# strip 后只剩这些字符（标点/空白/markdown 余烬）视为"空"
+_PUNCT_ONLY = re.compile(r"^[\s\W_]*$")
 
 
 def _clean_tts_text(raw: str) -> str:
     """剥掉 markdown 显式语法、控制字符；保留可读文本。"""
     if not raw:
         return ""
-    s = _MD_IMG.sub("", raw)
+    s = _MD_FENCE.sub(r"\1", raw)  # 代码围栏先处理
+    s = _MD_IMG.sub("", s)
     s = _MD_LINK.sub(r"\1", s)
     s = _MD_CODE.sub(r"\1", s)
     s = _MD_HEAD.sub("", s)
     s = _MD_BOLD_ITAL.sub(r"\2", s)
+    s = _MD_HR.sub("", s)
     s = _CTRL.sub("", s)
-    return s.strip()
+    s = s.strip()
+    # 剩下全是标点/分隔符视为"无朗读内容"，让上层 400 拦掉
+    if _PUNCT_ONLY.match(s):
+        return ""
+    return s
 
 
 class SynthesizeBody(BaseModel):
-    text: str = Field(..., min_length=1, max_length=4000)
+    # 上限 2000：mimo 实测 3500+ 字符就会 502 超时。前端拿到长综述要朗读时
+    # 自己分段调多次，单次请求保持稳定。
+    text: str = Field(..., min_length=1, max_length=2000)
     voice: Optional[str] = None  # 覆盖默认发音人
     format: str = Field(default="mp3", pattern=r"^(mp3|wav|opus|aac|flac|pcm)$")
 
