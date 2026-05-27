@@ -446,6 +446,76 @@ async def fix_stuck_preprocessing(
     return {"triggered": len(paper_ids), "paper_ids": paper_ids}
 
 
+@router.post("/admin/sweep-orphan-vectors")
+async def sweep_orphan_vectors(
+    session: AsyncSession = Depends(get_db),
+    dry_run: bool = Query(True, description="True 时只报告不删；False 才真删"),
+) -> dict[str, object]:
+    """清理 Qdrant 里 paper_id 已不在 papers 表的孤儿 chunks。
+    场景：早期手动绕过 hard_delete_paper 用 raw SQL 删行 → vector 没跟着清。
+    """
+    from qdrant_client import AsyncQdrantClient
+    from app.config import get_settings
+    from app.rag.collection_names import current_chunks_collection
+    from app.rag.vector_store import VectorStore
+
+    db_ids = set(
+        row[0] for row in (await session.execute(select(Paper.id))).all()
+    )
+
+    client = AsyncQdrantClient(url=get_settings().QDRANT_URL)
+    try:
+        cols = await client.get_collections()
+        chunk_collections = [c.name for c in cols.collections if "chunks" in c.name]
+
+        report: dict[str, object] = {"dry_run": dry_run, "collections": []}
+        total_deleted = 0
+        for coll in chunk_collections:
+            info = await client.get_collection(coll)
+            qdrant_ids: set[str] = set()
+            offset = None
+            while True:
+                points, offset = await client.scroll(
+                    collection_name=coll,
+                    limit=1000,
+                    offset=offset,
+                    with_payload=True,
+                )
+                for p in points:
+                    pid = (p.payload or {}).get("paper_id")
+                    if pid:
+                        qdrant_ids.add(pid)
+                if offset is None:
+                    break
+            orphans = sorted(qdrant_ids - db_ids)
+            deleted_here = 0
+            if orphans and not dry_run:
+                store = VectorStore(collection=coll)
+                for pid in orphans:
+                    try:
+                        await store.delete_by_paper_id(pid)
+                        deleted_here += 1
+                    except Exception as e:
+                        logger.warning(
+                            "[sweep] failed to delete paper=%s coll=%s: %s",
+                            pid, coll, e,
+                        )
+                await store.close()
+            total_deleted += deleted_here
+            report["collections"].append({
+                "name": coll,
+                "points_total": info.points_count,
+                "unique_paper_ids": len(qdrant_ids),
+                "orphan_count": len(orphans),
+                "orphans": orphans[:50],
+                "deleted": deleted_here,
+            })
+        report["total_orphans_deleted"] = total_deleted
+        return report
+    finally:
+        await client.close()
+
+
 @router.delete("/{paper_id}", response_model=DeletePaperResponse)
 async def delete_paper(
     paper_id: str,
