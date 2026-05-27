@@ -103,6 +103,9 @@ class SectionUpdateBody(BaseModel):
 class SuggestCitationsBody(BaseModel):
     selection_text: str
     top_k: int = Field(default=5, ge=1, le=15)
+    # rerank 分数阈值；低于此分的候选视为不相关，直接不返回。
+    # 0.01 是经验值：rerank 分数典型 0.7+ 是强相关，0.05- 几乎是噪音。
+    min_score: float = Field(default=0.01, ge=0.0, le=1.0)
 
 
 class CitationCandidate(BaseModel):
@@ -635,10 +638,15 @@ async def suggest_citations(
     )
     ws_paper_ids: set[str] = {row[0] for row in rs_ws.all()}
 
-    chunks = await Retriever().retrieve(text, top_k=body.top_k)
+    # 多召回（top_k * 3）+ 阈值过滤；rerank 分 < min_score 视为无关不返回。
+    # 不加阈值的话用户会看到一堆 0.0002 这种 trash candidate，体验很差。
+    chunks = await Retriever().retrieve(text, top_k=max(body.top_k * 3, body.top_k))
     seen: set[str] = set()
     cands: list[CitationCandidate] = []
     for c in chunks:
+        score = float(c.get("score") or 0.0)
+        if score < body.min_score:
+            continue
         pid = str(c.get("paper_id") or "")
         if not pid or pid in seen:
             continue
@@ -650,7 +658,7 @@ async def suggest_citations(
         cands.append(
             CitationCandidate(
                 paper_id=pid,
-                score=float(c.get("score") or 0.0),
+                score=score,
                 title=paper.title or "",
                 authors=_parse_authors(paper.authors),
                 year=year,
@@ -662,7 +670,7 @@ async def suggest_citations(
         )
     # 工作区论文置前
     cands.sort(key=lambda x: (not x.in_workspace, -x.score))
-    return SuggestCitationsResponse(candidates=cands)
+    return SuggestCitationsResponse(candidates=cands[: body.top_k])
 
 
 @router.post("/{doc_id}/citations", response_model=DocumentOut, status_code=201)
