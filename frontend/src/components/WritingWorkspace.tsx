@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
+import 'katex/dist/katex.min.css';
+import { MathInline, MathBlock } from './mathNode';
 
 import { Citation } from './citationMark';
 import type { DockContext } from './WorkspaceChatDock';
@@ -740,6 +742,23 @@ function FormatToolbar(props: { editor: Editor | null }) {
         fire((c) => c.toggleBlockquote().run()),
       )}
       {btn('code', '代码', !!editor?.isActive('code'), () => fire((c) => c.toggleCode().run()))}
+      <span className="sep" />
+      {btn('math-inline', '∑ 公式', false, () => {
+        if (!editor) return;
+        const { from, to, empty } = editor.state.selection;
+        const seed = empty ? '' : editor.state.doc.textBetween(from, to, ' ');
+        const latex = window.prompt('插入行内公式（LaTeX，例：x^2 + y^2）', seed);
+        if (latex == null || !latex.trim()) return;
+        editor.chain().focus().insertContent({ type: 'mathInline', attrs: { latex } }).run();
+      })}
+      {btn('math-block', '∑ 公式块', false, () => {
+        if (!editor) return;
+        const { from, to, empty } = editor.state.selection;
+        const seed = empty ? '' : editor.state.doc.textBetween(from, to, ' ');
+        const latex = window.prompt('插入公式块（LaTeX，例：\\sum_{i=1}^n x_i）', seed);
+        if (latex == null || !latex.trim()) return;
+        editor.chain().focus().insertContent({ type: 'mathBlock', attrs: { latex } }).run();
+      })}
     </div>
   );
 }
@@ -804,6 +823,8 @@ function SectionEditor(props: {
           node.type.name === 'paragraph' ? `在此撰写「${section.title || SECTION_LABEL[section.kind] || '章节'}」…` : '',
       }),
       Citation,
+      MathInline,
+      MathBlock,
     ],
     content: renderContentWithCitations(section.content, doc.citations),
     editorProps: {
