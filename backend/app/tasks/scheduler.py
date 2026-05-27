@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.analyze_agent import AnalyzeAgent
@@ -121,6 +121,32 @@ async def _run_pending_vectorization() -> None:
         for pid in stuck_an_ids:
             asyncio.create_task(_run_stuck_analyze_recover(pid))
 
+    # 下载完了但从来没启动 analyze（孤儿 downloaded paper）：自动接入流水线。
+    # 触发条件：status=downloaded AND updated_at < 5min前 AND 没有 analyze task。
+    # 一次最多挑 5 篇避免一轮 tick 同时压上 N 个 LLM 调用打爆 provider。
+    async with AsyncSessionLocal() as session:
+        cutoff_dl = datetime.now(timezone.utc) - timedelta(minutes=5)
+        orphan_dl_result = await session.execute(
+            select(Paper.id)
+            .where(
+                Paper.status == PaperStatus.downloaded,
+                Paper.updated_at < cutoff_dl,
+                ~exists().where(
+                    (AgentTask.related_paper_id == Paper.id)
+                    & (AgentTask.task_type == TaskType.analyze)
+                ),
+            )
+            .limit(5)
+        )
+        orphan_dl_ids = [row[0] for row in orphan_dl_result.fetchall()]
+    if orphan_dl_ids:
+        logger.info(
+            "发现 %s 篇已下载但从未分析的论文，自动启动 analyze（每 tick 最多 5 篇）",
+            len(orphan_dl_ids),
+        )
+        for pid in orphan_dl_ids:
+            asyncio.create_task(_run_orphan_downloaded_analyze(pid))
+
     await _cleanup_stale_tasks()
 
     logger.info(
@@ -234,6 +260,51 @@ async def _run_stuck_download_recover(paper_id: str) -> None:
             if paper2:
                 paper2.status = PaperStatus.rejected
                 paper2.updated_at = datetime.now(timezone.utc)
+                await db2.commit()
+
+
+async def _run_orphan_downloaded_analyze(paper_id: str) -> None:
+    """status=downloaded 且无 analyze task 的 paper：只跑 analyze（PDF 已在本地）。
+    不像 _run_stuck_download_recover，不会重新下载——避免对已成功下载的论文
+    因网络偶发问题再次失败而错判 rejected。
+    """
+    try:
+        async with AsyncSessionLocal() as db:
+            paper = await db.get(Paper, paper_id)
+            if paper is None or paper.status != PaperStatus.downloaded:
+                return
+            paper.status = PaperStatus.analyzing
+            paper.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+
+            analyze_agent = AnalyzeAgent(db)
+            ana_task = await analyze_agent.create_task(
+                "analyze",
+                {"paper_id": paper_id, "orphan_recover": True},
+                related_paper_id=paper_id,
+            )
+            await db.commit()
+            out = await analyze_agent.execute(ana_task)
+            score = float(out.get("relevance_score", 0.0))
+            p = await db.get(Paper, paper_id)
+            if p:
+                p.status = (
+                    PaperStatus.pending_review if score >= 0.6 else PaperStatus.rejected
+                )
+                p.updated_at = datetime.now(timezone.utc)
+                await db.commit()
+            logger.info(
+                "[analyze orphan] 自动分析完成 paper_id=%s score=%.2f → %s",
+                paper_id, score, p.status.value if p else "?",
+            )
+    except Exception as e:
+        logger.warning("[analyze orphan] 失败 paper_id=%s: %s", paper_id, e)
+        # 失败时回滚到 downloaded，等下一轮 tick 重试；不直接标 rejected
+        async with AsyncSessionLocal() as db2:
+            p2 = await db2.get(Paper, paper_id)
+            if p2 and p2.status == PaperStatus.analyzing:
+                p2.status = PaperStatus.downloaded
+                p2.updated_at = datetime.now(timezone.utc)
                 await db2.commit()
 
 
