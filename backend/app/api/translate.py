@@ -118,7 +118,11 @@ async def translate_selection(body: TranslateSelectionBody) -> TranslateSelectio
             target_lang=body.target_lang,
         )
     except ProviderError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
+        msg = str(e)
+        # 目标语言/源语言不被翻译服务支持是用户输入问题，应该 400
+        if any(t in msg for t in ("not valid", "is invalid", "target language", "source language")):
+            raise HTTPException(status_code=400, detail=msg) from e
+        raise HTTPException(status_code=502, detail=msg) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"翻译失败：{e}") from e
     return TranslateSelectionOut(

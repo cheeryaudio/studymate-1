@@ -85,6 +85,12 @@ class HttpJsonRerankProvider(BaseRerankProvider):
     ) -> List[Tuple[int, float]]:
         if not documents:
             return []
+        if top_n <= 0:
+            return []
+        # 空 query 时不浪费一次 HTTP 4xx，按原顺序给衰减分
+        if not (query or "").strip():
+            n0 = min(top_n, len(documents))
+            return [(i, 1.0 - i * 1e-6) for i in range(n0)]
         n = min(top_n, len(documents))
         url = f"{self._base}/rerank"
         payload = {

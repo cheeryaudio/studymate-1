@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import shutil
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.paper import Paper
+from app.database import AsyncSessionLocal
+from app.models.paper import Paper, PaperStatus
 from app.models.task import AgentTask
 from app.rag.vector_store import VectorStore
 from app.utils.file_manager import (
@@ -18,6 +20,22 @@ from app.utils.file_manager import (
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+async def mark_paper_failed(paper_id: str, reason: str) -> None:
+    """流水线失败时把 paper.status 设回 failed，避免 UI 永远卡在 preprocessing
+    且不让 scheduler 的 stuck-recover 无限重试。reason 仅用作日志。"""
+    try:
+        async with AsyncSessionLocal() as db:
+            paper = await db.get(Paper, paper_id)
+            if paper is None:
+                return
+            paper.status = PaperStatus.failed
+            paper.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+            logger.warning("[pipeline] paper=%s 标记为 failed：%s", paper_id, reason[:200])
+    except Exception as e:
+        logger.error("[pipeline] 标记 paper=%s failed 失败：%s", paper_id, e)
 
 
 async def hard_delete_paper(session: AsyncSession, paper_id: str) -> dict[str, Any]:

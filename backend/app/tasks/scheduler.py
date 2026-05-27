@@ -17,6 +17,7 @@ from app.database import AsyncSessionLocal
 from app.models.paper import Paper, PaperStatus
 from app.models.task import AgentTask, TaskStatus, TaskType
 from app.utils.logger import get_logger
+from app.utils.paper_delete import mark_paper_failed
 
 logger = get_logger("scheduler")
 
@@ -141,6 +142,8 @@ async def _run_preprocess_and_vectorize_standalone(paper_id: str) -> None:
             logger.info("[preprocess] 预处理完成 paper_id=%s", paper_id)
     except Exception as e:
         logger.error("[preprocess] 预处理失败 paper_id=%s: %s", paper_id, e)
+        # 标记 failed，避免下一次 scheduler tick 又把这个 paper 当 stuck 重启
+        await mark_paper_failed(paper_id, f"preprocess: {e}")
         return
 
     try:
@@ -154,6 +157,7 @@ async def _run_preprocess_and_vectorize_standalone(paper_id: str) -> None:
             logger.info("向量化完成 paper_id=%s", paper_id)
     except Exception as e:
         logger.error("向量化失败 paper_id=%s: %s", paper_id, e)
+        await mark_paper_failed(paper_id, f"vectorize: {e}")
         return
 
     try:

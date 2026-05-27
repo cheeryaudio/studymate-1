@@ -36,7 +36,7 @@ from app.utils.file_manager import (
     get_to_vectorize_path,
     move_all_pending_files_to_vectorize,
 )
-from app.utils.paper_delete import hard_delete_paper
+from app.utils.paper_delete import hard_delete_paper, mark_paper_failed
 from app.utils.logger import get_logger
 from app.utils.pdf_text import (
     ExtractedPaperText,
@@ -159,6 +159,7 @@ async def _run_preprocess_and_vectorize(paper_id: str) -> None:
             logger.info("[preprocess] 预处理完成 paper_id=%s", paper_id)
         except Exception as e:
             logger.error("[preprocess] 预处理失败 paper_id=%s: %s", paper_id, e)
+            await mark_paper_failed(paper_id, f"preprocess: {e}")
             return
 
     # 第二步：向量化
@@ -173,6 +174,7 @@ async def _run_preprocess_and_vectorize(paper_id: str) -> None:
             logger.info("向量化完成 paper_id=%s", paper_id)
         except Exception as e:
             logger.error("向量化失败 paper_id=%s: %s", paper_id, e)
+            await mark_paper_failed(paper_id, f"vectorize: {e}")
             return
 
     # 第三步：图谱提取（可选）
@@ -258,6 +260,13 @@ async def import_papers(
             content = await file.read()
             if not content:
                 raise HTTPException(status_code=400, detail=f"{filename} 是空文件")
+            # PDF magic bytes 校验：避免假 PDF（任意文本套 .pdf 后缀）入库后卡在
+            # preprocessing 状态。SQLite 没有 ON DELETE CASCADE 兜底，事先拒掉成本最低。
+            if not content[:5].startswith(b"%PDF-"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{filename} 不是有效的 PDF 文件（缺少 %PDF- 文件头）",
+                )
             dest.write_bytes(content)
         finally:
             await file.close()

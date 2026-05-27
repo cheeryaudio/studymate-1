@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -16,12 +17,42 @@ class Base(DeclarativeBase):
     pass
 
 
+def _set_sqlite_pragmas(dbapi_conn, _conn_record):
+    """每条 sqlite 连接建立时设置 PRAGMA：
+    - WAL 允许读写并发，避免短事务读把写阻塞掉
+    - busy_timeout 让写锁拿不到时退避等待而不是立刻 OperationalError
+    - synchronous=NORMAL 在 WAL 下安全且更快
+    - foreign_keys=ON 让外键约束生效
+    需要 fetchall() 才能让 PRAGMA journal_mode 真正落地（aiosqlite 异步游标的坑）。
+    """
+    cur = dbapi_conn.cursor()
+    try:
+        cur.execute("PRAGMA journal_mode=WAL")
+        try:
+            cur.fetchall()
+        except Exception:
+            pass
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.execute("PRAGMA busy_timeout=30000")
+        cur.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cur.close()
+
+
 def _make_engine():
     settings = get_settings()
-    return create_async_engine(
+    is_sqlite = settings.DATABASE_URL.startswith("sqlite")
+    # SQLite 高并发 quirk：默认拿不到写锁就立刻报 "database is locked"。
+    # 必须开 WAL + busy_timeout，否则 chat_stream 长事务一开就会让其它写请求 500。
+    connect_args = {"timeout": 30.0} if is_sqlite else {}
+    engine_ = create_async_engine(
         settings.DATABASE_URL,
         echo=settings.APP_ENV == "development",
+        connect_args=connect_args,
     )
+    if is_sqlite:
+        event.listen(engine_.sync_engine, "connect", _set_sqlite_pragmas)
+    return engine_
 
 
 engine = _make_engine()

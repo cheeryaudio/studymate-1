@@ -887,6 +887,18 @@ async def chat_stream(
     async def event_gen() -> AsyncGenerator[bytes, None]:
         async with AsyncSessionLocal() as session:
             try:
+                # 用户消息为空（含纯空白）时立即给引导，不要白白跑一轮 agent —— 既费 token
+                # 又会让 LLM 幻觉"看起来你发送了一个表情符号"
+                if not (body.message or "").strip() and not (body.images or []):
+                    yield _sse_bytes(
+                        {
+                            "type": "token",
+                            "content": "请输入你想问的内容，例如：『查文献库统计』『最近 5 篇论文』『总结 Self-RAG 这篇』。",
+                        }
+                    )
+                    yield _sse_bytes({"type": "done", "content": ""})
+                    return
+
                 r = await session.execute(
                     select(Conversation).where(Conversation.id == body.conversation_id)
                 )
@@ -1041,18 +1053,20 @@ async def chat_stream(
                     # 把 agent_loop 迭代放进 try/finally：
                     # 客户端中途断开导致 CancelledError 时，
                     # finally 块仍会把已累积的 token 落库，避免对话"凭空消失"。
+                    # 注意：finalize_partial 内部用一个新的独立 session，避免污染主 session
+                    # 在 cancel 路径下让 connection 没法归还到 pool（GC 强制回收警告）。
                     async def _finalize_partial() -> None:
                         try:
                             text = "".join(chunks).strip()
                             if not text:
-                                # 流被中断 / LLM 一直没产文本：综合已执行工具给一个最小回复
-                                rs = await session.execute(
-                                    select(ChatAgentEvent)
-                                    .where(ChatAgentEvent.assistant_message_id == assistant_id)
-                                    .where(ChatAgentEvent.event_type == AgentEventType.tool_result)
-                                    .order_by(ChatAgentEvent.created_at.asc())
-                                )
-                                done = list(rs.scalars().all())
+                                async with AsyncSessionLocal() as sf:
+                                    rs = await sf.execute(
+                                        select(ChatAgentEvent)
+                                        .where(ChatAgentEvent.assistant_message_id == assistant_id)
+                                        .where(ChatAgentEvent.event_type == AgentEventType.tool_result)
+                                        .order_by(ChatAgentEvent.created_at.asc())
+                                    )
+                                    done = list(rs.scalars().all())
                                 if done:
                                     lines = [
                                         f"- {e.title}：{(e.status if hasattr(e,'status') else 'success')}"
@@ -1065,9 +1079,15 @@ async def chat_stream(
                                     )
                                 else:
                                     text = "（未生成回复内容；可重试或换个表述）"
-                            asst.content = text
-                            conv.updated_at = datetime.now(timezone.utc)
-                            await session.commit()
+                            # 用独立 session 落库，原 session 在 cancel 路径下可能已不可用
+                            async with AsyncSessionLocal() as sf:
+                                msg = await sf.get(Message, assistant_id)
+                                if msg is not None:
+                                    msg.content = text
+                                cv = await sf.get(Conversation, body.conversation_id)
+                                if cv is not None:
+                                    cv.updated_at = datetime.now(timezone.utc)
+                                await sf.commit()
                         except Exception as fe:
                             logger.warning("[chat_stream] partial save failed: %s", fe)
 
@@ -1131,8 +1151,14 @@ async def chat_stream(
                       return
                     finally:
                         # 兜底：正常完成路径已 commit；这里只对断流/异常路径生效。
+                        # asyncio.shield 避免 CancelledError 在 finalize 的 await 处再次中断，
+                        # 否则 SQLAlchemy connection 拿不回 pool（GC 警告 + 连接泄漏）。
                         if not asst.content:
-                            await _finalize_partial()
+                            try:
+                                import asyncio as _asyncio
+                                await _asyncio.shield(_finalize_partial())
+                            except Exception as fe:
+                                logger.warning("[chat_stream] shielded finalize failed: %s", fe)
 
                 else:
                     msg = (

@@ -170,6 +170,9 @@ async def save_memory(
     )
     session.add(mem)
     await session.commit()
+    # 让所有 server_default / func.now() 列在内存中是真值；否则后面 await Qdrant 之后
+    # 第一次访问 mem.updated_at 会触发 sync lazy load，在 async 上下文里抛 MissingGreenlet
+    await session.refresh(mem)
 
     payload = {
         "memory_id": mem.id,
@@ -182,6 +185,7 @@ async def save_memory(
     if vid:
         mem.vector_id = vid
         await session.commit()
+        await session.refresh(mem)
     return mem
 
 
