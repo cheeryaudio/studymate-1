@@ -480,9 +480,17 @@ async def _create_candidate_batch(
             len(skipped_existing),
             query,
         )
+    # 先把所有 paper INSERT flush 落库，再加 candidate。否则 SQLAlchemy 的
+    # unit-of-work 可能把 candidate INSERT 排在 paper 之前 —— 开启 foreign_keys=ON
+    # 之后会立即触发 FOREIGN KEY constraint failed。
+    new_papers: list[Paper] = []
     for meta in fresh_papers:
         paper = _paper_from_search_meta(meta)
         session.add(paper)
+        new_papers.append(paper)
+    if new_papers:
+        await session.flush()
+    for paper in new_papers:
         session.add(
             ChatPaperCandidate(
                 id=str(uuid.uuid4()),

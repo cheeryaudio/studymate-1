@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -205,6 +206,14 @@ def _build_tool_observation(tool_name: str, result: "ToolResult") -> str:
     return obs
 
 
+_IMG_MD_RE = re.compile(r"!\[[^\]]*\]\([^\)]+\)")
+
+
+def _strip_image_markdown(text: str) -> str:
+    """剥掉 `![alt](url)` 形式的 markdown 图链接，留下纯文字。"""
+    return _IMG_MD_RE.sub("", text or "")
+
+
 async def _load_history(session: AsyncSession, conversation_id: str, limit: int = 10) -> list[dict[str, str]]:
     stmt = (
         select(Message)
@@ -368,23 +377,39 @@ async def run_agent_loop(
     )
 
     history = await _load_history(session, conversation_id)
+    # 本轮用户消息：如有附图，按 OpenAI vision content parts 格式包装。
+    if image_data_urls:
+        content_parts: list[dict[str, Any]] = [
+            {"type": "text", "text": user_message}
+        ]
+        for data_url in image_data_urls:
+            content_parts.append(
+                {"type": "image_url", "image_url": {"url": data_url}}
+            )
+        current_user_message: dict[str, Any] = {"role": "user", "content": content_parts}
+    else:
+        current_user_message = {"role": "user", "content": user_message}
+
+    # chat_stream 已经把"user_message + markdown 图链接"写进 DB，所以 _load_history
+    # 末条很可能就是这一轮的 user msg（含 `/static/uploads/...` markdown）。
+    # 若直接 extend(history) 再 append current_user_message，LLM 会同时看到
+    #   ① history 末尾的 markdown 图路径（让它去 fetch_url）
+    #   ② 真正的 vision content_parts
+    # 实测会导致 vision agent 误用 fetch_url 拿本地 `/static/uploads/` 路径。
+    # 检测到末条 history 的纯文字部分跟当前 user_message 匹配时，剔除该末条。
+    if history:
+        last = history[-1]
+        if last.get("role") == "user":
+            last_text = str(last.get("content") or "")
+            # 剥掉 `![image](url)` markdown 后跟当前消息开头匹配，认为是同一条
+            last_stripped = _strip_image_markdown(last_text).strip()
+            if last_stripped.startswith(user_message.strip()[:80]) or user_message.strip().startswith(last_stripped[:80]):
+                history = history[:-1]
+
     # base_messages：本轮整轮不变（system + 对话历史 + 用户当前消息）
     base_messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
     base_messages.extend(history)
-    # 本轮用户消息：如有附图，按 OpenAI vision content parts 格式包装；
-    # 历史里的图片不重新塞 base64（已通过前几轮转成文字理解过了，且很贵）。
-    if not history or history[-1].get("content") != user_message:
-        if image_data_urls:
-            content_parts: list[dict[str, Any]] = [
-                {"type": "text", "text": user_message}
-            ]
-            for data_url in image_data_urls:
-                content_parts.append(
-                    {"type": "image_url", "image_url": {"url": data_url}}
-                )
-            base_messages.append({"role": "user", "content": content_parts})
-        else:
-            base_messages.append({"role": "user", "content": user_message})
+    base_messages.append(current_user_message)
 
     # 每个 step 是一个对话回合：assistant 携 tool_calls + 对应的 tool messages 列表
     steps_log: list[dict[str, Any]] = []
