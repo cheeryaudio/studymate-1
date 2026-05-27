@@ -549,13 +549,15 @@ async def create_section(
         order_index = int(max_idx or -1) + 1
     else:
         order_index = int(body.order_index)
+    # section.content 走跟 upload 同一套 sanitize，剔除 <script>/<iframe>/on* 事件等
+    # XSS payload，避免前端某天用 dangerouslySetInnerHTML 渲染时被命中。
     s = DocumentSection(
         id=str(uuid.uuid4()),
         doc_id=doc_id,
         kind=(body.kind or "custom").strip().lower() or "custom",
         title=(body.title or "").strip(),
         order_index=order_index,
-        content=body.content or "",
+        content=_sanitize_html(body.content or "") if body.content else "",
     )
     session.add(s)
     await session.commit()
@@ -576,7 +578,7 @@ async def update_section(
     if body.title is not None:
         s.title = body.title.strip()
     if body.content is not None:
-        s.content = body.content
+        s.content = _sanitize_html(body.content)
     if body.order_index is not None:
         s.order_index = int(body.order_index)
     await session.commit()
