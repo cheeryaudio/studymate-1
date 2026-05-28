@@ -9,9 +9,9 @@ interface Props {
   title?: string;
 }
 
-// 透明 PNG 比例：1174x1118 ≈ 1.05:1。
-// 原图 1.20:1 太扁胖、0.95:1 又过窄；折中加少量垂直 padding。
-const ASPECT = 1174 / 1118;
+// 透明 PNG 1:1 正方形。
+// 原图 1.20:1，加垂直透明 padding 使 aspect=1.00（A 字母居中）。
+const ASPECT = 1;
 
 export function StudyMateLogo({ size = 24, className, style, title }: Props) {
   const h = size;
