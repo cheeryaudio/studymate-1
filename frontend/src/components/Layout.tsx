@@ -193,7 +193,7 @@ export function Layout() {
               >
                 StudyMate
               </div>
-              <div style={{ fontSize: 11.5, color: C.muted, marginTop: 3 }}>学术研究助手</div>
+              <div style={{ fontSize: 10.5, color: C.muted, marginTop: 3, letterSpacing: '0.12em', fontWeight: 600 }}>THE WAY FORWARD</div>
             </div>
           </div>
           <nav style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 2 }}>
