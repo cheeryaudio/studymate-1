@@ -21,6 +21,10 @@ export interface ChatConversationRowProps {
   deleteDisabled: boolean;
   /** 父级触发删除后置 true，行内播向左滑出动画（350ms），动画结束后父级才真删 */
   isDeleting?: boolean;
+  /** "全部已读"扫描动画的批次 key，每次触发递增，强制 row 重启 keyframe */
+  readPulseKey?: number;
+  /** 行内 pulse 动画延迟 ms；null 不触发 */
+  readPulseDelayMs?: number | null;
   onSelect: (id: string) => void;
   onRename: (c: Conversation) => void;
   onDelete: (c: Conversation) => void;
@@ -42,10 +46,18 @@ export function ChatConversationRow({
   isSelected,
   deleteDisabled,
   isDeleting = false,
+  readPulseKey: _readPulseKey = 0,
+  readPulseDelayMs = null,
   onSelect,
   onRename,
   onDelete,
 }: ChatConversationRowProps) {
+  const pulseStyle: CSSProperties | undefined =
+    readPulseDelayMs != null
+      ? {
+          animation: `sm-row-read-pulse 380ms ease-out ${readPulseDelayMs}ms both`,
+        }
+      : undefined;
   return (
     <SlideOutOnDelete
       deleting={isDeleting}
@@ -55,6 +67,7 @@ export function ChatConversationRow({
         background: isSelected ? chrome.panelActive : 'transparent',
         borderLeft: isSelected ? `3px solid ${chrome.accent}` : '3px solid transparent',
         padding: '4px 6px 6px 8px',
+        ...(pulseStyle || {}),
       }}
     >
       <button

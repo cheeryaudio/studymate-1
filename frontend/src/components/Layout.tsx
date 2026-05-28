@@ -49,6 +49,10 @@ export function Layout() {
   const [rightCollapsed, setRightCollapsed] = useState(true);
   // 删除中的 conv id，让对应行播红箭头领路 + 向左滑出动画 350ms 后才真删
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
+  // 「全部已读」触发的扫描：tick 自增每次重启动画；total = 总时长 ms
+  const [readSweepTick, setReadSweepTick] = useState(0);
+  const READ_SWEEP_MS = 1200;
+  const isReadSweeping = readSweepTick > 0;
 
   const ctx = useMemo(
     () =>
@@ -272,21 +276,77 @@ export function Layout() {
             <Plus size={14} strokeWidth={2.2} />
             新对话
           </button>
+          <button
+            type="button"
+            disabled={isReadSweeping || conversations.length === 0}
+            onClick={() => {
+              setReadSweepTick((t) => t + 1);
+              window.setTimeout(() => setReadSweepTick(0), READ_SWEEP_MS + 400);
+            }}
+            title="把侧栏所有会话标记为已读"
+            style={{
+              margin: '0 12px 10px',
+              padding: '6px 10px',
+              borderRadius: 8,
+              border: `1px solid ${C.border}`,
+              background: 'transparent',
+              color: C.muted,
+              cursor: isReadSweeping || conversations.length === 0 ? 'not-allowed' : 'pointer',
+              fontSize: 11,
+              opacity: isReadSweeping || conversations.length === 0 ? 0.5 : 1,
+            }}
+          >
+            全部已读
+          </button>
           <div
             style={{
               flex: 1,
               overflowY: 'auto',
               padding: '0 8px 12px',
               minHeight: 0,
+              position: 'relative',
             }}
           >
-            {conversations.map((c) => (
+            {isReadSweeping ? (
+              <div
+                key={`sweep-${readSweepTick}`}
+                aria-hidden
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 38,
+                  pointerEvents: 'none',
+                  zIndex: 6,
+                  display: 'flex',
+                  justifyContent: 'center',
+                  animation: `sm-sweep-up ${READ_SWEEP_MS}ms cubic-bezier(0.65, 0, 0.35, 1) forwards`,
+                  background:
+                    'linear-gradient(to top, rgba(200,0,0,0.25), rgba(200,0,0,0))',
+                }}
+              >
+                <RedArrow size={26} direction="up" durationMs={0} style={{ marginTop: -4 }} />
+              </div>
+            ) : null}
+            {conversations.map((c, idx) => (
               <ChatConversationRow
-                key={c.id}
+                // 把 sweep tick 拼进 key 让每次"全部已读"触发 row 都 remount，
+                // animation 必从头跑（CSS 同名 animation 复用时不会重启）
+                key={`${c.id}${isReadSweeping ? `:rsw-${readSweepTick}` : ''}`}
                 conversation={c}
                 isSelected={currentId === c.id}
                 deleteDisabled={currentId === c.id && isStreaming}
                 isDeleting={deletingConvId === c.id}
+                readPulseKey={isReadSweeping ? readSweepTick : 0}
+                readPulseDelayMs={
+                  isReadSweeping
+                    ? // 越靠下（index 越大 = 越老）越先 pulse；箭头从底部向上扫到顶
+                      ((conversations.length - 1 - idx) /
+                        Math.max(conversations.length, 1)) *
+                      (READ_SWEEP_MS - 200)
+                    : null
+                }
                 onSelect={(id) => {
                   void selectConversation(id);
                   if (!location.pathname.startsWith('/chat')) {

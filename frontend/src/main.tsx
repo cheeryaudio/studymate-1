@@ -62,6 +62,22 @@ body {
   animation: sm-row-slide-out 350ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
   pointer-events: none;
 }
+
+/* "全部已读"扫描：底部红箭头条向上扫过侧栏（加速→减速） */
+@keyframes sm-sweep-up {
+  0%   { transform: translateY(0);     opacity: 0; }
+  10%  { opacity: 1; }
+  90%  { opacity: 1; }
+  100% { transform: translateY(calc(-100% - 100vh)); opacity: 0; }
+}
+
+/* 单行被扫到时的"已读"闪烁：变淡再回 */
+@keyframes sm-row-read-pulse {
+  0%   { opacity: 1;    transform: translateX(0); }
+  30%  { opacity: 0.25; transform: translateX(2px); background: rgba(200,0,0,0.10); }
+  60%  { opacity: 0.7;  background: rgba(200,0,0,0.04); }
+  100% { opacity: 1;    transform: translateX(0); }
+}
 @keyframes mic-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.4); }
   50% { box-shadow: 0 0 0 6px rgba(248, 113, 113, 0); }
