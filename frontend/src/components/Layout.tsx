@@ -192,11 +192,13 @@ export function Layout() {
             <div style={{ lineHeight: 1.2, textAlign: 'left' }}>
               <div
                 style={{
-                  fontFamily: '"Space Grotesk", "Inter", system-ui, sans-serif',
-                  fontWeight: 700,
-                  fontSize: 18,
+                  fontFamily: '"Russo One", "Inter", system-ui, sans-serif',
+                  fontWeight: 400, // Russo One 只有 1 个字重，本身已粗
+                  fontSize: 19,
                   color: C.text,
-                  letterSpacing: '0.06em',
+                  letterSpacing: '0.10em',
+                  transform: 'scaleY(0.92)', // 微挤压让字形更"扁方"
+                  transformOrigin: 'left center',
                 }}
                 title="Automatic Trial Librarian Assistant System"
               >
