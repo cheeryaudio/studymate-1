@@ -9,9 +9,9 @@ interface Props {
   title?: string;
 }
 
-// 透明 PNG 比例：1174x1236 ≈ 0.95:1（高 > 宽）。
-// 原图横向 A 张腿很宽显得"扁胖"，加垂直透明 padding 后视觉重心收窄。
-const ASPECT = 1174 / 1236;
+// 透明 PNG 比例：1174x1118 ≈ 1.05:1。
+// 原图 1.20:1 太扁胖、0.95:1 又过窄；折中加少量垂直 padding。
+const ASPECT = 1174 / 1118;
 
 export function StudyMateLogo({ size = 24, className, style, title }: Props) {
   const h = size;
