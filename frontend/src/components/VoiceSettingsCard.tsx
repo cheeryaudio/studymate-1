@@ -89,7 +89,7 @@ export function VoiceSettingsCard() {
     }
     setProbing(true);
     try {
-      const url = await voiceApi.synthesize('你好，这是 StudyMate 语音合成测试。');
+      const url = await voiceApi.synthesize('你好，这是 ATLAS 语音合成测试。');
       const audio = new Audio(url);
       audio.play().catch(() => toast.error('浏览器拒绝自动播放'));
       audio.addEventListener('ended', () => URL.revokeObjectURL(url));

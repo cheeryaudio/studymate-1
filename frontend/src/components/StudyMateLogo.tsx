@@ -21,7 +21,7 @@ export function StudyMateLogo({ size = 24, className, style, title }: Props) {
       src={`${import.meta.env.BASE_URL}logo.png`}
       width={w}
       height={h}
-      alt={title || 'StudyMate'}
+      alt={title || "ATLAS"}
       className={className}
       style={{
         // 防止用户 style.color 影响 img（原 SVG 用 currentColor）

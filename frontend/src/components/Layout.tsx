@@ -181,17 +181,19 @@ export function Layout() {
               gap: 12,
             }}
           >
-            <StudyMateLogo size={30} style={{ color: C.text, flexShrink: 0 }} title="StudyMate" />
+            <StudyMateLogo size={30} style={{ color: C.text, flexShrink: 0 }} title="ATLAS" />
             <div style={{ lineHeight: 1.2, textAlign: 'left' }}>
               <div
                 style={{
+                  fontFamily: '"Space Grotesk", "Inter", system-ui, sans-serif',
                   fontWeight: 700,
                   fontSize: 18,
                   color: C.text,
-                  letterSpacing: '-0.01em',
+                  letterSpacing: '0.06em',
                 }}
+                title="Automatic Trial Librarian Assistant System"
               >
-                StudyMate
+                A T L A S
               </div>
               <div
                 style={{
