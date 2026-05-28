@@ -4,6 +4,7 @@ import ReactDOM from 'react-dom/client';
 
 import App from './App';
 import './styles/writing.css';
+import './styles/page-transition.css';
 import { applyThemeCssVars, C } from './theme/colors';
 
 applyThemeCssVars();

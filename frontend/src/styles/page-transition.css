@@ -1,0 +1,49 @@
+/* 路由切换时红箭头领路动画 —— 见 components/PageTransition.tsx */
+.page-transition-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 背景轻微暗化 + 同步淡入淡出 */
+  background: rgba(0, 0, 0, 0);
+  animation: pt-bg 650ms ease-out forwards;
+}
+
+.page-transition-arrow {
+  width: 140px;
+  height: 140px;
+  filter: drop-shadow(0 8px 24px rgba(200, 0, 0, 0.55));
+  animation: pt-arrow 650ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
+}
+
+@keyframes pt-bg {
+  0%   { background: rgba(0, 0, 0, 0); }
+  35%  { background: rgba(0, 0, 0, 0.18); }
+  100% { background: rgba(0, 0, 0, 0); }
+}
+
+@keyframes pt-arrow {
+  0% {
+    transform: translateY(60vh) scale(0.4) rotate(-6deg);
+    opacity: 0;
+  }
+  30% {
+    transform: translateY(0) scale(1.15) rotate(0deg);
+    opacity: 1;
+  }
+  55% {
+    transform: translateY(0) scale(1.0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-70vh) scale(0.6) rotate(4deg);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-transition-overlay { display: none; }
+}
