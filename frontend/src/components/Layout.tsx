@@ -193,7 +193,22 @@ export function Layout() {
               >
                 StudyMate
               </div>
-              <div style={{ fontSize: 10.5, color: C.muted, marginTop: 3, letterSpacing: '0.12em', fontWeight: 600 }}>THE WAY FORWARD</div>
+              <div
+                style={{
+                  display: 'inline-block',
+                  marginTop: 4,
+                  padding: '2px 8px',
+                  background: '#c80000',
+                  color: '#ffffff',
+                  fontSize: 10,
+                  fontWeight: 300,
+                  letterSpacing: '0.18em',
+                  borderRadius: 2,
+                  fontFamily: 'Inter, system-ui, sans-serif',
+                }}
+              >
+                THE WAY FORWARD
+              </div>
             </div>
           </div>
           <nav style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 2 }}>
