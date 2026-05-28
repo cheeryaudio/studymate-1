@@ -1,6 +1,7 @@
 // 主题管理：列表筛选 + 详情编辑 + 合并 + 查看主题下的论文。
 import { useEffect, useMemo, useState } from 'react';
 
+import { SlideOutOnDelete } from '../components/SlideOutOnDelete';
 import { TopicBadge } from '../components/TopicBadge';
 import { useLayoutShell } from '../components/Layout';
 import { useTopicStore } from '../stores/topicStore';
@@ -47,6 +48,7 @@ export function TopicsPage() {
   const mergeTopic = useTopicStore((s) => s.merge);
 
   const [creating, setCreating] = useState(false);
+  const [deletingTopicId, setDeletingTopicId] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ name: string; description: string; color: string }>({
     name: '',
     description: '',
@@ -124,7 +126,17 @@ export function TopicsPage() {
   const doDelete = () => {
     if (!selected) return;
     if (!window.confirm(`删除主题「${selected.name}」？关联论文本身不会被删，仅丢失归属。`)) return;
-    void removeTopic(selected.id);
+    const id = selected.id;
+    setDeletingTopicId(id);
+    window.setTimeout(() => {
+      void (async () => {
+        try {
+          await removeTopic(id);
+        } finally {
+          setDeletingTopicId((cur) => (cur === id ? null : cur));
+        }
+      })();
+    }, 350);
   };
 
   const doMerge = async () => {
@@ -219,14 +231,19 @@ export function TopicsPage() {
             <div style={{ color: C.placeholder }}>暂无主题。点「+ 新建主题」开始。</div>
           ) : (
             filtered.map((t) => (
-              <div
+              <SlideOutOnDelete
                 key={t.id}
+                deleting={deletingTopicId === t.id}
+                style={{
+                  marginBottom: 6,
+                }}
+              >
+              <div
                 onClick={() => void select(t.id)}
                 style={{
                   cursor: 'pointer',
                   padding: 10,
                   borderRadius: 8,
-                  marginBottom: 6,
                   border: `1px solid ${selectedId === t.id ? C.borderStrong : C.border}`,
                   background: selectedId === t.id ? C.card : 'transparent',
                   display: 'flex',
@@ -253,6 +270,7 @@ export function TopicsPage() {
                   </div>
                 )}
               </div>
+              </SlideOutOnDelete>
             ))
           )}
         </div>

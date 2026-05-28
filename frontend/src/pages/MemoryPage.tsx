@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { useLayoutShell } from '../components/Layout';
+import { SlideOutOnDelete } from '../components/SlideOutOnDelete';
 import { useMemoryStore } from '../stores/memoryStore';
 import type { MemoryKindFilter } from '../stores/memoryStore';
 import type { Memory, MemoryKind } from '../api/memoryApi';
@@ -65,6 +66,7 @@ export function MemoryPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [deletingMemoryId, setDeletingMemoryId] = useState<string | null>(null);
   const [draft, setDraft] = useState<{
     content: string;
     kind: MemoryKind;
@@ -143,7 +145,16 @@ export function MemoryPage() {
 
   const doDelete = (m: Memory) => {
     if (!window.confirm(`确定删除该条记忆？\n[${KIND_LABEL[m.kind]}] ${m.content.slice(0, 80)}`)) return;
-    void removeMemory(m.id);
+    setDeletingMemoryId(m.id);
+    window.setTimeout(() => {
+      void (async () => {
+        try {
+          await removeMemory(m.id);
+        } finally {
+          setDeletingMemoryId((cur) => (cur === m.id ? null : cur));
+        }
+      })();
+    }, 350);
   };
 
   return (
@@ -330,8 +341,9 @@ export function MemoryPage() {
             {filtered.map((m) => {
               const editing = editingId === m.id;
               return (
-                <div
+                <SlideOutOnDelete
                   key={m.id}
+                  deleting={deletingMemoryId === m.id}
                   style={{
                     border: `1px solid ${m.pinned ? C.borderStrong : C.border}`,
                     background: C.card,
@@ -445,7 +457,7 @@ export function MemoryPage() {
                       </div>
                     </>
                   )}
-                </div>
+                </SlideOutOnDelete>
               );
             })}
           </div>

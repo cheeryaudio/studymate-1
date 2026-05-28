@@ -11,14 +11,13 @@ import {
   Wrench,
   Settings,
   Plus,
-  PanelRightOpen,
-  PanelRightClose,
   type LucideIcon,
 } from 'lucide-react';
 
 import type { Conversation } from '../types';
 import { ChatConversationRow } from './ChatConversationRow';
 import { CommandPalette } from './CommandPalette';
+import { RedArrow } from './RedArrow';
 import { StudyMateLogo } from './StudyMateLogo';
 import { TaskActivitySidebar } from './TaskActivitySidebar';
 import { useChatStore } from '../stores/chatStore';
@@ -48,6 +47,8 @@ export function Layout() {
 
   const [rightPanel, setRightPanel] = useState<React.ReactNode | null>(null);
   const [rightCollapsed, setRightCollapsed] = useState(true);
+  // 删除中的 conv id，让对应行播红箭头领路 + 向左滑出动画 350ms 后才真删
+  const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
 
   const ctx = useMemo(
     () =>
@@ -92,14 +93,20 @@ export function Layout() {
 
   const onDelete = (c: Conversation) => {
     if (!window.confirm(`确定删除会话「${c.title}」？将同时删除其中的消息。`)) return;
-    void (async () => {
-      try {
-        await deleteConversation(c.id);
-        toast.success('已删除');
-      } catch {
-        toast.error('删除失败');
-      }
-    })();
+    setDeletingConvId(c.id);
+    // 等动画结束再真删。350ms 跟 .sm-row-deleting / sm-arrow-lead-left 时长一致
+    window.setTimeout(() => {
+      void (async () => {
+        try {
+          await deleteConversation(c.id);
+          toast.success('已删除');
+        } catch {
+          toast.error('删除失败');
+        } finally {
+          setDeletingConvId((cur) => (cur === c.id ? null : cur));
+        }
+      })();
+    }, 350);
   };
 
   const navItem = (to: string, label: string, Icon: LucideIcon) => (
@@ -277,6 +284,7 @@ export function Layout() {
                 conversation={c}
                 isSelected={currentId === c.id}
                 deleteDisabled={currentId === c.id && isStreaming}
+                isDeleting={deletingConvId === c.id}
                 onSelect={(id) => {
                   void selectConversation(id);
                   if (!location.pathname.startsWith('/chat')) {
@@ -349,7 +357,8 @@ export function Layout() {
                   borderRadius: 6,
                 }}
               >
-                <PanelRightClose size={16} />
+                {/* 收起：箭头指右（→ 表示侧栏向右收回去） */}
+                <RedArrow size={14} direction="right" />
               </button>
             </div>
             <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
@@ -386,7 +395,8 @@ export function Layout() {
               justifyContent: 'center',
             }}
           >
-            <PanelRightOpen size={16} />
+            {/* 展开：箭头指左（← 表示拉侧栏出来） */}
+            <RedArrow size={14} direction="left" />
           </button>
         )}
         <CommandPalette />

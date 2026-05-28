@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 
 import type { Conversation } from '../types';
 import { C } from '../theme/colors';
+import { SlideOutOnDelete } from './SlideOutOnDelete';
 
 const chrome = {
   text: C.text,
@@ -18,6 +19,8 @@ export interface ChatConversationRowProps {
   conversation: Conversation;
   isSelected: boolean;
   deleteDisabled: boolean;
+  /** 父级触发删除后置 true，行内播向左滑出动画（350ms），动画结束后父级才真删 */
+  isDeleting?: boolean;
   onSelect: (id: string) => void;
   onRename: (c: Conversation) => void;
   onDelete: (c: Conversation) => void;
@@ -38,12 +41,14 @@ export function ChatConversationRow({
   conversation: c,
   isSelected,
   deleteDisabled,
+  isDeleting = false,
   onSelect,
   onRename,
   onDelete,
 }: ChatConversationRowProps) {
   return (
-    <div
+    <SlideOutOnDelete
+      deleting={isDeleting}
       style={{
         marginBottom: 6,
         borderRadius: 8,
@@ -110,6 +115,6 @@ export function ChatConversationRow({
           删除
         </button>
       </div>
-    </div>
+    </SlideOutOnDelete>
   );
 }

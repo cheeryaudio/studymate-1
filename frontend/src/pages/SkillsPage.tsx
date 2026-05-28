@@ -1,6 +1,7 @@
 // Skill 管理：内置只读、用户可创建/编辑/删除；支持原始 SKILL.md 模式。
 import { useEffect, useMemo, useState } from 'react';
 
+import { SlideOutOnDelete } from '../components/SlideOutOnDelete';
 import { useLayoutShell } from '../components/Layout';
 import { useSkillStore } from '../stores/skillStore';
 import type { SkillSourceFilter } from '../stores/skillStore';
@@ -61,6 +62,7 @@ export function SkillsPage() {
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [deletingSkillId, setDeletingSkillId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
 
   useEffect(() => {
@@ -167,8 +169,18 @@ export function SkillsPage() {
       return;
     }
     if (!window.confirm(`删除 skill「${s.name}」（${s.skill_id}）？不可恢复。`)) return;
-    void removeSkill(s.skill_id);
-    if (openId === s.skill_id) cancel();
+    const sid = s.skill_id;
+    setDeletingSkillId(sid);
+    if (openId === sid) cancel();
+    window.setTimeout(() => {
+      void (async () => {
+        try {
+          await removeSkill(sid);
+        } finally {
+          setDeletingSkillId((cur) => (cur === sid ? null : cur));
+        }
+      })();
+    }, 350);
   };
 
   return (
@@ -251,14 +263,17 @@ export function SkillsPage() {
             <div style={{ color: C.placeholder }}>无匹配的 skill。</div>
           ) : (
             filtered.map((s) => (
-              <div
+              <SlideOutOnDelete
                 key={s.skill_id}
+                deleting={deletingSkillId === s.skill_id}
+                style={{ marginBottom: 6 }}
+              >
+              <div
                 onClick={() => openEdit(s)}
                 style={{
                   cursor: 'pointer',
                   padding: 10,
                   borderRadius: 8,
-                  marginBottom: 6,
                   border: `1px solid ${openId === s.skill_id ? C.borderStrong : C.border}`,
                   background: openId === s.skill_id ? C.card : 'transparent',
                 }}
@@ -276,6 +291,7 @@ export function SkillsPage() {
                   </div>
                 )}
               </div>
+              </SlideOutOnDelete>
             ))
           )}
         </div>

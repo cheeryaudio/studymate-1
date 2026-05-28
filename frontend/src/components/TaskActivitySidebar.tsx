@@ -10,6 +10,7 @@ import { toast } from '../stores/toastStore';
 import type { Paper, Task } from '../types';
 import { C } from '../theme/colors';
 import { useLayoutShell } from './Layout';
+import { SlideOutOnDelete } from './SlideOutOnDelete';
 import { Badge, type BadgeTone } from './ui/Badge';
 import { Skeleton } from './ui/Skeleton';
 
@@ -98,6 +99,7 @@ function taskErrorMessage(task: Task): string | null {
 export function TaskActivitySidebar() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [deletingTaskIds, setDeletingTaskIds] = useState<Set<string>>(() => new Set());
+  const [animatingDeleteIds, setAnimatingDeleteIds] = useState<Set<string>>(() => new Set());
   const [retryingTaskIds, setRetryingTaskIds] = useState<Set<string>>(() => new Set());
   const deletingTaskIdsRef = useRef<Set<string>>(new Set());
   const pendingPapers = usePapersStore((s) => s.pendingPapers);
@@ -164,16 +166,33 @@ export function TaskActivitySidebar() {
     ids.forEach((id) => seenPendingPaperIdsRef.current!.add(id));
   }, [pendingPapers, setRightCollapsed]);
 
-  const deleteTask = async (taskId: string) => {
+  const deleteTask = (taskId: string) => {
+    // 标记动画中：行内播红箭头领头 + 向左滑出 350ms
+    setAnimatingDeleteIds((prev) => {
+      const next = new Set(prev);
+      next.add(taskId);
+      return next;
+    });
+    // 同时立刻打掉按钮 disable，避免重复触发
     deletingTaskIdsRef.current.add(taskId);
     setDeletingTaskIds(new Set(deletingTaskIdsRef.current));
-    setTasks((prev) => prev.filter((task) => task.id !== taskId));
-    try {
-      await tasksApi.deleteTask(taskId);
-    } finally {
-      deletingTaskIdsRef.current.delete(taskId);
-      setDeletingTaskIds(new Set(deletingTaskIdsRef.current));
-    }
+    window.setTimeout(() => {
+      void (async () => {
+        setTasks((prev) => prev.filter((task) => task.id !== taskId));
+        try {
+          await tasksApi.deleteTask(taskId);
+        } finally {
+          deletingTaskIdsRef.current.delete(taskId);
+          setDeletingTaskIds(new Set(deletingTaskIdsRef.current));
+          setAnimatingDeleteIds((prev) => {
+            if (!prev.has(taskId)) return prev;
+            const next = new Set(prev);
+            next.delete(taskId);
+            return next;
+          });
+        }
+      })();
+    }, 350);
   };
 
   const retryTask = async (taskId: string) => {
@@ -234,8 +253,11 @@ export function TaskActivitySidebar() {
               const dl = downloadProgress(t);
               const typeLabel = TASK_TYPE_LABEL[t.task_type] ?? t.task_type;
               return (
-                <div
+                <SlideOutOnDelete
                   key={t.id}
+                  deleting={animatingDeleteIds.has(t.id)}
+                >
+                <div
                   style={{
                     padding: 10,
                     borderRadius: 8,
@@ -289,7 +311,7 @@ export function TaskActivitySidebar() {
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
-                      onClick={() => void deleteTask(t.id)}
+                      onClick={() => deleteTask(t.id)}
                     >
                       <XIcon size={12} />
                     </button>
@@ -369,6 +391,7 @@ export function TaskActivitySidebar() {
                     );
                   })()}
                 </div>
+                </SlideOutOnDelete>
               );
             })
           )}

@@ -9,6 +9,7 @@ import {
   PdfJsViewer,
   type PdfSelectionInfo,
 } from '../components/PdfJsViewer';
+import { SlideOutOnDelete } from '../components/SlideOutOnDelete';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
 import {
@@ -81,6 +82,7 @@ export function PaperReaderPage() {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [annotSaving, setAnnotSaving] = useState(false);
   const [editAnnot, setEditAnnot] = useState<Annotation | null>(null);
+  const [deletingAnnotId, setDeletingAnnotId] = useState<string | null>(null);
 
   const loadAnnotations = useCallback(async () => {
     if (!paperId) return;
@@ -162,15 +164,22 @@ export function PaperReaderPage() {
     }
   };
 
-  const deleteAnnotation = async (id: string) => {
-    try {
-      await annotationsApi.remove(id);
-      setAnnotations((prev) => prev.filter((a) => a.id !== id));
-      setEditAnnot(null);
-      toast.success('已删除标注');
-    } catch {
-      /* 拦截器已提示 */
-    }
+  const deleteAnnotation = (id: string) => {
+    setDeletingAnnotId(id);
+    setEditAnnot(null);
+    window.setTimeout(() => {
+      void (async () => {
+        try {
+          await annotationsApi.remove(id);
+          setAnnotations((prev) => prev.filter((a) => a.id !== id));
+          toast.success('已删除标注');
+        } catch {
+          /* 拦截器已提示 */
+        } finally {
+          setDeletingAnnotId((cur) => (cur === id ? null : cur));
+        }
+      })();
+    }, 350);
   };
 
   const updateAnnotation = async (id: string, patch: { color?: AnnotationColor; note?: string }) => {
@@ -462,11 +471,12 @@ export function PaperReaderPage() {
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto' }}>
                 {annotations.map((a) => (
+                  <SlideOutOnDelete key={a.id} deleting={deletingAnnotId === a.id}>
                   <button
                     type="button"
-                    key={a.id}
                     onClick={() => setEditAnnot(a)}
                     style={{
+                      width: '100%',
                       textAlign: 'left',
                       background: C.panel,
                       border: `1px solid ${C.border}`,
@@ -499,6 +509,7 @@ export function PaperReaderPage() {
                       </div>
                     ) : null}
                   </button>
+                  </SlideOutOnDelete>
                 ))}
               </div>
             )}
@@ -625,7 +636,7 @@ export function PaperReaderPage() {
         <AnnotationEditPopover
           annotation={editAnnot}
           onClose={() => setEditAnnot(null)}
-          onDelete={() => void deleteAnnotation(editAnnot.id)}
+          onDelete={() => deleteAnnotation(editAnnot.id)}
           onUpdate={(patch) => void updateAnnotation(editAnnot.id, patch)}
         />
       ) : null}

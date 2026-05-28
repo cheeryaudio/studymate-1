@@ -48,6 +48,20 @@ body {
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
+
+/* 红箭头带领删除：行内向左滑出，箭头领头 */
+@keyframes sm-row-slide-out {
+  0%   { transform: translateX(0);    opacity: 1; }
+  100% { transform: translateX(-110%); opacity: 0; }
+}
+@keyframes sm-arrow-lead-left {
+  0%   { transform: translateY(-50%) translateX(0)   rotate(270deg); opacity: 1; }
+  100% { transform: translateY(-50%) translateX(-120px) rotate(270deg); opacity: 0; }
+}
+.sm-row-deleting {
+  animation: sm-row-slide-out 350ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
+  pointer-events: none;
+}
 @keyframes mic-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.4); }
   50% { box-shadow: 0 0 0 6px rgba(248, 113, 113, 0); }

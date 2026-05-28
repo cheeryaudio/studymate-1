@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 
 import { getApiBaseUrl, mediaApi } from '../api/client';
+import { SlideOutOnDelete } from './SlideOutOnDelete';
 import { toast } from '../stores/toastStore';
 import type { DockContext } from './WorkspaceChatDock';
 import { C } from '../theme/colors';
@@ -80,6 +81,7 @@ export function MultimediaWorkspace({ workspaceId, onContextChange }: Multimedia
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [compareVersion, setCompareVersion] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const refresh = useCallback(async () => {
@@ -226,15 +228,23 @@ export function MultimediaWorkspace({ workspaceId, onContextChange }: Multimedia
   const onDeleteAsset = async () => {
     if (!activeAsset) return;
     if (!window.confirm('删除此资产以及所有版本（含磁盘文件）？此操作不可恢复。')) return;
-    try {
-      await mediaApi.remove(activeAsset.id);
-      setActiveAsset(null);
-      setSelectedVersion(null);
-      await refresh();
-      toast.success('已删除');
-    } catch {
-      /* 拦截器已提示 */
-    }
+    const id = activeAsset.id;
+    setDeletingAssetId(id);
+    window.setTimeout(() => {
+      void (async () => {
+        try {
+          await mediaApi.remove(id);
+          setActiveAsset((cur) => (cur && cur.id === id ? null : cur));
+          setSelectedVersion(null);
+          await refresh();
+          toast.success('已删除');
+        } catch {
+          /* 拦截器已提示 */
+        } finally {
+          setDeletingAssetId((cur) => (cur === id ? null : cur));
+        }
+      })();
+    }, 350);
   };
 
   if (loading) {
@@ -355,8 +365,12 @@ export function MultimediaWorkspace({ workspaceId, onContextChange }: Multimedia
               </div>
             ) : (
               assets.map((a) => (
-                <button
+                <SlideOutOnDelete
                   key={a.id}
+                  deleting={deletingAssetId === a.id}
+                  style={{ marginBottom: 4 }}
+                >
+                <button
                   type="button"
                   onClick={() => void openAsset(a.id)}
                   style={{
@@ -369,7 +383,6 @@ export function MultimediaWorkspace({ workspaceId, onContextChange }: Multimedia
                     padding: '6px 8px',
                     color: C.text,
                     fontSize: 12,
-                    marginBottom: 4,
                     cursor: 'pointer',
                   }}
                 >
@@ -388,6 +401,7 @@ export function MultimediaWorkspace({ workspaceId, onContextChange }: Multimedia
                     {a.version_count} 个版本
                   </div>
                 </button>
+                </SlideOutOnDelete>
               ))
             )}
           </div>

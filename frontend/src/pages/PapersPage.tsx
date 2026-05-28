@@ -5,8 +5,10 @@ import { useNavigate } from 'react-router-dom';
 
 import { papersApi, tasksApi } from '../api/client';
 import PdfModal from '../components/PdfModal';
+import { SlideOutOnDelete } from '../components/SlideOutOnDelete';
 import { TopicBadge } from '../components/TopicBadge';
 import { useLayoutShell } from '../components/Layout';
+import { useDeleteAnim } from '../hooks/useDeleteAnim';
 import { useChatStore } from '../stores/chatStore';
 import { usePapersStore } from '../stores/papersStore';
 import { toast } from '../stores/toastStore';
@@ -71,6 +73,9 @@ export function PapersPage() {
   const setStatusFilter = usePapersStore((s) => s.setStatusFilter);
   const updatePaperStatus = usePapersStore((s) => s.updatePaperStatus);
   const deletePaper = usePapersStore((s) => s.deletePaper);
+  const { deletingId: deletingPaperId, trigger: triggerDeletePaper } = useDeleteAnim<string>(
+    (id) => deletePaper(id),
+  );
 
   const [q, setQ] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -420,8 +425,11 @@ export function PapersPage() {
             }}
           >
             {filtered.map((p) => (
-              <article
+              <SlideOutOnDelete
                 key={p.id}
+                deleting={deletingPaperId === p.id}
+              >
+              <article
                 style={{
                   background: C.panel,
                   border: `1px solid ${C.border}`,
@@ -477,7 +485,7 @@ export function PapersPage() {
                   <button
                     type="button"
                     title="删除（软删除）"
-                    onClick={() => void deletePaper(p.id)}
+                    onClick={() => triggerDeletePaper(p.id)}
                     style={{ ...iconBtn(C.muted), flexShrink: 0 }}
                   >
                     删除
@@ -548,6 +556,7 @@ export function PapersPage() {
                   </p>
                 )}
               </article>
+              </SlideOutOnDelete>
             ))}
           </div>
         )}

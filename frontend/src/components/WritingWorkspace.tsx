@@ -8,6 +8,7 @@ import 'katex/dist/katex.min.css';
 import { MathInline, MathBlock } from './mathNode';
 
 import { Citation } from './citationMark';
+import { SlideOutOnDelete } from './SlideOutOnDelete';
 import type { DockContext } from './WorkspaceChatDock';
 import { Badge } from './ui/Badge';
 import { Skeleton } from './ui/Skeleton';
@@ -74,6 +75,7 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const uploadRef = useRef<HTMLInputElement | null>(null);
 
   const refreshList = useCallback(async () => {
@@ -139,18 +141,25 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
     }
   };
 
-  const onDeleteDoc = async (id: string) => {
+  const onDeleteDoc = (id: string) => {
     if (!window.confirm('删除这篇文档？章节内容与引用列表都会清空，不可恢复。')) return;
-    try {
-      await documentsApi.remove(id);
-      const list = await refreshList();
-      if (activeDoc?.id === id) {
-        if (list.length > 0) await openDoc(list[0].id);
-        else setActiveDoc(null);
-      }
-    } catch {
-      /* 拦截器已提示 */
-    }
+    setDeletingDocId(id);
+    window.setTimeout(() => {
+      void (async () => {
+        try {
+          await documentsApi.remove(id);
+          const list = await refreshList();
+          if (activeDoc?.id === id) {
+            if (list.length > 0) await openDoc(list[0].id);
+            else setActiveDoc(null);
+          }
+        } catch {
+          /* 拦截器已提示 */
+        } finally {
+          setDeletingDocId((cur) => (cur === id ? null : cur));
+        }
+      })();
+    }, 350);
   };
 
   const onUpload = async (file: File) => {
@@ -220,7 +229,7 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
             doc={activeDoc}
             onDocChange={setActiveDoc}
             onRename={onRename}
-            onDelete={() => void onDeleteDoc(activeDoc.id)}
+            onDelete={() => onDeleteDoc(activeDoc.id)}
             onClose={() => setActiveDoc(null)}
           />
         )}
@@ -301,8 +310,12 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
             </div>
           ) : (
             docs.map((d) => (
-              <button
+              <SlideOutOnDelete
                 key={d.id}
+                deleting={deletingDocId === d.id}
+                style={{ marginBottom: 4 }}
+              >
+              <button
                 type="button"
                 onClick={() => void openDoc(d.id)}
                 style={{
@@ -315,7 +328,6 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
                   padding: '6px 8px',
                   color: C.text,
                   fontSize: 12,
-                  marginBottom: 4,
                   cursor: 'pointer',
                 }}
               >
@@ -337,6 +349,7 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
                   </Badge>
                 </div>
               </button>
+              </SlideOutOnDelete>
             ))
           )}
         </div>
