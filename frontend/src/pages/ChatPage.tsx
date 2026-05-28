@@ -4,6 +4,7 @@ import { Volume2, Loader2, Mic, MicOff } from 'lucide-react';
 
 import { ChatConversationHeader } from '../components/ChatConversationHeader';
 import { StreamOutput } from '../components/StreamOutput';
+import { StudyMateLogo } from '../components/StudyMateLogo';
 import { voiceApi } from '../api/client';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
@@ -906,8 +907,18 @@ export function ChatPage() {
                 style={{
                   alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
                   maxWidth: 'min(760px, 94%)',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
                 }}
               >
+                {m.role === 'assistant' ? (
+                  <StudyMateLogo
+                    size={28}
+                    title="Allen"
+                    style={{ flexShrink: 0, marginTop: 4 }}
+                  />
+                ) : null}
                 <div
                   style={{
                     padding: '12px 14px',
@@ -917,6 +928,8 @@ export function ChatPage() {
                     border: m.role === 'user' ? 'none' : `1px solid ${C.border}`,
                     fontSize: 14,
                     lineHeight: 1.55,
+                    flex: 1,
+                    minWidth: 0,
                   }}
                 >
                   {m.role === 'user' ? (
@@ -952,7 +965,14 @@ export function ChatPage() {
               </div>
             ))}
             {isStreaming && (
-              <div style={{ alignSelf: 'flex-start', maxWidth: 'min(720px, 92%)' }}>
+              <div style={{
+                alignSelf: 'flex-start',
+                maxWidth: 'min(720px, 92%)',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+              }}>
+                <StudyMateLogo size={28} title="Allen" style={{ flexShrink: 0, marginTop: 4 }} />
                 <div
                   style={{
                     padding: '12px 14px',
@@ -962,6 +982,8 @@ export function ChatPage() {
                     fontSize: 14,
                     lineHeight: 1.55,
                     color: C.text,
+                    flex: 1,
+                    minWidth: 0,
                   }}
                 >
                   {streamingThoughts.length ? (

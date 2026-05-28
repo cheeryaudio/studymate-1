@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { chatApi, documentsApi, mediaApi, workspacesApi } from '../api/client';
 import { toast } from '../stores/toastStore';
 import { C } from '../theme/colors';
+import { StudyMateLogo } from './StudyMateLogo';
 import type { AgentEvent, Message } from '../types';
 
 export interface DockContext {
@@ -442,7 +443,15 @@ export function WorkspaceChatDock({
 function TurnBubble({ turn }: { turn: ChatTurn }) {
   const isUser = turn.role === 'user';
   return (
-    <div style={{ display: 'flex', justifyContent: isUser ? 'flex-end' : 'flex-start' }}>
+    <div style={{
+      display: 'flex',
+      justifyContent: isUser ? 'flex-end' : 'flex-start',
+      alignItems: 'flex-start',
+      gap: 8,
+    }}>
+      {!isUser ? (
+        <StudyMateLogo size={22} title="Allen" style={{ flexShrink: 0, marginTop: 2 }} />
+      ) : null}
       <div
         style={{
           maxWidth: '85%',
