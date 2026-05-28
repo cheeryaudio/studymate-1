@@ -1438,6 +1438,27 @@ async def execute_tool(
     name: str,
     arguments: dict[str, Any],
 ) -> ToolResult:
+    """统一兜底硬超时 180s：任何 tool 单次执行超过 3 分钟强制中止，
+    避免 LLM hang / 外网 hang 让 chat_stream tool_call 永远 running。
+    search_external_papers 内部还有自己的 150s 更严 timeout（嵌套生效）。"""
+    try:
+        return await asyncio.wait_for(
+            _execute_tool_impl(ctx, name, arguments), timeout=180.0
+        )
+    except asyncio.TimeoutError:
+        logger.warning("[agent_executor] tool %s timed out >180s", name)
+        return ToolResult(
+            ok=False,
+            summary=f"工具 {name} 执行超过 180 秒被强制中止；可重试或换换关键词",
+            data={"error": "timeout", "tool": name},
+        )
+
+
+async def _execute_tool_impl(
+    ctx: AgentContext,
+    name: str,
+    arguments: dict[str, Any],
+) -> ToolResult:
     args = arguments or {}
     try:
         if name == "get_library_overview":
@@ -1453,7 +1474,22 @@ async def execute_tool(
         if name == "set_rag_top_k":
             return await _tool_set_rag_top_k(ctx, args)
         if name == "search_external_papers":
-            return await _tool_search_external(ctx, args)
+            # 整体硬超时 150s：内部含多次 LLM 调用（_parse_search_request /
+            # _filter_papers_by_relevance）+ arxiv/SS/pubmed 并发拉取，
+            # 任何一处 hang 会让前端无限卡在 tool_call running。
+            try:
+                return await asyncio.wait_for(
+                    _tool_search_external(ctx, args), timeout=150.0
+                )
+            except asyncio.TimeoutError:
+                return ToolResult(
+                    ok=False,
+                    summary=(
+                        "外网搜索超时（>150s）。可能 LLM 评分或外网检索 hang，"
+                        "请缩短关键词或稍后重试。"
+                    ),
+                    data={"error": "timeout", "tool": "search_external_papers"},
+                )
         if name == "confirm_pending_downloads":
             return await _tool_confirm_downloads(ctx)
         if name == "queue_paper_download":
