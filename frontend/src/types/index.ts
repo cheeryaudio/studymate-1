@@ -43,6 +43,36 @@ export interface RagSettings {
   top_k_max: number;
 }
 
+// Agent 行为
+export interface AgentSettings {
+  max_steps: number;
+  max_steps_deep: number;
+  use_skills: boolean;
+  skill_playbook: boolean;
+  search_relevance_gate: boolean;
+  search_relevance_threshold: number;
+}
+
+// 长期记忆注入
+export interface MemorySettings {
+  inject_top_k: number;
+  inject_min_score: number;
+}
+
+// 外搜配置
+export type WebSearchProvider = 'auto' | 'searxng' | 'ddg';
+export interface WebSearchSettings {
+  provider: WebSearchProvider;
+  searxng_url: string;
+  semantic_scholar_api_key_configured: boolean;
+  semantic_scholar_api_key_preview?: string | null;
+}
+export interface WebSearchSettingsUpdate {
+  provider?: WebSearchProvider;
+  searxng_url?: string;
+  semantic_scholar_api_key?: string;
+}
+
 export interface TranslationSettings {
   provider: FreeTranslateProvider;
   libretranslate_base_url: string;

@@ -7,6 +7,9 @@ import { configApi, getApiBaseUrl } from '../api/client';
 import { ProviderEditCard } from '../components/ProviderEditCard';
 import { ReadinessPanel } from '../components/ReadinessPanel';
 import { RagSettingsCard } from '../components/RagSettingsCard';
+import { AgentSettingsCard } from '../components/AgentSettingsCard';
+import { MemorySettingsCard } from '../components/MemorySettingsCard';
+import { WebSearchSettingsCard } from '../components/WebSearchSettingsCard';
 import { MultimodalSettingsCard } from '../components/MultimodalSettingsCard';
 import { VoiceSettingsCard } from '../components/VoiceSettingsCard';
 import { TranslationSettingsCard } from '../components/TranslationSettingsCard';
@@ -464,6 +467,12 @@ export function SettingsPage() {
               />
 
               <RagSettingsCard />
+
+              <AgentSettingsCard />
+
+              <MemorySettingsCard />
+
+              <WebSearchSettingsCard />
 
             </>
 

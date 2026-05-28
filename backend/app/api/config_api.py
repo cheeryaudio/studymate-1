@@ -82,6 +82,18 @@ from app.schemas.config import (
 
     RagSettingsUpdateBody,
 
+    AgentSettingsOut,
+
+    AgentSettingsUpdateBody,
+
+    MemorySettingsOut,
+
+    MemorySettingsUpdateBody,
+
+    WebSearchSettingsOut,
+
+    WebSearchSettingsUpdateBody,
+
     TranslationSettingsOut,
 
     TranslationSettingsUpdateBody,
@@ -672,6 +684,140 @@ async def update_rag_settings(body: RagSettingsUpdateBody) -> ProviderUpdateResp
     if body.top_k is not None:
         parts.append(f"默认 Top-K 已设为 {clamp_rag_top_k()}")
     return ProviderUpdateResponse(message="；".join(parts) if parts else "RAG 设置已更新")
+
+
+# ===== Agent 行为 =====
+def _agent_settings_out() -> AgentSettingsOut:
+    s = get_settings()
+    return AgentSettingsOut(
+        max_steps=int(s.CHAT_AGENT_MAX_STEPS),
+        max_steps_deep=int(s.CHAT_AGENT_MAX_STEPS_DEEP),
+        use_skills=bool(s.CHAT_USE_SKILLS),
+        skill_playbook=bool(s.CHAT_SKILL_PLAYBOOK),
+        search_relevance_gate=bool(s.CHAT_SEARCH_RELEVANCE_GATE),
+        search_relevance_threshold=float(s.CHAT_SEARCH_RELEVANCE_THRESHOLD),
+    )
+
+
+@router.get("/agent", response_model=AgentSettingsOut)
+async def get_agent_settings() -> AgentSettingsOut:
+    """Agent 行为：工具步数上限、技能开关、外搜相关性门控。"""
+    return _agent_settings_out()
+
+
+@router.post("/agent/update", response_model=ProviderUpdateResponse)
+async def update_agent_settings(body: AgentSettingsUpdateBody) -> ProviderUpdateResponse:
+    updates: dict[str, str] = {}
+    if body.max_steps is not None:
+        updates["CHAT_AGENT_MAX_STEPS"] = str(max(1, min(50, int(body.max_steps))))
+    if body.max_steps_deep is not None:
+        updates["CHAT_AGENT_MAX_STEPS_DEEP"] = str(max(1, min(100, int(body.max_steps_deep))))
+    if body.use_skills is not None:
+        updates["CHAT_USE_SKILLS"] = "true" if body.use_skills else "false"
+    if body.skill_playbook is not None:
+        updates["CHAT_SKILL_PLAYBOOK"] = "true" if body.skill_playbook else "false"
+    if body.search_relevance_gate is not None:
+        updates["CHAT_SEARCH_RELEVANCE_GATE"] = "true" if body.search_relevance_gate else "false"
+    if body.search_relevance_threshold is not None:
+        v = max(0.0, min(1.0, float(body.search_relevance_threshold)))
+        updates["CHAT_SEARCH_RELEVANCE_THRESHOLD"] = f"{v:.2f}"
+    if not updates:
+        raise HTTPException(status_code=400, detail="未提供任何待更新字段")
+    try:
+        merge_env_updates(_ENV_PATH, updates)
+        reload_settings()
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"写入 .env 失败: {e}") from e
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"配置格式无效: {e}") from e
+    return ProviderUpdateResponse(message="Agent 设置已更新")
+
+
+# ===== 长期记忆注入 =====
+def _memory_settings_out() -> MemorySettingsOut:
+    s = get_settings()
+    return MemorySettingsOut(
+        inject_top_k=int(s.AGENT_MEMORY_INJECT_TOP_K),
+        inject_min_score=float(s.AGENT_MEMORY_INJECT_MIN_SCORE),
+    )
+
+
+@router.get("/memory", response_model=MemorySettingsOut)
+async def get_memory_settings() -> MemorySettingsOut:
+    """长期记忆注入：每轮检索条数 + 最小相似度阈值。"""
+    return _memory_settings_out()
+
+
+@router.post("/memory/update", response_model=ProviderUpdateResponse)
+async def update_memory_settings(body: MemorySettingsUpdateBody) -> ProviderUpdateResponse:
+    updates: dict[str, str] = {}
+    if body.inject_top_k is not None:
+        updates["AGENT_MEMORY_INJECT_TOP_K"] = str(max(0, min(20, int(body.inject_top_k))))
+    if body.inject_min_score is not None:
+        v = max(0.0, min(1.0, float(body.inject_min_score)))
+        updates["AGENT_MEMORY_INJECT_MIN_SCORE"] = f"{v:.2f}"
+    if not updates:
+        raise HTTPException(status_code=400, detail="未提供任何待更新字段")
+    try:
+        merge_env_updates(_ENV_PATH, updates)
+        reload_settings()
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"写入 .env 失败: {e}") from e
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"配置格式无效: {e}") from e
+    return ProviderUpdateResponse(message="记忆注入设置已更新")
+
+
+# ===== 外搜配置 =====
+def _mask_api_key(value: str) -> str | None:
+    v = (value or "").strip()
+    if not v:
+        return None
+    if len(v) <= 8:
+        return v[:2] + "****"
+    return v[:4] + "****"
+
+
+def _web_search_settings_out() -> WebSearchSettingsOut:
+    s = get_settings()
+    prov = (s.WEB_SEARCH_PROVIDER or "auto").strip().lower()
+    if prov not in {"auto", "searxng", "ddg"}:
+        prov = "auto"
+    raw_key = (s.SEMANTIC_SCHOLAR_API_KEY or "").strip()
+    return WebSearchSettingsOut(
+        provider=prov,  # type: ignore[arg-type]
+        searxng_url=(s.SEARXNG_URL or "").strip(),
+        semantic_scholar_api_key_configured=bool(raw_key),
+        semantic_scholar_api_key_preview=_mask_api_key(raw_key),
+    )
+
+
+@router.get("/web-search", response_model=WebSearchSettingsOut)
+async def get_web_search_settings() -> WebSearchSettingsOut:
+    """外网检索：provider + SearXNG URL + Semantic Scholar API Key。"""
+    return _web_search_settings_out()
+
+
+@router.post("/web-search/update", response_model=ProviderUpdateResponse)
+async def update_web_search_settings(body: WebSearchSettingsUpdateBody) -> ProviderUpdateResponse:
+    updates: dict[str, str] = {}
+    if body.provider is not None:
+        updates["WEB_SEARCH_PROVIDER"] = body.provider
+    if body.searxng_url is not None:
+        updates["SEARXNG_URL"] = body.searxng_url.strip()
+    if body.semantic_scholar_api_key is not None:
+        # 空字符串显式清空
+        updates["SEMANTIC_SCHOLAR_API_KEY"] = body.semantic_scholar_api_key.strip()
+    if not updates:
+        raise HTTPException(status_code=400, detail="未提供任何待更新字段")
+    try:
+        merge_env_updates(_ENV_PATH, updates)
+        reload_settings()
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"写入 .env 失败: {e}") from e
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"配置格式无效: {e}") from e
+    return ProviderUpdateResponse(message="外搜设置已更新")
 
 
 @router.get("/rag/rerank", response_model=RagRerankSettingsOut)

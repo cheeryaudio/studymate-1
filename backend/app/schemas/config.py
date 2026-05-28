@@ -176,6 +176,50 @@ class RagSettingsUpdateBody(BaseModel):
     top_k: int | None = None
 
 
+# ----- Agent 行为 -----
+class AgentSettingsOut(BaseModel):
+    max_steps: int
+    max_steps_deep: int
+    use_skills: bool
+    skill_playbook: bool
+    search_relevance_gate: bool
+    search_relevance_threshold: float
+
+
+class AgentSettingsUpdateBody(BaseModel):
+    max_steps: Optional[int] = None
+    max_steps_deep: Optional[int] = None
+    use_skills: Optional[bool] = None
+    skill_playbook: Optional[bool] = None
+    search_relevance_gate: Optional[bool] = None
+    search_relevance_threshold: Optional[float] = None
+
+
+# ----- 长期记忆注入 -----
+class MemorySettingsOut(BaseModel):
+    inject_top_k: int
+    inject_min_score: float
+
+
+class MemorySettingsUpdateBody(BaseModel):
+    inject_top_k: Optional[int] = None
+    inject_min_score: Optional[float] = None
+
+
+# ----- 外搜配置 -----
+class WebSearchSettingsOut(BaseModel):
+    provider: Literal["auto", "searxng", "ddg"] = "auto"
+    searxng_url: str = ""
+    semantic_scholar_api_key_configured: bool = False
+    semantic_scholar_api_key_preview: Optional[str] = None
+
+
+class WebSearchSettingsUpdateBody(BaseModel):
+    provider: Optional[Literal["auto", "searxng", "ddg"]] = None
+    searxng_url: Optional[str] = None
+    semantic_scholar_api_key: Optional[str] = None
+
+
 class TranslationSettingsOut(BaseModel):
     provider: Literal["google", "bing", "baidu", "libretranslate"] = "bing"
     libretranslate_base_url: str = "https://libretranslate.com"

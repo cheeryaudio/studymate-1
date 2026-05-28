@@ -30,6 +30,10 @@ import type {
   FreeTranslateProvider,
   RagRerankSettings,
   RagSettings,
+  AgentSettings,
+  MemorySettings,
+  WebSearchSettings,
+  WebSearchSettingsUpdate,
   Workspace,
   WorkspaceDetail,
   WorkspacePaper,
@@ -833,6 +837,45 @@ export const configApi = {
 
   async updateRagRerankSettings(use_rerank: boolean): Promise<{ success: boolean; message: string }> {
     return this.updateRagSettings({ use_rerank });
+  },
+
+  // ----- Agent 行为 -----
+  async getAgentSettings(): Promise<AgentSettings> {
+    const { data } = await axiosInstance.get<AgentSettings>('/api/config/agent');
+    return data;
+  },
+  async updateAgentSettings(patch: Partial<AgentSettings>): Promise<{ success: boolean; message: string }> {
+    const { data } = await axiosInstance.post<{ success: boolean; message: string }>(
+      '/api/config/agent/update',
+      patch,
+    );
+    return data;
+  },
+
+  // ----- 长期记忆注入 -----
+  async getMemorySettings(): Promise<MemorySettings> {
+    const { data } = await axiosInstance.get<MemorySettings>('/api/config/memory');
+    return data;
+  },
+  async updateMemorySettings(patch: Partial<MemorySettings>): Promise<{ success: boolean; message: string }> {
+    const { data } = await axiosInstance.post<{ success: boolean; message: string }>(
+      '/api/config/memory/update',
+      patch,
+    );
+    return data;
+  },
+
+  // ----- 外搜配置 -----
+  async getWebSearchSettings(): Promise<WebSearchSettings> {
+    const { data } = await axiosInstance.get<WebSearchSettings>('/api/config/web-search');
+    return data;
+  },
+  async updateWebSearchSettings(patch: WebSearchSettingsUpdate): Promise<{ success: boolean; message: string }> {
+    const { data } = await axiosInstance.post<{ success: boolean; message: string }>(
+      '/api/config/web-search/update',
+      patch,
+    );
+    return data;
   },
 
   async getTranslationSettings(): Promise<TranslationSettings> {
