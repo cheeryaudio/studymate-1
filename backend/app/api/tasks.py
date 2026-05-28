@@ -142,6 +142,9 @@ async def queue_download_task(session: AsyncSession, paper: Paper) -> str:
         related_paper_id=paper.id,
     )
     session.add(task)
+    # flush 保证 INSERT 落库，否则 caller 用 task_id 去 UPDATE chat_paper_candidates.task_id
+    # 时（外键引用 agent_tasks.id）SQLAlchemy 可能把 UPDATE 排在 INSERT 前 → FK 失败
+    await session.flush()
     return task_id
 
 
