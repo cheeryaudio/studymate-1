@@ -19,7 +19,6 @@ import {
 import type { Conversation } from '../types';
 import { ChatConversationRow } from './ChatConversationRow';
 import { CommandPalette } from './CommandPalette';
-import { PageTransition } from './PageTransition';
 import { StudyMateLogo } from './StudyMateLogo';
 import { TaskActivitySidebar } from './TaskActivitySidebar';
 import { useChatStore } from '../stores/chatStore';
@@ -391,7 +390,6 @@ export function Layout() {
           </button>
         )}
         <CommandPalette />
-        <PageTransition />
       </div>
     </LayoutShellContext.Provider>
   );
