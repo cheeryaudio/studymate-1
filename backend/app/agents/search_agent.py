@@ -14,6 +14,63 @@ from app.config import get_settings
 
 _ATOM = "{http://www.w3.org/2005/Atom}"
 
+_PUBMED_STOPWORDS = {
+    "the", "a", "an", "of", "and", "or", "for", "in", "on", "to",
+    "with", "by", "as", "is", "are", "be", "from", "at",
+}
+
+
+def _build_pubmed_query(raw: str) -> str:
+    """把 LLM 拼的长关键词串重写成 PubMed 友好的高级语法。
+
+    问题背景：LLM 拼的 query 常含 5+ 关键词 + 多个孤立年份，
+    PubMed 用 implicit AND + 把孤立 4 位数解析为 [dp] date 字段，
+    导致命中坍塌到 0（实测：``antimicrobial peptide discovery design AI
+    deep learning 2023 2024 2025`` → 0；重写后 ~900 命中）。
+
+    重写规则：
+    - 已含 PubMed 操作符（AND/OR/NOT 或 ``[xxx]`` 字段）的 query 视为
+      手写 advanced query，原样透传，避免破坏用户精心写的检索式
+    - 抽 4 位年份 → ``("YYYY"[dp]:"YYYY"[dp])`` 显式 date range
+    - 剩余 token 前 2 个作为主题 phrase（加引号），其余用 OR 组合
+      作为可选关键词，避免 implicit AND 把命中压到 0
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return raw
+    if re.search(r"\[[a-z]+\]|\bAND\b|\bOR\b|\bNOT\b", raw, re.IGNORECASE):
+        return raw
+    years = sorted({int(y) for y in re.findall(r"\b(19[9]\d|20\d{2})\b", raw)})
+    no_year = re.sub(r"\b(19[9]\d|20\d{2})\b", " ", raw)
+    no_year = re.sub(r"[,;|/\\]+", " ", no_year)
+    tokens = [
+        t for t in re.split(r"\s+", no_year)
+        if t and t.lower() not in _PUBMED_STOPWORDS
+    ]
+    if not tokens:
+        return raw
+    if len(tokens) >= 2:
+        phrase = f'"{tokens[0]} {tokens[1]}"'
+        rest = tokens[2:]
+    else:
+        phrase = tokens[0]
+        rest = []
+    parts = [phrase]
+    if rest:
+        or_terms = [
+            (f'"{t}"' if "-" in t else t) for t in rest if len(t) >= 2
+        ]
+        if or_terms:
+            parts.append("(" + " OR ".join(or_terms) + ")")
+    base = " AND ".join(parts)
+    if not years:
+        return base
+    if len(years) == 1:
+        date = f'"{years[0]}"[dp]'
+    else:
+        date = f'("{years[0]}"[dp]:"{years[-1]}"[dp])'
+    return f"{base} AND {date}"
+
 
 class SearchAgent(BaseAgent):
     name = "search"
@@ -164,13 +221,18 @@ class SearchAgent(BaseAgent):
     async def _search_pubmed(self, query: str, limit: int) -> list[dict[str, Any]]:
         base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
         out: list[dict[str, Any]] = []
+        # LLM 拼的长 query（5+ token + 跨多年枚举）在 PubMed 的 implicit AND + date token
+        # 解析下会坍塌到 0 命中。重写为 phrase + OR 组合 + 显式 date range。
+        term = _build_pubmed_query(query)
+        if term != query:
+            self.log(f"PubMed query rewrite: {query!r} -> {term!r}")
         try:
             async with httpx.AsyncClient(timeout=40.0) as client:
                 es = await client.get(
                     f"{base}/esearch.fcgi",
                     params={
                         "db": "pubmed",
-                        "term": query,
+                        "term": term,
                         "retmax": limit,
                         "retmode": "json",
                     },

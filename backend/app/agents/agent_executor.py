@@ -185,11 +185,21 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "search_external_papers",
-        "description": "从 arXiv/PubMed 等外网检索新论文，生成下载候选列表（需用户界面确认后下载）",
+        "description": (
+            "从 arXiv/PubMed 等外网检索新论文，生成下载候选列表（需用户界面确认后下载）。"
+            "**query 写法（关键）**：PubMed 用 implicit AND，关键词越多命中越少；"
+            "建议 ≤4 个英文关键词，**不要堆叠多个年份**（如 `2023 2024 2025` 会被当 date 字段 AND 进去把命中压到 0），"
+            "时间窗口若需要，写**一个**年份即可（如 `2024`）或用一个连字符段（如 `2023-2025`）。"
+            "若关键词较多，优先**主题词在前**（如 `antimicrobial peptide`），方法/技术词放后面。"
+            "若上一次 search 命中 0，应该**精简 query** 重试，不要换更复杂的 query。"
+        ),
         "parameters": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "英文检索关键词短语"},
+                "query": {
+                    "type": "string",
+                    "description": "英文检索关键词短语；≤4 个关键词，至多 1 个年份",
+                },
                 "max_results": {"type": "integer", "description": "默认 5，最大 20"},
             },
             "required": ["query"],
@@ -5500,6 +5510,11 @@ async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResu
         doi = m_doi_url.group(1).rstrip("/")
     elif m_doi_only:
         doi = m_doi_only.group(1).rstrip("/")
+    else:
+        # Nature 文章 URL 的 article id 即 DOI 后半段，可拼回 10.1038/<article-id>
+        m_nature = _re.search(r"nature\.com/articles/(s\d{5}-\d{3}-\d{5}-\d)", raw_input, _re.I)
+        if m_nature:
+            doi = f"10.1038/{m_nature.group(1)}"
 
     if not arxiv_id and not doi:
         return ToolResult(
@@ -5565,7 +5580,10 @@ async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResu
             async with httpx.AsyncClient(
                 timeout=20.0,
                 follow_redirects=True,
-                headers={"Accept": "application/vnd.citationstyles.csl+json"},
+                headers={
+                    "Accept": "application/json",
+                    "User-Agent": "studymate/1.0 (mailto:niklavs321@gmail.com)",
+                },
             ) as client:
                 r = await client.get(f"https://api.crossref.org/works/{doi}")
                 r.raise_for_status()
