@@ -267,13 +267,60 @@ def _parse_pmc_id_from_elink(data: dict[str, Any], pmid: str) -> str | None:
     return None
 
 
-def _pmc_article_pdf_url(pmc_link: str) -> str:
+def _pmc_article_landing_url(pmc_link: str) -> str:
+    """规范化 PMC ID 为 landing page URL。"""
     p = str(pmc_link).strip().upper()
     if p.startswith("PMC"):
         part = p
     else:
         part = f"PMC{pmc_link.strip()}"
-    return f"https://www.ncbi.nlm.nih.gov/pmc/articles/{part}/pdf/"
+    return f"https://pmc.ncbi.nlm.nih.gov/articles/{part}/"
+
+
+# 抽 `<meta name="citation_pdf_url" content="...">` 里真正的 PDF 链接（含文件名）。
+# NCBI 不带文件名的 `/pdf/` 现在只返回 article landing，必须从 meta 解析。
+_PMC_PDF_META_RE = re.compile(
+    r"""<meta\s+name=["']citation_pdf_url["']\s+content=["']([^"']+)["']""",
+    re.IGNORECASE,
+)
+
+
+def _extract_pmcid(s: str | None) -> str | None:
+    """从 URL / 字符串里抽 PMC 数字 ID（不带 `PMC` 前缀）。"""
+    if not s:
+        return None
+    m = re.search(r"PMC(\d+)", str(s), re.IGNORECASE)
+    return m.group(1) if m else None
+
+
+def _publisher_pdf_guesses(doi: str | None) -> list[tuple[str, str]]:
+    """已知 publisher 的 DOI → PDF 直链规则。Unpaywall 经常给不出 url_for_pdf
+    时作为兜底候选 —— 不能保证 200，但能给 playwright 一个明确目标，
+    比让它扫 publisher landing 找 PDF 链接靠谱。
+
+    返回 ``[(method_tag, url), ...]``。
+    """
+    if not doi:
+        return []
+    d = re.sub(r"^https?://(dx\.)?doi\.org/", "", str(doi).strip(), flags=re.I).strip()
+    if not d:
+        return []
+    out: list[tuple[str, str]] = []
+    # Wiley: 10.1002/* — pdfdirect 是 Wiley 自家的"直接下载 PDF"端点
+    if d.startswith("10.1002/"):
+        out.append(("publisher-wiley", f"https://onlinelibrary.wiley.com/doi/pdfdirect/{d}"))
+    # Nature: 10.1038/* — DOI 后段就是 article id；nature.com PDF 链接固定
+    if d.startswith("10.1038/"):
+        article = d.split("/", 1)[1]
+        out.append(("publisher-nature", f"https://www.nature.com/articles/{article}.pdf"))
+    # MDPI: 10.3390/* — DOI 后段含 journal+pii；MDPI 用 /pdf 后缀
+    if d.startswith("10.3390/"):
+        article = d.split("/", 1)[1]
+        out.append(("publisher-mdpi", f"https://www.mdpi.com/{article}/pdf"))
+    # Frontiers: 10.3389/* — 跳到 frontiersin.org/articles/<doi>/pdf
+    if d.startswith("10.3389/"):
+        out.append(("publisher-frontiers", f"https://www.frontiersin.org/articles/{d}/pdf"))
+    return out
 
 
 class DownloadAgent(BaseAgent):
@@ -312,9 +359,52 @@ class DownloadAgent(BaseAgent):
         }
         await self.db.commit()
 
+    async def _resolve_pmc_pdf_from_landing(self, pmcid_raw: str) -> str | None:
+        """返回 PMC article 的 PDF URL。
+
+        优先策略：访问 article landing page，从 ``<meta name="citation_pdf_url">``
+        解析含文件名的真链（如 `/pdf/ADVS-13-e16470.pdf`）。
+
+        Fallback：如果 landing 被 NCBI 反爬挡了（间歇性返回 Google reCAPTCHA
+        validation page，约 21 KB），退回到不带文件名的 `/pdf/` URL —— 让
+        playwright PoW 路径加载它；浏览器跑完 PoW JS 后会被 NCBI 自动
+        redirect 到真 PDF。
+
+        NCBI 对 PMC PDF 直链上了 Proof-of-Work 反爬（``cloudpmc-viewer-pow``
+        cookie），httpx 直接拿到的是 1.8 KB challenge HTML —— 必须走 playwright。
+        """
+        pmcid_norm = pmcid_raw.strip().upper()
+        if not pmcid_norm.startswith("PMC"):
+            pmcid_norm = f"PMC{pmcid_norm}"
+        default_pdf = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid_norm}/pdf/"
+        landing = _pmc_article_landing_url(pmcid_raw)
+        try:
+            async with httpx.AsyncClient(
+                timeout=30.0,
+                follow_redirects=True,
+                headers=_browser_headers(referer=_origin(landing)),
+            ) as client:
+                r = await client.get(landing)
+                if r.status_code == 200:
+                    m = _PMC_PDF_META_RE.search(r.text)
+                    if m:
+                        return m.group(1).strip()
+                    self.log(
+                        f"PMC landing 未找到 citation_pdf_url meta "
+                        f"(NCBI 反爬触发？len={len(r.text)}) → 回退 /pdf/ 兜底"
+                    )
+                else:
+                    self.log(f"PMC landing HTTP {r.status_code} → 回退 /pdf/ 兜底")
+        except Exception as e:
+            self.log(f"PMC landing 解析失败 {landing}: {e} → 回退 /pdf/ 兜底")
+        # 兜底：让 playwright 走 PoW 拿到真 PDF
+        return default_pdf
+
     async def _get_pmc_pdf_url(self, _doi: str | None, pubmed_url: str | None) -> str | None:
-        """PubMed → NCBI elink(pmc, linkname=pubmed_pmc) → PMC 文章 PDF；失败返回 None。
-        ⚠ 一定要带 linkname=pubmed_pmc，否则返回的是"引用本文的 PMC 论文列表"，方向反了。
+        """PubMed → NCBI elink(pmc, linkname=pubmed_pmc) → PMC landing → 真 PDF URL；
+        失败返回 None。
+
+        ⚠ elink 必须带 linkname=pubmed_pmc，否则返回的是"引用本文的 PMC 论文列表"，方向反了。
         """
         pmid = _pmid_from_pubmed_url(pubmed_url or "")
         if not pmid:
@@ -336,7 +426,12 @@ class DownloadAgent(BaseAgent):
                 if r.status_code != 200:
                     self.log(f"PMC elink HTTP {r.status_code} pmid={pmid}")
                     return None
-                data = r.json()
+                # elink 偶尔在错误时返回 XML 错误页而非 JSON
+                try:
+                    data = r.json()
+                except Exception:
+                    self.log(f"PMC elink 返回非 JSON pmid={pmid}: {r.text[:120]}")
+                    return None
         except Exception as e:
             self.log(f"PMC elink 失败 pmid={pmid}: {e}")
             return None
@@ -344,61 +439,87 @@ class DownloadAgent(BaseAgent):
         pmc_raw = _parse_pmc_id_from_elink(data, pmid)
         if not pmc_raw:
             return None
+        return await self._resolve_pmc_pdf_from_landing(pmc_raw)
 
-        pdf_url = _pmc_article_pdf_url(pmc_raw)
-        # PMC PDF 探测：用浏览器 UA（NCBI 自己的 CDN 对浏览器请求最宽容）
-        try:
-            async with httpx.AsyncClient(
-                timeout=30.0,
-                follow_redirects=True,
-                headers=_browser_headers(referer=_origin(pdf_url)),
-            ) as client:
-                h = await client.head(pdf_url)
-                if 200 <= h.status_code < 300:
-                    return pdf_url
-                if h.status_code in (405, 403, 501):
-                    g = await client.get(
-                        pdf_url,
-                        headers={"Range": "bytes=0-4095"},
-                    )
-                    if g.status_code in (200, 206) and len(g.content) >= 4 and g.content[:4] == b"%PDF":
-                        return pdf_url
-                self.log(f"PMC PDF 不可访问 status={h.status_code} url={pdf_url}")
-        except Exception as e:
-            self.log(f"PMC PDF 校验失败 {pdf_url}: {e}")
-        return None
+    async def _get_unpaywall_candidates(
+        self, doi: str | None
+    ) -> list[tuple[str, str, str | None]]:
+        """查 Unpaywall 返回**多个**候选下载 URL，按可下载性优先级排序：
 
-    async def _get_unpaywall_url(self, doi: str | None) -> str | None:
-        if not doi:
-            return None
-        d = str(doi).strip()
+        1. PMC repository location → 解析 landing 拿真 PDF URL（NIH 自家，比 publisher 友好）
+        2. 任何 location 有 ``url_for_pdf`` 的（仓库或 publisher 的 PDF 直链）
+        3. best_oa_location.url 作为兜底（多是 publisher landing，靠 playwright 兜底）
+
+        返回 ``[(method_tag, url, referer), ...]``，main loop 会按顺序逐个尝试。
+        旧的 ``_get_unpaywall_url`` 只看 ``best_oa_location`` 经常错过 PMC 候选。
+        """
+        if not doi or not str(doi).strip():
+            return []
+        d = re.sub(r"^https?://(dx\.)?doi\.org/", "", str(doi).strip(), flags=re.I).strip()
         if not d:
-            return None
-        d = re.sub(r"^https?://(dx\.)?doi\.org/", "", d, flags=re.I).strip()
+            return []
         url = f"{_UNPAYWALL}/{_quote_doi(d)}"
         params = {"email": "studymate@research.tool"}
         try:
             async with httpx.AsyncClient(
-                timeout=30.0,
-                follow_redirects=True,
-                headers={"User-Agent": _API_UA},
+                timeout=30.0, follow_redirects=True, headers={"User-Agent": _API_UA}
             ) as client:
                 r = await client.get(url, params=params)
                 if r.status_code != 200:
                     self.log(f"Unpaywall HTTP {r.status_code} doi={d}")
-                    return None
+                    return []
                 data = r.json()
         except Exception as e:
             self.log(f"Unpaywall 失败 doi={d}: {e}")
-            return None
+            return []
 
-        loc = data.get("best_oa_location")
-        if not isinstance(loc, dict):
-            return None
-        pdf_u = loc.get("url_for_pdf") or loc.get("url")
-        if pdf_u and isinstance(pdf_u, str) and pdf_u.strip():
-            return pdf_u.strip()
-        return None
+        out: list[tuple[str, str, str | None]] = []
+        seen: set[str] = set()
+
+        def _add(method: str, u: str | None, referer: str | None) -> None:
+            if not u or not isinstance(u, str):
+                return
+            u = u.strip()
+            if not u or u in seen:
+                return
+            seen.add(u)
+            out.append((method, u, referer))
+
+        locations: list[dict] = []
+        best = data.get("best_oa_location")
+        if isinstance(best, dict):
+            locations.append(best)
+        for loc in data.get("oa_locations") or []:
+            if isinstance(loc, dict):
+                locations.append(loc)
+
+        # 第 1 优先：PMC repository（NIH 自家，最友好；但 PoW 兜底走 playwright）
+        for loc in locations:
+            loc_url = str(loc.get("url") or "")
+            if "pmc.ncbi.nlm.nih.gov" not in loc_url and "ncbi.nlm.nih.gov/pmc" not in loc_url:
+                continue
+            pmcid = _extract_pmcid(loc_url)
+            if not pmcid:
+                continue
+            pdf_real = await self._resolve_pmc_pdf_from_landing(pmcid)
+            if pdf_real:
+                _add("unpaywall-pmc", pdf_real, _pmc_article_landing_url(pmcid))
+
+        # 第 2 优先：任何 location 有 url_for_pdf 的（直链）
+        for loc in locations:
+            pdf_u = loc.get("url_for_pdf")
+            if pdf_u:
+                ref = loc.get("url") or _origin(str(pdf_u))
+                _add("unpaywall", str(pdf_u), ref)
+
+        # 第 3 优先：best_oa_location 的 landing url 兜底（publisher landing 通常需 playwright）
+        if isinstance(best, dict):
+            best_url = best.get("url")
+            if best_url:
+                _add("unpaywall-landing", str(best_url), _origin(str(best_url)))
+
+        return out
+
 
     async def _download_pdf(
         self,
@@ -500,14 +621,31 @@ class DownloadAgent(BaseAgent):
             force=True,
         )
 
+        is_pmc = "pmc.ncbi.nlm.nih.gov" in pdf_url or "ncbi.nlm.nih.gov/pmc" in pdf_url
+
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True, args=["--no-sandbox"])
+            # 新版 headless（headless="new"）跑 ESM/SubtleCrypto/WebWorker
+            # 更接近 headed，PMC 的 PoW JS 需要这些 API 才能解 challenge。
+            # 老的 headless=True 在 PoW 路径下经常算不出 hash。
+            browser = await p.chromium.launch(
+                headless=True,
+                args=[
+                    "--no-sandbox",
+                    "--disable-blink-features=AutomationControlled",
+                ],
+            )
             try:
                 context = await browser.new_context(
                     user_agent=_BROWSER_UA,
                     accept_downloads=True,
                     viewport={"width": 1280, "height": 800},
                     locale="en-US",
+                    # 部分反爬识别 navigator.webdriver；隐藏
+                    bypass_csp=True,
+                )
+                # 隐藏 webdriver 标识，让 PMC PoW JS 不被 abort
+                await context.add_init_script(
+                    "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
                 )
                 page = await context.new_page()
 
@@ -523,6 +661,44 @@ class DownloadAgent(BaseAgent):
                             pass
                     except Exception as e:
                         self.log(f"playwright 访问文章页失败（继续尝试 PDF）：{e}")
+
+                # PMC 现在对 PDF 直链上了 Proof-of-Work challenge —— httpx 和
+                # context.request 都跑不动 JS，必须用 page.goto 让浏览器执行
+                # PoW JS（4 位前导零 hash），写入 `cloudpmc-viewer-pow` cookie，
+                # 然后才能用 context.request fetch PDF。
+                #
+                # 策略：访问 PDF URL 拿 challenge interstitial → 等 JS 跑完写 cookie
+                # → 浏览器自动 reload 到真 PDF，但我们不等渲染（PDF document 不会
+                # 有正常 load event），而是用 wait_until="commit" + 轮询 cookie。
+                if is_pmc:
+                    self.log(f"playwright PMC PoW 预热: {pdf_url}")
+                    try:
+                        # commit 只等导航开始；PDF body 由浏览器后续异步处理，
+                        # 不会因为 PDF document 没 load 事件而卡 60 秒
+                        await page.goto(pdf_url, wait_until="commit", timeout=20000)
+                    except Exception as e:
+                        msg = str(e).lower()
+                        if "download" not in msg and "aborted" not in msg:
+                            self.log(f"playwright PoW goto 异常（继续）：{e}")
+                    # 给 PoW JS 一点时间下载 + 执行（CDN 加载 + 算 hash）
+                    deadline = time.monotonic() + 45.0
+                    pow_set = False
+                    while time.monotonic() < deadline:
+                        try:
+                            cookies = await context.cookies()
+                        except Exception:
+                            break
+                        if any(c.get("name") == "cloudpmc-viewer-pow" for c in cookies):
+                            pow_set = True
+                            break
+                        try:
+                            await page.wait_for_timeout(750)
+                        except Exception:
+                            break
+                    if pow_set:
+                        self.log("playwright PMC PoW cookie 已设置，开始 fetch PDF")
+                    else:
+                        self.log("playwright 等待 PMC PoW cookie 超时（继续尝试 fetch）")
 
                 # 2) 用 context.request 拉 PDF —— 自动带上刚拿到的 cookies
                 self.log(f"playwright 请求 PDF: {pdf_url}")
@@ -623,11 +799,17 @@ class DownloadAgent(BaseAgent):
                 candidates.append(("pmc", pmc_url, _origin(pmc_url)))
 
         if doi:
-            oa_url = await self._get_unpaywall_url(doi)
-            if oa_url:
-                # Unpaywall 给的多是 publisher 的 PDF 直链；referer 用文章页（原始 url）效果更好
-                ref = str(url).strip() if url else _origin(oa_url)
-                candidates.append(("unpaywall", oa_url, ref))
+            article_ref = str(url).strip() if url else None
+            for method, pdf_url, ref in await self._get_unpaywall_candidates(doi):
+                if any(pdf_url == c[1] for c in candidates):
+                    continue
+                # 文章页 referer 比 location url 更稳定（publisher 防 hotlinking）
+                candidates.append((method, pdf_url, article_ref or ref))
+            # 已知 publisher 的 PDF 直链兜底（Unpaywall 经常缺 url_for_pdf）
+            for method, pdf_url in _publisher_pdf_guesses(doi):
+                if any(pdf_url == c[1] for c in candidates):
+                    continue
+                candidates.append((method, pdf_url, _origin(pdf_url)))
 
         if url:
             raw = str(url).strip()
@@ -676,19 +858,26 @@ class DownloadAgent(BaseAgent):
                 },
             }
 
-        # 兜底：如果失败原因是 bot 挑战（HTML/403），用 playwright 模拟真浏览器再试一次
+        # 兜底：用 playwright 按候选顺序逐个再试一次。
+        # 之前只挑"最后一个非 arxiv 候选"，结果在 PubMed 文章里永远选中
+        # `direct_url=pubmed-landing`，把更靠谱的 PMC / publisher 直链全跳过。
+        # 现在按 candidates 顺序逐个 playwright，PMC（已加 PoW 等待）优先。
         if saw_bot_challenge:
-            # 选最后一个非 arxiv 的候选（publisher 通常是 unpaywall / direct_url）作为目标
-            target = next(
-                (c for c in reversed(candidates) if c[0] != "arxiv"),
-                candidates[-1],
-            )
-            method, pdf_url, _ = target
-            self.log(f"启动 Playwright 兜底 [{method}+pw] {pdf_url}")
-            try:
-                path = await self._playwright_download(
-                    paper_id, pdf_url, task_id, article_url=article_url
-                )
+            pw_targets = [(m, u, r) for (m, u, r) in candidates if m != "arxiv"]
+            for method, pdf_url, ref in pw_targets:
+                self.log(f"启动 Playwright 兜底 [{method}+pw] {pdf_url}")
+                try:
+                    path = await self._playwright_download(
+                        paper_id,
+                        pdf_url,
+                        task_id,
+                        article_url=ref or article_url,
+                    )
+                except Exception as e:
+                    last_err = e
+                    last_method = f"{method}+playwright"
+                    self.log(f"  ✗ [{method}+playwright] 失败：{e}")
+                    continue
                 paper.local_path = str(path.resolve())
                 paper.status = PaperStatus.downloaded
                 await self.db.commit()
@@ -705,10 +894,6 @@ class DownloadAgent(BaseAgent):
                         "percent": 100.0,
                     },
                 }
-            except Exception as e:
-                last_err = e
-                last_method = f"{method}+playwright"
-                self.log(f"  ✗ [playwright] 失败：{e}")
 
         # 所有候选都失败
         paper.status = PaperStatus.rejected

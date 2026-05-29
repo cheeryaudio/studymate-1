@@ -23,19 +23,23 @@ logger = get_logger(__name__)
 
 
 async def mark_paper_failed(paper_id: str, reason: str) -> None:
-    """流水线失败时把 paper.status 设回 failed，避免 UI 永远卡在 preprocessing
-    且不让 scheduler 的 stuck-recover 无限重试。reason 仅用作日志。"""
+    """流水线失败时把 paper.status 设为 ``rejected``，避免 UI 永远卡在
+    preprocessing 且不让 scheduler 的 stuck-recover 无限重试。reason 仅用作日志。
+
+    ⚠ 历史 bug：曾经写 ``PaperStatus.failed`` 但 enum 里没这个值，每次都
+    AttributeError 被外层 except 吞掉，函数完全没生效。改用 ``rejected``。
+    """
     try:
         async with AsyncSessionLocal() as db:
             paper = await db.get(Paper, paper_id)
             if paper is None:
                 return
-            paper.status = PaperStatus.failed
+            paper.status = PaperStatus.rejected
             paper.updated_at = datetime.now(timezone.utc)
             await db.commit()
-            logger.warning("[pipeline] paper=%s 标记为 failed：%s", paper_id, reason[:200])
+            logger.warning("[pipeline] paper=%s 标记为 rejected：%s", paper_id, reason[:200])
     except Exception as e:
-        logger.error("[pipeline] 标记 paper=%s failed 失败：%s", paper_id, e)
+        logger.error("[pipeline] 标记 paper=%s rejected 失败：%s", paper_id, e)
 
 
 async def hard_delete_paper(session: AsyncSession, paper_id: str) -> dict[str, Any]:
