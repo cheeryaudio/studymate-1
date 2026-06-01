@@ -10,13 +10,29 @@ venv/
 dist/
 build/
 
-# Environment
+# Environment / secrets
 .env
+.env.*
+*.env
 !.env.example
+*.env.bak*
+.env.bak.*
+secrets/
+*.pem
+*.key
+*.bak
+# nginx basic-auth credentials (htpasswd) — never commit
+.htpasswd
+**/.htpasswd
 
 # Storage & local DB（保留 .gitkeep）
 backend/storage/**
 !backend/storage/.gitkeep
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
 
 # Qdrant 本地数据（Docker 挂载）
 qdrant_storage/
@@ -26,10 +42,12 @@ frontend/node_modules/
 frontend/dist/
 *.log
 
-# IDE
+# IDE / OS
 .idea/
 .vscode/
 *.swp
+.DS_Store
+Thumbs.db
 
 # Local-only docker compose overrides (per-host networking / proxies / ports)
 docker-compose.override.yml
