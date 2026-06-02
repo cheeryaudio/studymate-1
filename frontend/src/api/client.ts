@@ -97,12 +97,13 @@ export const axiosInstance = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-// 每个请求自动带上登录 token
+// 每个请求自动带上登录 token。用专用头 X-Auth-Token，避开与 nginx Basic Auth
+// 的 Authorization 头冲突（否则会被边界 Basic Auth 当成无效凭据挡掉 → 401）。
 axiosInstance.interceptors.request.use((config) => {
   const t = localStorage.getItem('studymate.token');
   if (t) {
     config.headers = config.headers ?? {};
-    (config.headers as Record<string, string>).Authorization = `Bearer ${t}`;
+    (config.headers as Record<string, string>)['X-Auth-Token'] = t;
   }
   return config;
 });
@@ -415,7 +416,7 @@ function createSsePostStream(path: string, body: unknown, handlers: StreamHandle
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(_t ? { Authorization: `Bearer ${_t}` } : {}),
+          ...(_t ? { 'X-Auth-Token': _t } : {}),
         },
         body: JSON.stringify(body),
         signal: abortController.signal,

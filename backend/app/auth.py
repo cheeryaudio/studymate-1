@@ -62,21 +62,12 @@ def decode_token(token: str) -> Optional[str]:
         return None
 
 
-def _bearer(authorization: Optional[str]) -> str:
-    if not authorization:
-        return ""
-    parts = authorization.split(None, 1)
-    if len(parts) == 2 and parts[0].lower() == "bearer":
-        return parts[1].strip()
-    return ""
-
-
 async def get_current_user(
-    authorization: Optional[str] = Header(default=None),
+    x_auth_token: Optional[str] = Header(default=None, alias="X-Auth-Token"),
     session=Depends(get_db),
 ) -> User:
-    """需要登录的端点依赖：解析 Bearer JWT → User。"""
-    username = decode_token(_bearer(authorization))
+    """需要登录的端点依赖：从 X-Auth-Token 头解析 JWT → User。"""
+    username = decode_token((x_auth_token or "").strip())
     if not username:
         raise HTTPException(status_code=401, detail="未登录或登录已过期")
     row = await session.execute(select(User).where(User.username == username))

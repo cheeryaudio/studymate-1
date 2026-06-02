@@ -46,9 +46,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if not auth_enabled() or self._exempt(request, path):
             return await call_next(request)
 
-        auth = request.headers.get("Authorization", "")
-        parts = auth.split(None, 1)
-        token = parts[1].strip() if len(parts) == 2 and parts[0].lower() == "bearer" else ""
+        # JWT 走专用头 X-Auth-Token，避开与 nginx Basic Auth 的 Authorization 头冲突。
+        token = request.headers.get("X-Auth-Token", "").strip()
         username = decode_token(token)
         if not username:
             return JSONResponse(status_code=401, content={"detail": "未登录或登录已过期"})
