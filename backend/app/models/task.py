@@ -5,10 +5,11 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.types import JSONColumn
 
 if TYPE_CHECKING:
     from app.models.paper import Paper
@@ -43,8 +44,8 @@ class AgentTask(Base):
         Enum(TaskStatus, native_enum=False),
         default=TaskStatus.pending,
     )
-    input_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
-    output_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    input_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONColumn, nullable=True)
+    output_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONColumn, nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     related_paper_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("papers.id", ondelete="SET NULL"), nullable=True

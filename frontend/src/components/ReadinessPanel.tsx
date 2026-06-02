@@ -42,9 +42,6 @@ export function ReadinessPanel() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <div>
           <h2 style={{ margin: 0, fontSize: 16, color: C.text }}>系统自检</h2>
-          <p style={{ margin: '6px 0 0', fontSize: 12, color: C.muted, lineHeight: 1.5 }}>
-            检测各项依赖是否就绪。
-          </p>
         </div>
         <button
           type="button"

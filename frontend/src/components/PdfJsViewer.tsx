@@ -27,6 +27,13 @@ export interface PdfSelectionInfo {
   anchorY: number;
 }
 
+/** 译文段落悬停联动：在指定页定位一段原文并铺半透明底色块。nonce 变化即重定位。 */
+export interface PdfHighlightTarget {
+  page: number;
+  text: string;
+  nonce: number;
+}
+
 export interface PdfJsViewerProps {
   url: string;
   credentials?: boolean;
@@ -38,6 +45,8 @@ export interface PdfJsViewerProps {
   annotations?: Annotation[];
   /** 点击某个高亮块 */
   onAnnotationClick?: (annotation: Annotation) => void;
+  /** 译文段落联动高亮：悬停译文块时框出原文该段；null 清除 */
+  highlight?: PdfHighlightTarget | null;
   contentRef?: React.MutableRefObject<HTMLDivElement | null>;
   className?: string;
   style?: React.CSSProperties;
@@ -90,23 +99,77 @@ function locateRangeForOccurrence(
   return range;
 }
 
+/**
+ * 去掉全部空白并小写化，返回 norm[i] → 原始字符串下标 的映射。
+ * 关键：pdf.js 文本层把相邻 span 直接拼接（常缺词间空格，如 "org Impacts" → "orgImpacts"），
+ * 而后端抽取的原文有空格。仅折叠空白治不了「缺空格」，必须把两边空白全删，才能稳定匹配；
+ * 首尾再映射回原始下标，Range 仍跨整段（含其间空白）。
+ */
+function normalizeWithMap(s: string): { norm: string; map: number[] } {
+  const map: number[] = [];
+  let norm = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (/\s/.test(ch)) continue;
+    norm += ch.toLowerCase();
+    map.push(i);
+  }
+  return { norm, map };
+}
+
+/**
+ * 在拼接页文本中按「归一化后子串」定位一段原文 → Range。
+ * 后端抽取时折叠了空白，与 pdf.js 文本层不完全一致，故归一化匹配；
+ * 整段匹配失败时退化到「开头一段锚点」，至少高亮段首。
+ */
+function locateRangeNormalized(
+  layout: { fullText: string; spans: { node: Text; start: number; end: number }[] },
+  sourceText: string,
+): Range | null {
+  if (!sourceText.trim()) return null;
+  const { norm: nFull, map } = normalizeWithMap(layout.fullText);
+  const nSrc = normalizeWithMap(sourceText).norm.trim();
+  if (!nSrc) return null;
+
+  let idx = nFull.indexOf(nSrc);
+  let matchLen = nSrc.length;
+  if (idx === -1) {
+    const anchor = nSrc.slice(0, 60);
+    idx = nFull.indexOf(anchor);
+    if (idx === -1) return null;
+    matchLen = anchor.length;
+  }
+  const origStart = map[idx];
+  const origEnd = map[Math.min(idx + matchLen - 1, map.length - 1)] + 1;
+  const startSpan = layout.spans.find((s) => s.start <= origStart && origStart < s.end);
+  const endSpan = layout.spans.find((s) => s.start < origEnd && origEnd <= s.end);
+  if (!startSpan || !endSpan) return null;
+  const range = document.createRange();
+  range.setStart(startSpan.node, origStart - startSpan.start);
+  range.setEnd(endSpan.node, origEnd - endSpan.start);
+  return range;
+}
+
 function PdfPageView({
   pdf,
   pageNumber,
   scale,
   annotations,
   onAnnotationClick,
+  highlightText,
 }: {
   pdf: PDFDocumentProxy;
   pageNumber: number;
   scale: number;
   annotations: Annotation[];
   onAnnotationClick?: (a: Annotation) => void;
+  highlightText?: string | null;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const annotLayerRef = useRef<HTMLDivElement>(null);
+  const hoverLayerRef = useRef<HTMLDivElement>(null);
   const [textLayerReady, setTextLayerReady] = useState(0);
 
   useEffect(() => {
@@ -205,11 +268,75 @@ function PdfPageView({
     }
   }, [annotations, textLayerReady, scale, onAnnotationClick]);
 
+  // 译文段落悬停联动：按行合并成描边方框，用页面百分比定位（PDF 等比缩放不重排，
+  // 百分比天然随缩放自适应；再按行合并多 span 子矩形，消除重叠）。
+  useEffect(() => {
+    const textEl = textRef.current;
+    const hoverEl = hoverLayerRef.current;
+    const wrap = wrapRef.current;
+    if (!textEl || !hoverEl || !wrap) return;
+    hoverEl.innerHTML = '';
+    if (!highlightText || !textLayerReady) return;
+
+    const layout = buildPageText(textEl);
+    const range = locateRangeNormalized(layout, highlightText);
+    if (!range) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    if (wrapRect.width === 0 || wrapRect.height === 0) return;
+
+    // 转成相对 wrap 的本地坐标
+    const raw = Array.from(range.getClientRects())
+      .filter((r) => r.width > 0 && r.height > 0)
+      .map((r) => ({
+        left: r.left - wrapRect.left,
+        top: r.top - wrapRect.top,
+        right: r.right - wrapRect.left,
+        bottom: r.bottom - wrapRect.top,
+      }))
+      .sort((a, b) => a.top - b.top || a.left - b.left);
+
+    // 按行合并：纵向重叠过半视为同一行，合并其横向范围
+    const lines: { left: number; top: number; right: number; bottom: number }[] = [];
+    for (const r of raw) {
+      const cur = lines[lines.length - 1];
+      const h = r.bottom - r.top;
+      if (cur && r.top < cur.bottom - h * 0.5) {
+        cur.left = Math.min(cur.left, r.left);
+        cur.right = Math.max(cur.right, r.right);
+        cur.top = Math.min(cur.top, r.top);
+        cur.bottom = Math.max(cur.bottom, r.bottom);
+      } else {
+        lines.push({ ...r });
+      }
+    }
+
+    const W = wrapRect.width;
+    const H = wrapRect.height;
+    const pad = 1.5; // px：方框略微外扩，框住文字边缘
+    for (const b of lines) {
+      // 过滤退化碎片（匹配起止落在行中间产生的极窄/极矮残框），避免缩放时出现小条
+      if (b.right - b.left < 8 || b.bottom - b.top < 5) continue;
+      const left = Math.max(0, b.left - pad);
+      const top = Math.max(0, b.top - pad);
+      const width = Math.min(W, b.right + pad) - left;
+      const height = Math.min(H, b.bottom + pad) - top;
+      const el = document.createElement('div');
+      el.className = 'pdf-hover-rect';
+      // 百分比定位：wrap 随缩放等比变化时，方框自动跟着缩放
+      el.style.left = `${(left / W) * 100}%`;
+      el.style.top = `${(top / H) * 100}%`;
+      el.style.width = `${(width / W) * 100}%`;
+      el.style.height = `${(height / H) * 100}%`;
+      hoverEl.appendChild(el);
+    }
+  }, [highlightText, textLayerReady, scale]);
+
   return (
     <div className="pdf-js-viewer__page" ref={wrapRef} data-page={pageNumber}>
       <canvas ref={canvasRef} />
       <div className="textLayer" ref={textRef} />
       <div className="pdf-annot-layer" ref={annotLayerRef} />
+      <div className="pdf-hover-layer" ref={hoverLayerRef} />
     </div>
   );
 }
@@ -222,6 +349,7 @@ export function PdfJsViewer({
   onSelection,
   annotations,
   onAnnotationClick,
+  highlight,
   contentRef,
   className,
   style,
@@ -230,6 +358,7 @@ export function PdfJsViewer({
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const scrollElRef = useRef<HTMLDivElement | null>(null);
 
   const setPhaseSafe = (p: PdfJsViewerPhase) => {
     setPhase(p);
@@ -280,8 +409,19 @@ export function PdfJsViewer({
   }, [url, credentials]);
 
   const assignScrollRef = (el: HTMLDivElement | null) => {
+    scrollElRef.current = el;
     if (contentRef) contentRef.current = el;
   };
+
+  // 悬停译文段落时，把对应原文所在页滚动到可视区中部
+  useEffect(() => {
+    if (!highlight) return;
+    const container = scrollElRef.current;
+    if (!container) return;
+    const pageEl = container.querySelector<HTMLElement>(`[data-page="${highlight.page}"]`);
+    pageEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlight?.page, highlight?.nonce]);
 
   /** mouseup: 解析当前 Selection → 计算页号 + 该页文本中第几次出现 */
   const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -392,6 +532,7 @@ export function PdfJsViewer({
             scale={scale}
             annotations={annotationsByPage[i + 1] || []}
             onAnnotationClick={onAnnotationClick}
+            highlightText={highlight && highlight.page === i + 1 ? highlight.text : null}
           />
         ))}
       </div>

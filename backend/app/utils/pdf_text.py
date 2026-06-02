@@ -65,8 +65,13 @@ def sentence_chunks(text: str, chunk_size: int = 512, overlap: int = 64) -> list
             cur = f"{cur} {s}"
         else:
             out.append(cur)
-            tail = cur[-overlap:] if len(cur) > overlap else cur
-            cur = f"{tail} {s}".strip()
+            # 注意：overlap==0 时不能写 cur[-overlap:]——cur[-0:] 等于 cur[0:]（整段），
+            # 会把上一块整体抄进下一块，造成雪崩式重复。overlap==0 必须从新句子重新开始。
+            if overlap > 0:
+                tail = cur[-overlap:] if len(cur) > overlap else cur
+                cur = f"{tail} {s}".strip()
+            else:
+                cur = s
     if cur:
         out.append(cur)
     return out
@@ -155,6 +160,71 @@ def translation_path(paper_id: str, target_lang: str = "zh") -> Path:
     return get_paper_path(paper_id) / f"translation.{safe_lang}.txt"
 
 
+def translation_partial_path(paper_id: str, target_lang: str = "zh") -> Path:
+    """续翻进度文件：保存已翻好的分块，失败后可从断点续翻，不必从头重来。"""
+    safe_lang = re.sub(r"[^A-Za-z0-9_-]+", "_", target_lang or "zh")
+    return get_paper_path(paper_id) / f"translation.{safe_lang}.partial.json"
+
+
+def translation_segments_path(paper_id: str, target_lang: str = "zh") -> Path:
+    """译文段落映射文件：[{index, page, source, translated}]，用于译文↔原文 PDF 联动高亮。"""
+    safe_lang = re.sub(r"[^A-Za-z0-9_-]+", "_", target_lang or "zh")
+    return get_paper_path(paper_id) / f"translation.{safe_lang}.segments.json"
+
+
+def build_translation_segments(
+    extracted: ExtractedPaperText, block_size: int = 800
+) -> list[dict]:
+    """按页 → 段落块切分，每块带页码与原文。
+
+    译文段落↔原文 PDF 联动高亮需要每个译文块知道自己来自原文哪一页、哪段。
+    clean_page_text 已把页内空白折叠，自然段边界基本丢失，故页内再按句子切到
+    ~block_size 近似「段落」粒度。index 跨页全局递增。
+    """
+    segments: list[dict] = []
+    idx = 0
+    pages = extracted.pages or [PageText(page=1, text=extracted.content)]
+    for pg in pages:
+        page_text = (pg.text or "").strip()
+        if not page_text:
+            continue
+        raw_paras = [p.strip() for p in re.split(r"\n{2,}", page_text) if p.strip()] or [
+            page_text
+        ]
+        blocks: list[str] = []
+        for para in raw_paras:
+            if len(para) <= block_size:
+                blocks.append(para)
+            else:
+                blocks.extend(sentence_chunks(para, chunk_size=block_size, overlap=0))
+        for b in blocks:
+            if b.strip():
+                segments.append({"index": idx, "page": pg.page, "source": b})
+                idx += 1
+    return segments
+
+
+def write_translation_segments(
+    paper_id: str, target_lang: str, segments: list[dict]
+) -> None:
+    translation_segments_path(paper_id, target_lang).write_text(
+        json.dumps(segments, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def read_translation_segments(paper_id: str, target_lang: str = "zh") -> list[dict] | None:
+    p = translation_segments_path(paper_id, target_lang)
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, list):
+        return None
+    return [s for s in data if isinstance(s, dict)]
+
+
 def write_body_cache(paper_id: str, extracted: ExtractedPaperText) -> None:
     paper_body_path(paper_id).write_text(extracted.content, encoding="utf-8")
     meta = {
@@ -176,16 +246,34 @@ def read_body_cache(paper_id: str) -> ExtractedPaperText | None:
         return None
     content = body_path.read_text(encoding="utf-8")
     truncated = False
+    pages: list[PageText] = []
     meta_path = paper_body_meta_path(paper_id)
     if meta_path.is_file():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             truncated = bool(meta.get("has_references_truncated"))
+            # 用 meta 里每页 char_count 把拼接正文切回各页，恢复真实页码
+            # （content = "\n\n".join(page texts)，页间 2 字符分隔）。
+            meta_pages = meta.get("pages")
+            if isinstance(meta_pages, list) and meta_pages:
+                pos = 0
+                for mp in meta_pages:
+                    if not isinstance(mp, dict):
+                        continue
+                    cc = int(mp.get("char_count") or 0)
+                    page_no = int(mp.get("page") or (len(pages) + 1))
+                    text = content[pos : pos + cc]
+                    if text.strip():
+                        pages.append(PageText(page=page_no, text=text))
+                    pos += cc + 2  # 跳过 "\n\n"
         except Exception:
             truncated = False
+            pages = []
+    if not pages and content:
+        pages = [PageText(page=1, text=content)]
     return ExtractedPaperText(
         content=content,
-        pages=[PageText(page=1, text=content)] if content else [],
+        pages=pages,
         char_count=len(content),
         has_references_truncated=truncated,
     )

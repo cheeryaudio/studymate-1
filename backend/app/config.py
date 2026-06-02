@@ -44,6 +44,13 @@ class Settings(BaseSettings):
 
     APP_ENV: Literal["development", "production"] = "development"
 
+    # SQL echo 独立开关（与 APP_ENV 解耦）：默认关，避免每条 SQL 刷屏。
+    # 调试 SQL 时在 .env 设 DB_ECHO=true 即可，不必把整个 APP_ENV 切回 development。
+    DB_ECHO: bool = False
+
+    # arq 任务队列（翻译等阻塞任务移出请求路径）。默认指向 compose 内 redis 服务。
+    REDIS_URL: str = "redis://redis:6379/0"
+
     DATABASE_URL: str = Field(
         default_factory=_default_database_url,
         description="异步 SQLite 连接串（默认指向 backend/storage/db）",
@@ -71,6 +78,11 @@ class Settings(BaseSettings):
     EMBED_BASE_URL: Optional[str] = None
     EMBED_API_KEY: Optional[str] = None
     EMBED_MODEL: str = "text-embedding-3-small"
+    # 全进程并发 embedding 请求上限。批量向量化（多篇论文同时排队）会从
+    # 多个后台任务同时打 embedding API，过高会被限流/拒绝。在 embedding
+    # provider 单例上用信号量卡住，覆盖所有调用路径（scheduler / agent 工具 /
+    # 单篇 API / RAG 查询）。
+    EMBED_MAX_CONCURRENCY: int = 3
 
     RERANK_PROVIDER: str = "none"
     RERANK_API_KEY: Optional[str] = None

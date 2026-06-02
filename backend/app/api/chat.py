@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any, AsyncGenerator
+from typing import Any, AsyncGenerator, AsyncIterator
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
@@ -111,6 +112,56 @@ async def _maybe_autotitle_conversation(
 
 def _sse_bytes(payload: dict) -> bytes:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+
+
+# SSE 注释行：浏览器 EventSource 与 fetch+stream 解析器都会跳过；nginx 看见字节
+# 就不会触发 proxy_read_timeout。用作 keepalive 心跳。
+_SSE_KEEPALIVE: bytes = b": keepalive\n\n"
+_HEARTBEAT_SENTINEL: object = object()
+
+
+async def _iter_with_heartbeat(
+    agen: AsyncIterator[Any],
+    interval: float = 20.0,
+) -> AsyncGenerator[Any, None]:
+    """转发 agen 的事件；任意 interval 秒无事件就 yield `_HEARTBEAT_SENTINEL`。
+
+    用 asyncio.Queue 解耦生产者与消费者：生产者协程跑 `async for`，主迭代用
+    wait_for 拉队列。TimeoutError 即心跳；其它异常通过队列回放。
+    """
+
+    queue: asyncio.Queue = asyncio.Queue()
+    _END = object()
+
+    async def _producer() -> None:
+        try:
+            async for ev in agen:
+                await queue.put(("ev", ev))
+        except BaseException as e:  # noqa: BLE001 — 转发到主任务统一处理
+            await queue.put(("err", e))
+        finally:
+            await queue.put(("end", _END))
+
+    task = asyncio.create_task(_producer())
+    try:
+        while True:
+            try:
+                kind, val = await asyncio.wait_for(queue.get(), timeout=interval)
+            except asyncio.TimeoutError:
+                yield _HEARTBEAT_SENTINEL
+                continue
+            if kind == "end":
+                return
+            if kind == "err":
+                raise val  # type: ignore[misc]
+            yield val
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except BaseException:  # noqa: BLE001
+                pass
 
 
 def _conversation_list_item(conv: Conversation, message_count: int) -> ConversationListItem:
@@ -1100,7 +1151,7 @@ async def chat_stream(
                             logger.warning("[chat_stream] partial save failed: %s", fe)
 
                     try:
-                      async for ev in run_agent_loop(
+                      _agen = run_agent_loop(
                         session,
                         conversation_id=body.conversation_id,
                         assistant_message_id=assistant_id,
@@ -1109,32 +1160,41 @@ async def chat_stream(
                         background_tasks=background_tasks,
                         deep=(mode == "agent"),
                         image_data_urls=image_data_urls,
-                      ):
+                      )
+                      async for ev in _iter_with_heartbeat(_agen, interval=20.0):
+                        if ev is _HEARTBEAT_SENTINEL:
+                            # 子 LLM / 慢工具静默期，喷一行 SSE 注释让 nginx 不切连接
+                            yield _SSE_KEEPALIVE
+                            continue
                         if ev.type == "tool_call" and isinstance(ev.content, dict):
                             payload = ev.content
                             yield _sse_bytes({"type": "tool_call", "content": payload})
-                            await _add_agent_event(
-                                session,
-                                body.conversation_id,
-                                assistant_id,
-                                AgentEventType.tool_call,
-                                str(payload.get("title") or "工具调用"),
-                                "running",
-                                payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
-                            )
+                            # 用独立 session 落库：心跳模式下 producer 协程同时在用主 session
+                            # 跑 agent_loop，并发触发 "Session is already flushing"。
+                            async with AsyncSessionLocal() as _sf:
+                                await _add_agent_event(
+                                    _sf,
+                                    body.conversation_id,
+                                    assistant_id,
+                                    AgentEventType.tool_call,
+                                    str(payload.get("title") or "工具调用"),
+                                    "running",
+                                    payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
+                                )
                         elif ev.type == "tool_result" and isinstance(ev.content, dict):
                             payload = ev.content
                             yield _sse_bytes({"type": "tool_result", "content": payload})
                             st = str(payload.get("status") or "success")
-                            await _add_agent_event(
-                                session,
-                                body.conversation_id,
-                                assistant_id,
-                                AgentEventType.tool_result,
-                                str(payload.get("title") or "工具结果"),
-                                st,
-                                payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
-                            )
+                            async with AsyncSessionLocal() as _sf:
+                                await _add_agent_event(
+                                    _sf,
+                                    body.conversation_id,
+                                    assistant_id,
+                                    AgentEventType.tool_result,
+                                    str(payload.get("title") or "工具结果"),
+                                    st,
+                                    payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
+                                )
                         elif ev.type == "skill_match" and isinstance(ev.content, dict):
                             yield _sse_bytes({"type": "skill_match", "content": ev.content})
                         elif ev.type == "thinking" and isinstance(ev.content, dict):

@@ -73,6 +73,7 @@ def get_embed_provider() -> BaseEmbedProvider:
         base_url=base,
         api_key=s.EMBED_API_KEY,
         model=s.EMBED_MODEL,
+        max_concurrency=getattr(s, "EMBED_MAX_CONCURRENCY", 3),
     )
 
 

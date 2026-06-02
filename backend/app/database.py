@@ -1,5 +1,7 @@
 # 异步 SQLAlchemy 引擎、AsyncSession 工厂与 get_db 依赖注入。
 
+import asyncio
+import os
 from collections.abc import AsyncGenerator
 
 from sqlalchemy import event
@@ -47,7 +49,7 @@ def _make_engine():
     connect_args = {"timeout": 30.0} if is_sqlite else {}
     engine_ = create_async_engine(
         settings.DATABASE_URL,
-        echo=settings.APP_ENV == "development",
+        echo=settings.DB_ECHO,
         connect_args=connect_args,
     )
     if is_sqlite:
@@ -70,22 +72,44 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
+def _alembic_sync_url(url: str) -> str:
+    """Alembic 用同步驱动跑迁移：把 async 驱动名换成同步等价。"""
+    return (
+        url.replace("sqlite+aiosqlite", "sqlite")
+        .replace("postgresql+asyncpg", "postgresql+psycopg")
+    )
+
+
+def _run_migrations_sync() -> None:
+    """用 Alembic 把 schema 推到 head，取代旧的 create_all。
+
+    - 既有数据库（已有表但还没 alembic_version）→ stamp head：仅写入版本标记，
+      **零 DDL、零数据改动**，安全用于当前已填充的 SQLite 库。
+    - 全新空库 → upgrade head：按基线建表；后续也会应用新迁移。
+    """
+    from alembic import command
+    from alembic.config import Config
+    from alembic.runtime.migration import MigrationContext
+    from sqlalchemy import create_engine, inspect as sa_inspect
+
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # /app
+    cfg = Config(os.path.join(base_dir, "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(base_dir, "alembic"))
+
+    sync_engine = create_engine(_alembic_sync_url(get_settings().DATABASE_URL))
+    try:
+        with sync_engine.connect() as conn:
+            current = MigrationContext.configure(conn).get_current_revision()
+            has_core_table = sa_inspect(conn).has_table("papers")
+    finally:
+        sync_engine.dispose()
+
+    if current is None and has_core_table:
+        command.stamp(cfg, "head")
+    else:
+        command.upgrade(cfg, "head")
+
+
 async def init_db() -> None:
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(_apply_lightweight_migrations)
-
-
-def _apply_lightweight_migrations(sync_conn) -> None:
-    """SQLite 加列的兜底迁移：create_all 不会给已存在的表 ALTER。
-    新增字段在此一次性补齐；已存在则跳过。"""
-    from sqlalchemy import text as _sql
-
-    # papers: embed_provider / embed_model（切换 embed 时跟踪老向量归属）
-    rows = sync_conn.execute(_sql("PRAGMA table_info(papers)")).fetchall()
-    existing = {r[1] for r in rows}
-    if existing:  # 表存在
-        if "embed_provider" not in existing:
-            sync_conn.execute(_sql("ALTER TABLE papers ADD COLUMN embed_provider VARCHAR(64)"))
-        if "embed_model" not in existing:
-            sync_conn.execute(_sql("ALTER TABLE papers ADD COLUMN embed_model VARCHAR(128)"))
+    # Alembic command.* 是同步阻塞调用，放线程池里跑，避免卡住启动 event loop。
+    await asyncio.to_thread(_run_migrations_sync)

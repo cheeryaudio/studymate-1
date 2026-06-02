@@ -19,7 +19,7 @@ from app.agents.preprocess_agent import PreprocessAgent
 from app.agents.vectorize_agent import VectorizeAgent
 from app.database import AsyncSessionLocal, get_db
 from app.models.paper import Paper, PaperStatus
-from app.models.paper_translation import PaperTranslation
+from app.models.paper_translation import PaperTranslation, PaperTranslationStatus
 from app.models.task import AgentTask
 from app.schemas.tasks import TaskListResponse, TaskOut
 from app.schemas.papers import (
@@ -42,6 +42,7 @@ from app.utils.pdf_text import (
     ExtractedPaperText,
     extract_pdf_text,
     read_body_cache,
+    read_translation_segments,
     write_body_cache,
 )
 
@@ -108,6 +109,9 @@ def _translation_to_out(
             mode="free",
             content=None,
         )
+    segments = None
+    if row.status == PaperTranslationStatus.done:
+        segments = read_translation_segments(row.paper_id, row.target_lang)
     return PaperTranslationOut(
         paper_id=paper_id,
         status=row.status.value,
@@ -118,6 +122,7 @@ def _translation_to_out(
         char_count=row.char_count,
         error_message=row.error_message,
         updated_at=row.updated_at,
+        segments=segments,
     )
 
 

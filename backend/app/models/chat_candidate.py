@@ -6,7 +6,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, func
+from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -36,7 +36,7 @@ class ChatPaperBatch(Base):
     assistant_message_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("messages.id", ondelete="CASCADE"), index=True
     )
-    query: Mapped[str] = mapped_column(String(512), default="")
+    query: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[CandidateBatchStatus] = mapped_column(
         Enum(CandidateBatchStatus, native_enum=False),
         default=CandidateBatchStatus.pending,

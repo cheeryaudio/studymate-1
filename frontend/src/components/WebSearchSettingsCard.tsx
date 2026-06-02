@@ -132,10 +132,7 @@ export function WebSearchSettingsCard() {
         marginBottom: 16,
       }}
     >
-      <h2 style={{ margin: '0 0 4px', fontSize: 16, color: C.text }}>外部搜索</h2>
-      <p style={{ margin: '0 0 12px', fontSize: 12, color: C.muted }}>
-        Allen 在 web 搜索 / 学术外搜时使用的引擎与 API Key。
-      </p>
+      <h2 style={{ margin: '0 0 12px', fontSize: 16, color: C.text }}>外部搜索</h2>
 
       {loading ? (
         <p style={{ color: C.muted, fontSize: 13 }}>加载中…</p>
@@ -169,9 +166,6 @@ export function WebSearchSettingsCard() {
                   </button>
                 );
               })}
-            </div>
-            <div style={{ fontSize: 12, color: C.muted, marginTop: 6 }}>
-              {PROVIDER_OPTIONS.find((o) => o.value === provider)?.hint}
             </div>
           </div>
 

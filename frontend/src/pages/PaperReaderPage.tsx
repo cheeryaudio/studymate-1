@@ -11,6 +11,7 @@ import {
 } from '../components/PdfJsViewer';
 import { SlideOutOnDelete } from '../components/SlideOutOnDelete';
 import { useChatStore } from '../stores/chatStore';
+import { useReaderStore } from '../stores/readerStore';
 import { toast } from '../stores/toastStore';
 import {
   READER_QUICK_PROMPTS,
@@ -67,6 +68,7 @@ export function PaperReaderPage() {
   const workspaceId = searchParams.get('ws') || null;
   const navigate = useNavigate();
   const setChatIntent = useChatStore((s) => s.setChatIntent);
+  const setLastReader = useReaderStore((s) => s.setLastReader);
   const contentRef = useRef<HTMLDivElement | null>(null);
 
   const [paper, setPaper] = useState<Paper | null>(null);
@@ -83,6 +85,9 @@ export function PaperReaderPage() {
   const [annotSaving, setAnnotSaving] = useState(false);
   const [editAnnot, setEditAnnot] = useState<Annotation | null>(null);
   const [deletingAnnotId, setDeletingAnnotId] = useState<string | null>(null);
+  // 译文段落悬停 → 原文 PDF 联动高亮
+  const [hoverSeg, setHoverSeg] = useState<{ page: number; text: string; nonce: number } | null>(null);
+  const hoverNonceRef = useRef(0);
 
   const loadAnnotations = useCallback(async () => {
     if (!paperId) return;
@@ -110,6 +115,8 @@ export function PaperReaderPage() {
     try {
       const p = await papersApi.getPaper(paperId);
       setPaper(p);
+      // 记住当前文章，供全局右下角「召回」按钮一键回到这里
+      setLastReader({ paperId, title: p.title || '未命名文献', ws: workspaceId });
       const [trRes, tasksRes] = await Promise.allSettled([
         papersApi.getPaperTranslation(paperId),
         papersApi.getPaperTasks(paperId, 8),
@@ -121,7 +128,7 @@ export function PaperReaderPage() {
     } finally {
       setLoading(false);
     }
-  }, [paperId]);
+  }, [paperId, workspaceId, setLastReader]);
 
   useEffect(() => {
     void load();
@@ -227,14 +234,34 @@ export function PaperReaderPage() {
   const translateFull = async (mode: TranslateMode) => {
     if (!paperId || fullBusy) return;
     setFullBusy(mode);
+    const okMsg = mode === 'llm' ? '高级全文翻译已保存' : '免费全文翻译已保存';
     try {
+      // 翻译已异步化（入队 worker）：POST 立即返回 running，这里轮询 GET 直到 done/failed。
       const res = await translateApi.translateFullText({
         paper_id: paperId,
         mode,
         force: mode === 'llm',
       });
       setTranslation(res);
-      toast.success(mode === 'llm' ? '高级全文翻译已保存' : '免费全文翻译已保存');
+      if (res.status === 'done') {
+        toast.success(okMsg);
+        return;
+      }
+      const deadline = Date.now() + 10 * 60 * 1000; // 最多轮询 10 分钟
+      while (Date.now() < deadline) {
+        await new Promise((r) => window.setTimeout(r, 3000));
+        const tr = await papersApi.getPaperTranslation(paperId);
+        setTranslation(tr);
+        if (tr.status === 'done') {
+          toast.success(okMsg);
+          return;
+        }
+        if (tr.status === 'failed') {
+          toast.error(tr.error_message || '翻译失败');
+          return;
+        }
+      }
+      toast.error('翻译仍在进行，请稍后刷新查看');
     } catch {
       /* axios 拦截器已提示 */
     } finally {
@@ -326,6 +353,7 @@ export function PaperReaderPage() {
               onSelection={onPdfSelection}
               annotations={annotations}
               onAnnotationClick={(a) => setEditAnnot(a)}
+              highlight={hoverSeg}
               style={{ flex: 1, minHeight: 0 }}
             />
           )}
@@ -556,6 +584,36 @@ export function PaperReaderPage() {
             </div>
             {translation?.status === 'failed' ? (
               <div style={{ color: C.err, fontSize: 13 }}>{translation.error_message || '翻译失败'}</div>
+            ) : translation?.segments && translation.segments.length > 0 ? (
+              <div>
+                <div style={{ ...smallLabel(), marginBottom: 8 }}>
+                  {translation.mode === 'llm' ? '高级翻译' : '免费翻译'} · 已保存
+                  <span style={{ color: C.muted, fontWeight: 400, marginLeft: 6 }}>
+                    （鼠标悬停某段，左侧原文会高亮对应位置）
+                  </span>
+                </div>
+                <div style={{ ...translationBox(), display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {translation.segments.map((seg) => (
+                    <div
+                      key={seg.index}
+                      onMouseEnter={() =>
+                        setHoverSeg({ page: seg.page, text: seg.source, nonce: ++hoverNonceRef.current })
+                      }
+                      onMouseLeave={() => setHoverSeg(null)}
+                      style={{
+                        padding: '4px 6px',
+                        borderRadius: 6,
+                        cursor: 'default',
+                        background:
+                          hoverSeg && hoverSeg.text === seg.source ? 'rgba(56,189,248,0.16)' : 'transparent',
+                        transition: 'background 0.1s ease',
+                      }}
+                    >
+                      {seg.translated}
+                    </div>
+                  ))}
+                </div>
+              </div>
             ) : translation?.content ? (
               <div>
                 <div style={{ ...smallLabel(), marginBottom: 8 }}>
@@ -563,6 +621,10 @@ export function PaperReaderPage() {
                 </div>
                 <div style={translationBox()}>{translation.content}</div>
               </div>
+            ) : translation?.status === 'running' ? (
+              <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
+                ⏳ 正在后台翻译，完成后会自动显示（可离开本页，稍后回来仍在处理）。
+              </p>
             ) : (
               <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
                 全文翻译会保存并绑定到这篇文献，刷新后仍可查看。

@@ -91,6 +91,13 @@ export interface PaperText {
   has_references_truncated: boolean;
 }
 
+export interface TranslationSegment {
+  index: number;
+  page: number;
+  source: string;
+  translated: string;
+}
+
 export interface PaperTranslation {
   paper_id: string;
   status: 'pending' | 'running' | 'done' | 'failed';
@@ -101,6 +108,7 @@ export interface PaperTranslation {
   char_count?: number;
   error_message?: string;
   updated_at?: string;
+  segments?: TranslationSegment[] | null;
 }
 
 export interface TranslateSelectionResult {

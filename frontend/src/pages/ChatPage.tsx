@@ -78,8 +78,6 @@ function RagMetaBanner({ meta }: { meta: RagMeta }) {
 // GraphRagPanel 之前展示 GraphRAG 内部信息（实体词命中、投票论文、策略 hybrid…），
 // 属于开发调试 UI，对普通用户没意义。已移除。
 
-const AGENT_EVENTS_PREVIEW = 2;
-
 function sourceCitationLabel(s: SearchResult): string {
   const title = s.title?.trim();
   if (title) return title;
@@ -195,52 +193,122 @@ function ChatModeSelector({
 }
 
 function ToolCallBlock({ events }: { events: AgentEvent[] }) {
-  const [showAll, setShowAll] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   if (!events.length) return null;
 
-  const hasMore = events.length > AGENT_EVENTS_PREVIEW;
-  const visible = showAll ? events : events.slice(0, AGENT_EVENTS_PREVIEW);
+  // 按工具标题聚合：批量同名工具（如 30 篇下载）合并成一行计数，避免堆叠几百条。
+  // tool_call=一次调用，tool_result=一次结果（成功/失败）；进行中 = 调用数 - 结果数。
+  const order: string[] = [];
+  const agg: Record<string, { calls: number; success: number; failed: number }> = {};
+  for (const e of events) {
+    const key = e.title || e.event_type;
+    if (!agg[key]) {
+      agg[key] = { calls: 0, success: 0, failed: 0 };
+      order.push(key);
+    }
+    if (e.event_type === 'tool_result') {
+      if (e.status === 'failed') agg[key].failed += 1;
+      else agg[key].success += 1;
+    } else {
+      agg[key].calls += 1;
+    }
+  }
+  const groups = order.map((k) => {
+    const a = agg[k];
+    const done = a.success + a.failed;
+    return {
+      title: k,
+      total: Math.max(a.calls, done),
+      success: a.success,
+      failed: a.failed,
+      running: Math.max(0, a.calls - done),
+    };
+  });
+
+  const anyRunning = groups.some((g) => g.running > 0);
+  const totalFailed = groups.reduce((n, g) => n + g.failed, 0);
+  const last = events[events.length - 1];
+  const summary = anyRunning
+    ? `正在执行：${last.title || last.event_type}…`
+    : `已完成 ${groups.length} 类工具操作${totalFailed ? ` · ${totalFailed} 项未成功` : ''}`;
+
+  const statusColor = (g: { running: number; failed: number }) =>
+    g.running > 0 ? C.warn : g.failed > 0 ? C.err : C.ok;
 
   return (
     <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {visible.map((e) => (
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          width: '100%',
+          gap: 8,
+          border: 'none',
+          background: 'transparent',
+          color: C.text,
+          cursor: 'pointer',
+          fontSize: 12,
+          padding: 0,
+        }}
+      >
+        <span>
+          {anyRunning ? '⏳ ' : totalFailed ? '⚠ ' : '✓ '}
+          {summary}
+        </span>
+        <span style={{ color: C.muted }}>{expanded ? '收起' : '详情'}</span>
+      </button>
+
+      {/* 聚合进度（始终显示，紧凑）：每类工具一行，带计数 */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+        {groups.map((g) => (
           <div
-            key={e.id}
+            key={g.title}
             style={{
-              padding: 9,
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '7px 9px',
               borderRadius: 8,
               border: `1px solid ${C.border}`,
               background: C.card,
               fontSize: 12,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ color: C.text }}>{e.title || e.event_type}</span>
+            <span style={{ color: C.text }}>
+              {g.title}
+              {g.total > 1 ? <span style={{ color: C.muted }}> ×{g.total}</span> : null}
+            </span>
+            <span style={{ color: statusColor(g), whiteSpace: 'nowrap' }}>
+              {g.running > 0 ? `进行中 ${g.running}` : ''}
+              {g.success > 0 ? ` ✓${g.success}` : ''}
+              {g.failed > 0 ? ` ✗${g.failed}` : ''}
+              {g.running === 0 && g.success === 0 && g.failed === 0 ? '已发起' : ''}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {/* 展开才显示逐条明细（仅最近 12 条，避免再次堆叠） */}
+      {expanded ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
+          <div style={{ fontSize: 11, color: C.muted }}>
+            最近明细{events.length > 12 ? `（共 ${events.length} 条，显示最近 12）` : ''}
+          </div>
+          {events.slice(-12).map((e) => (
+            <div
+              key={e.id}
+              style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11 }}
+            >
+              <span style={{ color: C.muted }}>{e.title || e.event_type}</span>
               <span style={{ color: e.status === 'failed' ? C.err : e.status === 'success' ? C.ok : C.warn }}>
                 {e.status}
               </span>
             </div>
-            {/* 不展示原始 tool_name —— title 已是友好标签 */}
-          </div>
-        ))}
-      </div>
-      {hasMore ? (
-        <button
-          type="button"
-          onClick={() => setShowAll((v) => !v)}
-          style={{
-            marginTop: 8,
-            border: 'none',
-            background: 'transparent',
-            color: C.muted,
-            cursor: 'pointer',
-            fontSize: 12,
-            padding: 0,
-          }}
-        >
-          {showAll ? '收起' : `展示全部（${events.length}）`}
-        </button>
+          ))}
+        </div>
       ) : null}
     </div>
   );

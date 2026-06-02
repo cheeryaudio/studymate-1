@@ -1,7 +1,7 @@
 # 文献 API 的 Pydantic 模型。
 
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -46,6 +46,15 @@ class PaperTextOut(BaseModel):
     has_references_truncated: bool = False
 
 
+class TranslationSegment(BaseModel):
+    """译文段落与原文 PDF 的映射单元，用于联动高亮。"""
+
+    index: int
+    page: int
+    source: str
+    translated: str
+
+
 class PaperTranslationOut(BaseModel):
     paper_id: str
     status: str
@@ -56,6 +65,8 @@ class PaperTranslationOut(BaseModel):
     char_count: Optional[int] = None
     error_message: Optional[str] = None
     updated_at: Optional[datetime] = None
+    # 段落映射（仅 status=done 且已生成时有值）；老译文/未生成为 None
+    segments: Optional[List[TranslationSegment]] = None
 
 
 class PaperStatusPatchBody(BaseModel):

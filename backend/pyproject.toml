@@ -9,6 +9,13 @@ dependencies = [
     "pydantic-settings>=2.2.0",
     "sqlalchemy[asyncio]>=2.0.29",
     "aiosqlite>=0.20.0",
+    "alembic>=1.13",
+    # Postgres 支持（additive；SQLite 仍为默认）：asyncpg 跑应用异步连接，
+    # psycopg 跑 Alembic 同步迁移。
+    "asyncpg>=0.29.0",
+    "psycopg[binary]>=3.1.0",
+    # 任务队列：把翻译/批量下载等阻塞任务移出请求路径（worker + redis）。
+    "arq>=0.26.0",
     "openai>=1.30.0",
     "httpx>=0.27.0",
     "qdrant-client>=1.9.0",

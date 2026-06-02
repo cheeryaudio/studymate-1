@@ -6,10 +6,11 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Enum, Float, String, Text, func
+from sqlalchemy import Boolean, DateTime, Enum, Float, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models.types import JSONColumn
 
 
 class MemoryKind(str, enum.Enum):
@@ -31,14 +32,14 @@ class AgentMemory(Base):
         index=True,
     )
     content: Mapped[str] = mapped_column(Text, default="")
-    tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    tags: Mapped[list[str]] = mapped_column(JSONColumn, default=list)
     source_conversation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     confidence: Mapped[float] = mapped_column(Float, default=0.8)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     # 向量是否存到 Qdrant；为空表示尚未或无法 embed（如未配置 EMBED）
     vector_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # 自由扩展字段（不强求结构）
-    extra: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    extra: Mapped[dict[str, Any]] = mapped_column(JSONColumn, default=dict)
     last_used_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

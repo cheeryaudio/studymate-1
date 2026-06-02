@@ -332,8 +332,6 @@ export function SettingsPage() {
 
       <h1 style={{ marginTop: 0, fontSize: 22 }}>设置</h1>
 
-      <p style={{ color: C.muted, fontSize: 14 }}>管理 AI 供应商与查看系统运行情况。</p>
-
       <ReadinessPanel />
 
       <p style={{ color: C.muted, fontSize: 12, marginTop: 6 }}>

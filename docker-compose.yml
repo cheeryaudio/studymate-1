@@ -16,7 +16,34 @@ services:
       - ./qdrant_storage:/qdrant/storage
     restart: unless-stopped
 
-  backend:
+  redis:
+    image: redis:7-alpine
+    # 仅 compose 内部使用（arq broker），不暴露宿主端口。
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    environment:
+      - POSTGRES_USER=studymate
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in repo .env}
+      - POSTGRES_DB=studymate
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # 不暴露宿主端口：仅 backend 经 compose 网络以 hostname `postgres` 访问。
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studymate"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend: &backend-svc
+    image: studymate-backend:latest
     build:
       context: ./backend
       args:
@@ -26,18 +53,32 @@ services:
     volumes:
       - ./backend/storage:/app/storage
       - ./backend/.env:/app/.env
-    environment:
-      - DATABASE_URL=sqlite+aiosqlite:///./storage/db/studymate.db
+    environment: &backend-env
+      # 数据库后端：默认 Postgres（compose 内服务）。回滚到 SQLite 只需把本行换回：
+      #   DATABASE_URL=sqlite+aiosqlite:///./storage/db/studymate.db
+      - DATABASE_URL=postgresql+asyncpg://studymate:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in repo .env}@postgres:5432/studymate
+      - REDIS_URL=redis://redis:6379/0
       - QDRANT_URL=http://qdrant:6333
       - STORAGE_BASE_PATH=./storage
       - HTTP_PROXY=http://host.docker.internal:10808
       - HTTPS_PROXY=http://host.docker.internal:10808
-      - NO_PROXY=qdrant,localhost,127.0.0.1,deepseek.com,api.deepseek.com,host.docker.internal,export.arxiv.org,arxiv.org,eutils.ncbi.nlm.nih.gov,api.semanticscholar.org,api.unpaywall.org,www.ncbi.nlm.nih.gov
+      - NO_PROXY=postgres,redis,qdrant,localhost,127.0.0.1,deepseek.com,api.deepseek.com,host.docker.internal,export.arxiv.org,arxiv.org,eutils.ncbi.nlm.nih.gov,api.semanticscholar.org,api.unpaywall.org,www.ncbi.nlm.nih.gov
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    depends_on:
-      - qdrant
+    depends_on: &backend-deps
+      qdrant:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
+
+  # 任务队列 worker：复用 backend 镜像，命令换成 arq。处理翻译等阻塞任务。
+  worker:
+    <<: *backend-svc
+    ports: []
+    command: ["arq", "app.worker.WorkerSettings"]
 
   # 前端无源码挂载：改 TS/React 后需重建镜像才会更新浏览器里的静态文件。
   # 例：docker compose build frontend && docker compose up -d frontend
@@ -51,3 +92,6 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+
+volumes:
+  pgdata:

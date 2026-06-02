@@ -158,10 +158,7 @@ export function AgentSettingsCard() {
         marginBottom: 16,
       }}
     >
-      <h2 style={{ margin: '0 0 4px', fontSize: 16, color: C.text }}>Agent 行为</h2>
-      <p style={{ margin: '0 0 8px', fontSize: 12, color: C.muted }}>
-        控制 Allen 单轮的最大工具调用步数、技能预设、外搜相关性过滤。
-      </p>
+      <h2 style={{ margin: '0 0 12px', fontSize: 16, color: C.text }}>Agent 行为</h2>
 
       {loading ? (
         <p style={{ color: C.muted, fontSize: 13 }}>加载中…</p>

@@ -1,6 +1,8 @@
 # 基于 OpenAI Python SDK 的兼容实现，覆盖 OpenAI / DeepSeek / Ollama 等 OpenAI 形态接口。
 
+import asyncio
 import json
+import re
 from typing import Any, AsyncGenerator, List
 
 import httpx
@@ -19,6 +21,44 @@ logger = get_logger(__name__)
 
 
 _DEFAULT_TIMEOUT = httpx.Timeout(120.0, connect=30.0)
+
+# 兜底解析「文本格式工具调用」用的正则。部分模型（mimo / Qwen / Hermes 系）不走标准
+# tool_calls 字段，而是把调用当文本塞进 content：
+#   <tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>
+# 标准解析拿不到 → 整段 XML 漏成正文、agent 误判“无工具可调”提前结束。
+_TEXT_FUNC_RE = re.compile(r"<function=([^>\s]+)\s*>(.*?)</function>", re.DOTALL)
+_TEXT_PARAM_RE = re.compile(r"<parameter=([^>\s]+)\s*>(.*?)</parameter>", re.DOTALL)
+_TEXT_TOOLCALL_BLOCK_RE = re.compile(r"<tool_call>.*?</tool_call>", re.DOTALL)
+
+
+def _parse_text_tool_calls(content: str) -> tuple[list["ToolCall"], str]:
+    """从 content 里兜底解析文本格式工具调用，并把这些片段从 content 剥离。
+
+    返回 (tool_calls, cleaned_content)。content 不含此类片段时原样返回。
+    """
+    if not content or "<function=" not in content:
+        return [], content
+    calls: list[ToolCall] = []
+    for i, m in enumerate(_TEXT_FUNC_RE.finditer(content)):
+        name = m.group(1).strip()
+        body = m.group(2) or ""
+        args: dict[str, Any] = {}
+        for pm in _TEXT_PARAM_RE.finditer(body):
+            key = pm.group(1).strip()
+            raw = (pm.group(2) or "").strip()
+            try:
+                args[key] = json.loads(raw)
+            except (json.JSONDecodeError, ValueError):
+                args[key] = raw
+        if name:
+            calls.append(ToolCall(id=f"textcall_{i}", name=name, arguments=args))
+    cleaned = _TEXT_TOOLCALL_BLOCK_RE.sub("", content)
+    cleaned = _TEXT_FUNC_RE.sub("", cleaned)
+    # 去掉残留的包裹方括号 / 空白
+    cleaned = cleaned.strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1].strip()
+    return calls, cleaned
 
 
 def _log_cache_usage(usage: Any, *, model: str, stream: bool) -> None:
@@ -148,6 +188,22 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
                     ToolCall(id=tc.id or "", name=fn_name, arguments=parsed_args)
                 )
 
+            # 兜底：标准字段没拿到工具调用，但 content 里有文本格式的 <tool_call>，
+            # 解析出来并从 content 剥离，避免整段 XML 漏成正文、agent 提前结束。
+            if not tool_calls and content and "<function=" in content:
+                text_calls, cleaned = _parse_text_tool_calls(content)
+                if text_calls:
+                    logger.warning(
+                        "[llm.tool_calls] 从 content 兜底解析出 %d 个文本格式工具调用"
+                        "（mimo/Qwen 非标准协议）：%s",
+                        len(text_calls),
+                        [c.name for c in text_calls],
+                    )
+                    tool_calls = text_calls
+                    content = cleaned
+                    if finish_reason in ("", "stop"):
+                        finish_reason = "tool_calls"
+
             return ChatWithToolsResult(
                 content=content,
                 tool_calls=tool_calls,
@@ -187,7 +243,13 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
 
 
 class OpenAICompatEmbedProvider(BaseEmbedProvider):
-    def __init__(self, base_url: str | None, api_key: str | None, model: str) -> None:
+    def __init__(
+        self,
+        base_url: str | None,
+        api_key: str | None,
+        model: str,
+        max_concurrency: int = 3,
+    ) -> None:
         self._model = model
         key = api_key or "ollama"
         self._client = AsyncOpenAI(
@@ -196,15 +258,26 @@ class OpenAICompatEmbedProvider(BaseEmbedProvider):
             timeout=_DEFAULT_TIMEOUT,
             max_retries=4,
         )
+        # 全进程并发闸：批量向量化时多个后台任务会同时调 embed()，过高并发会被
+        # 上游限流/拒绝。provider 是 lru_cache 单例，信号量挂在实例上即全局生效。
+        # 延迟创建——asyncio.Semaphore 须绑定运行中的 event loop。
+        self._max_concurrency = max(1, int(max_concurrency or 1))
+        self._sem: "asyncio.Semaphore | None" = None
+
+    def _get_sem(self) -> "asyncio.Semaphore":
+        if self._sem is None:
+            self._sem = asyncio.Semaphore(self._max_concurrency)
+        return self._sem
 
     async def embed(self, texts: List[str]) -> List[List[float]]:
         if not texts:
             return []
         try:
-            resp = await self._client.embeddings.create(
-                model=self._model,
-                input=texts,
-            )
+            async with self._get_sem():
+                resp = await self._client.embeddings.create(
+                    model=self._model,
+                    input=texts,
+                )
             data = sorted(resp.data, key=lambda d: d.index)
             return [list(d.embedding) for d in data]
         except (APIError, OpenAIError) as e:

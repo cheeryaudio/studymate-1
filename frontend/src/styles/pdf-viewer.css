@@ -86,3 +86,21 @@
 .pdf-annot-rect[data-color="purple"] { background: rgba(216, 180, 254, 0.55); }
 .pdf-annot-rect[data-color="gray"]   { background: rgba(212, 212, 212, 0.55); }
 
+/* 译文段落悬停联动：覆盖在标注层之上，事件穿透，不可点 */
+.pdf-hover-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.pdf-hover-rect {
+  position: absolute;
+  border-radius: 3px;
+  background: transparent;
+  border: 1.5px solid rgba(14, 165, 233, 0.95);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+

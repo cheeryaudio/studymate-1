@@ -192,6 +192,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "时间窗口若需要，写**一个**年份即可（如 `2024`）或用一个连字符段（如 `2023-2025`）。"
             "若关键词较多，优先**主题词在前**（如 `antimicrobial peptide`），方法/技术词放后面。"
             "若上一次 search 命中 0，应该**精简 query** 重试，不要换更复杂的 query。"
+            " "
+            "**返回的 candidate batch 已做过下载性筛选**：高风险/闭源 (high+blocked) 不进 batch，只把 low+medium 进 candidates 并按 risk 排序；"
+            "若第一轮可下载 < 用户要求的 max_results，会**自动加宽搜索一次**补齐。"
+            "被剔的题录在 `dropped_undownloadable` 字段里，**不要再二次筛**；"
+            "如果 `count < target`，可换 query 重试 / 或调 find_alternative_source 找 arXiv preprint 替代。"
         ),
         "parameters": {
             "type": "object",
@@ -1484,18 +1489,18 @@ async def _execute_tool_impl(
         if name == "set_rag_top_k":
             return await _tool_set_rag_top_k(ctx, args)
         if name == "search_external_papers":
-            # 整体硬超时 150s：内部含多次 LLM 调用（_parse_search_request /
-            # _filter_papers_by_relevance）+ arxiv/SS/pubmed 并发拉取，
-            # 任何一处 hang 会让前端无限卡在 tool_call running。
+            # 整体硬超时 240s：内部含 _parse_search_request + arxiv/SS/pubmed 并发拉取 +
+            # _filter_papers_by_relevance LLM 评分，且 T2 改造后可能跑两轮 search（顶不到 N 会加宽兜底搜一次）。
+            # 之前 150s 在 round1 大批 relevance 评分时已紧张，加 top-up 后必须延长。
             try:
                 return await asyncio.wait_for(
-                    _tool_search_external(ctx, args), timeout=150.0
+                    _tool_search_external(ctx, args), timeout=240.0
                 )
             except asyncio.TimeoutError:
                 return ToolResult(
                     ok=False,
                     summary=(
-                        "外网搜索超时（>150s）。可能 LLM 评分或外网检索 hang，"
+                        "外网搜索超时（>240s）。可能 LLM 评分或外网检索 hang，"
                         "请缩短关键词或稍后重试。"
                     ),
                     data={"error": "timeout", "tool": "search_external_papers"},
@@ -1814,6 +1819,7 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
     from app.agents.memory_store import get_research_focus
     from app.agents.download_agent import assess_download_risk, check_oa_status
     from app.config import get_settings as _gs
+    from app.rag.paper_identity import identity_keys
 
     # 长期研究方向：进 query 构造 + relevance 过滤两道闸门
     research_focus = ""
@@ -1831,78 +1837,144 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
             ctx.user_message, ctx.literature_sources, research_focus=research_focus
         )
 
-    search_agent = SearchAgent(ctx.session)
-    search_task = await search_agent.create_task(
-        "search",
-        {
-            "query": parsed_query,
-            "sources": ctx.literature_sources,
-            "max_results": expanded_search_limit(parsed_max),
-            "confirm_before_download": True,
-        },
-        None,
-    )
-    search_out = await search_agent.execute(search_task)
-    papers = list(search_out.get("papers") or [])
-
-    # 必须的 relevance gate：之前这条路径漏了，导致 agent 拉回的论文从不过 LLM 评分
     settings = _gs()
-    rejected_summaries: list[dict[str, Any]] = []
-    if settings.CHAT_SEARCH_RELEVANCE_GATE and papers:
-        kept, rejected = await _filter_papers_by_relevance(
-            ctx.user_message or parsed_query,
-            papers,
-            settings.CHAT_SEARCH_RELEVANCE_THRESHOLD,
-            research_focus=research_focus,
-        )
-        if rejected:
-            logger.info(
-                "[search_external] relevance gate: kept %d/%d, dropped %s",
-                len(kept), len(papers),
-                [(r["title"][:60], r["score"]) for r in rejected],
-            )
-            rejected_summaries = rejected
-        papers = kept
+    search_agent = SearchAgent(ctx.session)
+    oa_sem = _asyncio.Semaphore(8)
 
-    # T1: 在排队下载前，并发查每篇的 OA 状态（Unpaywall by DOI / arxiv 直判 open）。
-    # 拿到结果后，把 oa_status 拼到 paper 的 meta 上，并在工具返回里给 agent 一份 per-paper 概览，
-    # 让 agent 在 confirm 之前能识别哪些大概率拿不到。
-    oa_summaries: list[dict[str, Any]] = []
-    if papers:
-        oa_sem = _asyncio.Semaphore(8)
-
-        async def _one_oa(meta: dict) -> dict[str, Any]:
-            async with oa_sem:
-                info = await check_oa_status(
-                    doi=meta.get("doi"),
-                    arxiv_id=meta.get("arxiv_id"),
-                    timeout=8.0,
-                )
-            risk = assess_download_risk(
-                oa_status=info["oa_status"],
+    async def _annotate_oa(meta: dict) -> dict[str, Any]:
+        async with oa_sem:
+            info = await check_oa_status(
+                doi=meta.get("doi"),
                 arxiv_id=meta.get("arxiv_id"),
-                oa_url=info["oa_url"],
-                paper_url=meta.get("url"),
-                host_type=info["host_type"],
+                timeout=8.0,
             )
-            meta["oa_status"] = info["oa_status"]
-            meta["oa_url"] = info["oa_url"]
-            meta["oa_host_type"] = info["host_type"]
-            meta["download_risk"] = risk
-            return {
-                "title": (meta.get("title") or "")[:80],
-                "doi": meta.get("doi"),
-                "arxiv_id": meta.get("arxiv_id"),
-                "oa_status": info["oa_status"],
-                "host_type": info["host_type"],
-                "download_risk": risk,
-            }
+        risk = assess_download_risk(
+            oa_status=info["oa_status"],
+            arxiv_id=meta.get("arxiv_id"),
+            oa_url=info["oa_url"],
+            paper_url=meta.get("url"),
+            host_type=info["host_type"],
+        )
+        meta["oa_status"] = info["oa_status"]
+        meta["oa_url"] = info["oa_url"]
+        meta["oa_host_type"] = info["host_type"]
+        meta["download_risk"] = risk
+        return {
+            "title": (meta.get("title") or "")[:80],
+            "doi": meta.get("doi"),
+            "arxiv_id": meta.get("arxiv_id"),
+            "oa_status": info["oa_status"],
+            "host_type": info["host_type"],
+            "download_risk": risk,
+        }
 
-        try:
-            oa_summaries = await _asyncio.gather(*[_one_oa(p) for p in papers])
-        except Exception as e:
-            logger.warning("OA pre-check failed (non-fatal): %s", e)
+    async def _run_round(round_query: str, raw_limit: int) -> tuple[list[dict], list[dict], list[dict]]:
+        """跑一轮：search → relevance gate → OA pre-check。返回 (papers_with_oa, oa_summaries, relevance_rejected)。"""
+        task = await search_agent.create_task(
+            "search",
+            {
+                "query": round_query,
+                "sources": ctx.literature_sources,
+                "max_results": raw_limit,
+                "confirm_before_download": True,
+            },
+            None,
+        )
+        out = await search_agent.execute(task)
+        round_papers = list(out.get("papers") or [])
 
+        rejected_local: list[dict] = []
+        if settings.CHAT_SEARCH_RELEVANCE_GATE and round_papers:
+            kept, rejected = await _filter_papers_by_relevance(
+                ctx.user_message or round_query,
+                round_papers,
+                settings.CHAT_SEARCH_RELEVANCE_THRESHOLD,
+                research_focus=research_focus,
+            )
+            if rejected:
+                logger.info(
+                    "[search_external] relevance gate: kept %d/%d, dropped %s",
+                    len(kept), len(round_papers),
+                    [(r["title"][:60], r["score"]) for r in rejected],
+                )
+                rejected_local = rejected
+            round_papers = kept
+
+        oa_summaries_local: list[dict] = []
+        if round_papers:
+            try:
+                oa_summaries_local = await _asyncio.gather(*[_annotate_oa(p) for p in round_papers])
+            except Exception as e:
+                logger.warning("OA pre-check failed (non-fatal): %s", e)
+        return round_papers, oa_summaries_local, rejected_local
+
+    # ===== Round 1 =====
+    r1_papers, oa_summaries, rejected_summaries = await _run_round(
+        parsed_query, expanded_search_limit(parsed_max)
+    )
+
+    # T2: downloadability gate —— 进 batch 前按 download_risk 硬筛 + 排序。
+    # high/blocked 进 dropped_undownloadable，不进 candidate batch，但保留题录给 agent，
+    # 这样 agent 可以告诉用户「另外 X 篇是反爬/闭源，建议用 find_alternative_source 找 arXiv 替代」。
+    # identity_keys 做轮间去重，避免 round-2 的同一篇重复入选。
+    seen_keys: set[str] = set()
+
+    def _take(meta: dict) -> bool:
+        keys = identity_keys(meta) or {f"id:{id(meta)}"}
+        if keys & seen_keys:
+            return False
+        seen_keys.update(keys)
+        return True
+
+    downloadable: list[dict] = []
+    undownloadable: list[dict] = []
+    for p in r1_papers:
+        if not _take(p):
+            continue
+        risk = p.get("download_risk")
+        (downloadable if risk in ("low", "medium") else undownloadable).append(p)
+
+    # B: 顶不到 parsed_max 时再跑一轮加宽搜索补齐。
+    # 关键约束：topup_limit 必须 **严格大于** r1_raw_limit，否则同一 query 重跑
+    # 拿回的是同一批论文，dedup 后零新增——空跑一轮 LLM 评分。
+    # 大小按 round1 已有 + 缺口估算，避免一次评 60 篇。
+    topped_up = False
+    r1_raw_limit = expanded_search_limit(parsed_max)
+    deficit = parsed_max - len(downloadable)
+    if deficit > 0:
+        topup_limit = min(50, r1_raw_limit + max(deficit * 4, 10))
+        if topup_limit > r1_raw_limit:
+            logger.info(
+                "[search_external] top-up: round1 gave %d downloadable, target %d (deficit %d) → search %d more",
+                len(downloadable), parsed_max, deficit, topup_limit,
+            )
+            r2_papers, oa2, rej2 = await _run_round(parsed_query, topup_limit)
+            oa_summaries = oa_summaries + oa2
+            rejected_summaries = rejected_summaries + rej2
+            for p in r2_papers:
+                if not _take(p):
+                    continue
+                risk = p.get("download_risk")
+                (downloadable if risk in ("low", "medium") else undownloadable).append(p)
+            topped_up = True
+
+    # 排序：low 优先于 medium（保持相关度顺序内的相对位置）
+    downloadable.sort(key=lambda p: 0 if p.get("download_risk") == "low" else 1)
+    selected = downloadable[:parsed_max]
+    overflow_downloadable = len(downloadable) - len(selected)
+
+    dropped_undownloadable = [
+        {
+            "title": (p.get("title") or "")[:80],
+            "doi": p.get("doi"),
+            "arxiv_id": p.get("arxiv_id"),
+            "download_risk": p.get("download_risk"),
+            "oa_status": p.get("oa_status"),
+        }
+        for p in undownloadable
+    ]
+
+    # 统计按整体（含 dropped）算，让 agent 看到全貌
     oa_open_count = sum(1 for s in oa_summaries if s.get("oa_status") == "open")
     oa_closed_count = sum(1 for s in oa_summaries if s.get("oa_status") == "closed")
     oa_unknown_count = sum(1 for s in oa_summaries if s.get("oa_status") == "unknown")
@@ -1916,7 +1988,7 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
         ctx.conversation_id,
         ctx.assistant_message_id,
         parsed_query,
-        papers,
+        selected,
         limit=parsed_max,
     )
 
@@ -1930,20 +2002,32 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
     ]
     parts = []
     if n:
+        pool_total = len(downloadable) + len(undownloadable)
         parts.append(
-            f"外网检索完成，找到 {n} 篇新的候选。"
-            f"下载难度评估：稳 {risk_low}、可试 {risk_medium}、高风险 {risk_high}、闭源 {risk_blocked}。"
+            f"外网检索完成，已为你筛出 {n} 篇大概率能下载的候选"
+            f"（目标 {parsed_max} 篇，可下载池 {len(downloadable)}/{pool_total}）。"
         )
-        bad = risk_high + risk_blocked
-        if bad > 0:
+        if topped_up:
+            parts.append("（第一轮不够，触发了一次加宽兜底搜索）")
+        if len(undownloadable) > 0:
             parts.append(
-                f"⚠ 有 {bad} 篇大概率拿不到（出版方反爬 / 闭源）。"
-                "建议：(1) 排队前先跟用户讲清楚哪几篇没把握；"
-                "(2) 失败后用 find_alternative_source 找 arXiv preprint 替代。"
+                f"⚠ 另有 {len(undownloadable)} 篇被「不可下载闸」剔除（出版方反爬 / 闭源）——已**不进**候选列表，"
+                "题录在 dropped_undownloadable 字段。需要的话用 find_alternative_source 找 arXiv preprint 替代。"
+            )
+        if n < parsed_max:
+            parts.append(
+                f"⚠ 实际只凑出 {n} 篇可下载候选（用户期望 {parsed_max}）。"
+                "可以换 query 重试，或主动告知用户允许 high-risk 出版方候选（目前默认严筛）。"
             )
         parts.append("准备好后用 confirm_pending_downloads 排队，并务必跟进 wait_for_paper_pipeline。")
     else:
-        parts.append("外网检索完成，但搜到的结果与库内重复或全部被相关性过滤剔除，未生成新的下载候选。")
+        if undownloadable:
+            parts.append(
+                f"外网检索完成：搜到 {len(undownloadable)} 篇相关论文但全部被「不可下载闸」剔除（出版方反爬 / 闭源）。"
+                "建议换关键词或用 find_alternative_source 找 arXiv preprint 版本。"
+            )
+        else:
+            parts.append("外网检索完成，但搜到的结果与库内重复或全部被相关性过滤剔除，未生成新的下载候选。")
     if rejected_summaries:
         parts.append(
             f"（已剔除 {len(rejected_summaries)} 篇与研究方向不符的结果，最低分例："
@@ -1957,9 +2041,11 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
         {
             "batch_id": batch.id,
             "count": n,
+            "target": parsed_max,
             "query": parsed_query,
             "rejected": rejected_summaries,
             "research_focus_used": bool(research_focus.strip()),
+            "topped_up": topped_up,
             # T1: 给 agent 看 per-paper OA 状态，决定要不要劝退 / 找替代
             "oa_summary": {
                 "open": oa_open_count,
@@ -1973,6 +2059,10 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
                 "blocked": risk_blocked,
             },
             "papers_oa": oa_summaries,
+            # T2: 被「不可下载闸」剔除的论文，不进 batch 但留题录给 agent
+            "dropped_undownloadable": dropped_undownloadable,
+            # 通过下载性但超出 N 的，给 agent 知道还有备选
+            "overflow_downloadable": overflow_downloadable,
         },
         sse_events=sse,
     )
@@ -3773,11 +3863,32 @@ async def _tool_revectorize_stale_papers(ctx: AgentContext, args: dict) -> ToolR
             },
         )
 
-    queued: list[str] = []
-    for p in stale:
-        # 预处理会重写 chunks.json；向量化跑完会把 paper.embed_provider/model 更新为当前
-        _fire_and_forget(_run_preprocess_and_vectorize(p.id), label="_run_preprocess_and_vectorize")
-        queued.append(p.id)
+    queued: list[str] = [p.id for p in stale]
+
+    # 旧实现是 `for p in stale: _fire_and_forget(...)`——命中几十篇就同时起几十条
+    # preprocess+vectorize 流水线，全砸向 embedding/LLM API 导致限流拒绝。改为起
+    # 单个后台 worker，用信号量把同时在跑的流水线数卡在 EMBED_MAX_CONCURRENCY。
+    # （embed() 内部还有一道全局并发闸；这里再限制流水线数，连 LLM 预处理一起兜住。）
+    pipeline_concurrency = max(1, int(getattr(cfg, "EMBED_MAX_CONCURRENCY", 3) or 3))
+
+    async def _bounded_revectorize(paper_ids: list[str], concurrency: int) -> None:
+        sem = asyncio.Semaphore(concurrency)
+
+        async def _one(pid: str) -> None:
+            async with sem:
+                try:
+                    await _run_preprocess_and_vectorize(pid)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        "[revectorize_stale] paper_id=%s 预处理+向量化失败: %s", pid, e
+                    )
+
+        await asyncio.gather(*[_one(pid) for pid in paper_ids], return_exceptions=True)
+
+    _fire_and_forget(
+        _bounded_revectorize(queued, pipeline_concurrency),
+        label="revectorize_stale_bounded",
+    )
 
     return ToolResult(
         True,

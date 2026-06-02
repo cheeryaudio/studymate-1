@@ -212,6 +212,14 @@ function normalizePaperTranslation(raw: Record<string, unknown>): PaperTranslati
     error_message:
       raw.error_message != null ? String(raw.error_message) : undefined,
     updated_at: raw.updated_at != null ? String(raw.updated_at) : undefined,
+    segments: Array.isArray(raw.segments)
+      ? (raw.segments as Record<string, unknown>[]).map((s) => ({
+          index: Number(s.index ?? 0),
+          page: Number(s.page ?? 1),
+          source: String(s.source ?? ''),
+          translated: String(s.translated ?? ''),
+        }))
+      : undefined,
   };
 }
 

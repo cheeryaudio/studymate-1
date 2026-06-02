@@ -20,6 +20,10 @@ COPY pyproject.toml ./
 COPY app ./app
 COPY evals ./evals
 COPY mcp.example.json ./
+# Alembic 迁移（启动时 init_db 会 alembic upgrade/stamp head）+ 一次性脚本
+COPY alembic.ini ./
+COPY alembic ./alembic
+COPY scripts ./scripts
 
 RUN uv pip install --system --index-url ${PIP_INDEX_URL} -e .
 
