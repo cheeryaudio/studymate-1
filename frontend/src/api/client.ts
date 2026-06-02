@@ -2,6 +2,7 @@
 import axios, { type AxiosError } from 'axios';
 
 import { toast } from '../stores/toastStore';
+import { useAuthStore } from '../stores/authStore';
 import type {
   AgentEvent,
   AgentPlan,
@@ -139,12 +140,13 @@ axiosInstance.interceptors.response.use(
     }
     const s = err.response.status;
     const url = err.config?.url || '';
-    // 登录态失效（非登录接口本身的 401）→ 清 token 跳登录页
+    // 登录态失效（非登录接口本身的 401）→ 软登出：清 token + 更新 store，
+    // 让 React 路由守卫渲染登录页（Layout 卸载、轮询停止）。**不要**用
+    // window.location 硬重载——并发轮询的 401 会把它变成无限刷新、连密码都输不进去。
     if (s === 401 && !url.includes('/api/auth/')) {
-      localStorage.removeItem('studymate.token');
-      localStorage.removeItem('studymate.username');
-      toast.error('登录已过期，请重新登录');
-      if (window.location.pathname !== '/login') window.location.href = '/login';
+      const had = !!localStorage.getItem('studymate.token');
+      useAuthStore.getState().logout();
+      if (had) toast.error('登录已过期，请重新登录');
       return Promise.reject(err);
     }
     const detail = extractApiErrorDetail(err.response.data);
