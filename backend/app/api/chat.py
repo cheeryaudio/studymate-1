@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.search_agent import SearchAgent
+from app.queue import enqueue_download
 from app.agents.tool_registry import build_plan_steps, create_default_tool_registry
 from app.agents.agent_loop import run_agent_loop
 from app.agents.identity_loader import agent_identity_prompt
@@ -583,7 +584,7 @@ async def _queue_candidate_downloads(
             continue
         candidate.status = CandidateItemStatus.queued
         candidate.task_id = task_id
-        background_tasks.add_task(_background_download, task_id)
+        await enqueue_download(task_id)
         queued += 1
     batch.status = CandidateBatchStatus.queued if queued else CandidateBatchStatus.empty
     await session.commit()

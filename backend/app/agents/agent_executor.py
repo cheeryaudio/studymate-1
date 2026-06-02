@@ -18,6 +18,13 @@ from app.agents.orchestrator import Orchestrator
 from app.agents.search_agent import SearchAgent
 from app.api.papers import _run_preprocess_and_vectorize
 from app.api.tasks import queue_download_task
+from app.queue import (
+    enqueue_download,
+    enqueue_graph_batch,
+    enqueue_graph_task,
+    enqueue_preprocess_vectorize,
+    enqueue_vectorize_task,
+)
 from app.models.paper import Paper, PaperStatus
 from app.models.task import AgentTask, TaskStatus, TaskType
 from app.rag.library_helpers import (
@@ -2086,7 +2093,7 @@ async def _tool_queue_download(ctx: AgentContext, args: dict) -> ToolResult:
         return ToolResult(False, "文献不存在。", {})
     task_id = await queue_download_task(ctx.session, paper)
     await ctx.session.commit()
-    _fire_and_forget(_background_download(task_id), label="_background_download")
+    await enqueue_download(task_id)
     return ToolResult(
         True,
         f"已创建下载任务 task_id={task_id}，文献《{paper.title or paper.id}》。",
@@ -2129,7 +2136,7 @@ async def _tool_ingest(ctx: AgentContext, args: dict) -> ToolResult:
     paper.status = PaperStatus.preprocessing
     paper.updated_at = datetime.now(timezone.utc)
     await ctx.session.commit()
-    _fire_and_forget(_run_preprocess_and_vectorize(paper.id), label="_run_preprocess_and_vectorize")
+    await enqueue_preprocess_vectorize(paper.id)
     return ToolResult(
         True,
         f"已开始预处理+向量化：《{paper.title or paper.id}》，完成后状态为 vectorized。",
@@ -2199,7 +2206,7 @@ async def _tool_extract_graph(ctx: AgentContext, args: dict) -> ToolResult:
                 )
             )
         await ctx.session.commit()
-        _fire_and_forget(_run_graph_batch(task_ids, paper_ids, 2), label="_run_graph_batch")
+        await enqueue_graph_batch(task_ids, paper_ids, 2)
         return ToolResult(True, f"已为 {len(paper_ids)} 篇文献排队图谱抽取。", {"count": len(paper_ids)})
 
     pid = str(args.get("paper_id") or "").strip()
@@ -2216,7 +2223,7 @@ async def _tool_extract_graph(ctx: AgentContext, args: dict) -> ToolResult:
         )
     )
     await ctx.session.commit()
-    _fire_and_forget(_run_graph_task(task_id, pid), label="_run_graph_task")
+    await enqueue_graph_task(task_id, pid)
     return ToolResult(True, f"已排队图谱抽取任务 {task_id}。", {"task_id": task_id})
 
 
@@ -2736,7 +2743,7 @@ async def _tool_retry_task(ctx: AgentContext, args: dict) -> ToolResult:
     if task.task_type == TaskType.search:
         _fire_and_forget(_background_search(task.id), label="_background_search")
     elif task.task_type == TaskType.download:
-        _fire_and_forget(_background_download(task.id), label="_background_download")
+        await enqueue_download(task.id)
     elif task.task_type == TaskType.analyze:
         _fire_and_forget(_background_analyze(task.id), label="_background_analyze")
     elif task.task_type == TaskType.preprocess:
@@ -2745,14 +2752,14 @@ async def _tool_retry_task(ctx: AgentContext, args: dict) -> ToolResult:
         pid = str(inp.get("paper_id") or task.related_paper_id or "")
         if not pid:
             return ToolResult(False, "向量化任务缺少 paper_id。", {"task_id": tid})
-        _fire_and_forget(_background_vectorize(task.id, pid), label="_background_vectorize")
+        await enqueue_vectorize_task(task.id, pid)
     elif task.task_type == TaskType.graph:
         from app.api.graph import _run_graph_task
 
         pid = str(inp.get("paper_id") or task.related_paper_id or "")
         if not pid:
             return ToolResult(False, "图谱任务缺少 paper_id。", {"task_id": tid})
-        _fire_and_forget(_run_graph_task(task.id, pid), label="_run_graph_task")
+        await enqueue_graph_task(task.id, pid)
     else:
         return ToolResult(
             False,
@@ -2907,7 +2914,7 @@ async def _tool_force_paper_status(ctx: AgentContext, args: dict) -> ToolResult:
         _fire_and_forget(asyncio.to_thread(_move_pending_to_vectorize_job, pid), label="_move_pending_to_vectorize_job")
         triggered.append("move_pending_to_vectorize")
     if new_status == PaperStatus.preprocessing:
-        _fire_and_forget(_run_preprocess_and_vectorize(pid), label="_run_preprocess_and_vectorize")
+        await enqueue_preprocess_vectorize(pid)
         triggered.append("preprocess_and_vectorize")
 
     note = ("，已触发后续：" + ", ".join(triggered)) if triggered else ""
@@ -5572,7 +5579,7 @@ async def _tool_replace_paper_url_and_retry(ctx: AgentContext, args: dict) -> To
         )
     # queue_download_task 只 add 不 commit，必须显式 commit 否则后台 session 看不到
     await ctx.session.commit()
-    ctx.background_tasks.add_task(_background_download, task_id)
+    await enqueue_download(task_id)
 
     desc = []
     if new_arxiv_id:
@@ -5740,7 +5747,7 @@ async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResu
     try:
         task_id = await queue_download_task(ctx.session, paper)
         await ctx.session.commit()
-        _fire_and_forget(_background_download(task_id), label="_background_download")
+        await enqueue_download(task_id)
     except Exception as e:
         return ToolResult(
             True,

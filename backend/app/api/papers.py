@@ -16,6 +16,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.preprocess_agent import PreprocessAgent
+from app.queue import enqueue_preprocess_vectorize
 from app.agents.vectorize_agent import VectorizeAgent
 from app.database import AsyncSessionLocal, get_db
 from app.models.paper import Paper, PaperStatus
@@ -292,7 +293,7 @@ async def import_papers(
     await session.commit()
     for paper in imported:
         await session.refresh(paper)
-        background_tasks.add_task(_run_preprocess_and_vectorize, paper.id)
+        await enqueue_preprocess_vectorize(paper.id)
     return ImportPapersResponse(items=[_paper_to_out(p) for p in imported])
 
 
@@ -433,7 +434,7 @@ async def patch_paper_status(
     if prev == PaperStatus.pending_review and body.status == PaperStatus.preprocessing:
         background_tasks.add_task(_move_pending_to_vectorize_job, paper_id)
     if body.status == PaperStatus.preprocessing:
-        background_tasks.add_task(_run_preprocess_and_vectorize, paper_id)
+        await enqueue_preprocess_vectorize(paper_id)
 
     return _paper_to_out(paper)
 
@@ -447,7 +448,7 @@ async def fix_stuck_preprocessing(
     result = await session.execute(stmt)
     paper_ids = [row[0] for row in result.all()]
     for pid in paper_ids:
-        background_tasks.add_task(_run_preprocess_and_vectorize, pid)
+        await enqueue_preprocess_vectorize(pid)
     return {"triggered": len(paper_ids), "paper_ids": paper_ids}
 
 

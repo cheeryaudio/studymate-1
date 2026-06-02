@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.graph_agent import GraphAgent
+from app.queue import enqueue_graph_batch, enqueue_graph_task
 from app.database import AsyncSessionLocal, get_db
 from app.models.graph import GraphEntity, GraphRelation
 from app.models.paper import Paper, PaperStatus
@@ -171,7 +172,7 @@ async def extract_graph_by_paper(
     )
     session.add(task)
     await session.commit()
-    background_tasks.add_task(_run_graph_task, task_id, paper_id)
+    await enqueue_graph_task(task_id, paper_id)
     return {"task_id": task_id, "status": "pending"}
 
 
@@ -201,7 +202,7 @@ async def extract_graph_all(
         )
     await session.commit()
 
-    background_tasks.add_task(_run_graph_batch, task_ids, paper_ids, 2)
+    await enqueue_graph_batch(task_ids, paper_ids, 2)
     return {"triggered": len(paper_ids), "paper_ids": paper_ids}
 
 

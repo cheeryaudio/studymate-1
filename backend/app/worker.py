@@ -29,23 +29,54 @@ async def translate_paper_job(
     )
 
 
-# ---- 以下阻塞任务后续按 translate_paper_job 同模式迁入队列；现留桩 ----
-async def bulk_download_job(ctx, *args, **kwargs):  # TODO: 批量下载迁入队列
-    raise NotImplementedError("bulk_download_job 尚未实现")
+# ---- 下载 / 向量化 / 图谱：调用既有核心函数（各自开 session + 维护 AgentTask 状态）----
+
+async def download_job(ctx, task_id: str) -> None:
+    from app.api.tasks import _background_download
+
+    logger.info("[worker] download_job task=%s", task_id)
+    await _background_download(task_id)
 
 
-async def vectorize_job(ctx, *args, **kwargs):  # TODO: 向量化迁入队列
-    raise NotImplementedError("vectorize_job 尚未实现")
+async def preprocess_vectorize_job(ctx, paper_id: str) -> None:
+    """整条预处理→向量化→图谱流水线（与 fire-and-forget 时一致）。"""
+    from app.api.papers import _run_preprocess_and_vectorize
+
+    logger.info("[worker] preprocess_vectorize_job paper=%s", paper_id)
+    await _run_preprocess_and_vectorize(paper_id)
 
 
-async def graph_extract_job(ctx, *args, **kwargs):  # TODO: 图谱抽取迁入队列
-    raise NotImplementedError("graph_extract_job 尚未实现")
+async def vectorize_task_job(ctx, task_id: str, paper_id: str) -> None:
+    from app.api.tasks import _background_vectorize
+
+    logger.info("[worker] vectorize_task_job task=%s paper=%s", task_id, paper_id)
+    await _background_vectorize(task_id, paper_id)
+
+
+async def graph_task_job(ctx, task_id: str, paper_id: str) -> None:
+    from app.api.graph import _run_graph_task
+
+    logger.info("[worker] graph_task_job task=%s paper=%s", task_id, paper_id)
+    await _run_graph_task(task_id, paper_id)
+
+
+async def graph_batch_job(ctx, task_ids: list[str], paper_ids: list[str], concurrency: int = 2) -> None:
+    from app.api.graph import _run_graph_batch
+
+    logger.info("[worker] graph_batch_job n=%s", len(task_ids))
+    await _run_graph_batch(task_ids, paper_ids, concurrency)
 
 
 class WorkerSettings:
-    # 仅注册已实现的任务，避免误派发到桩函数
-    functions = [translate_paper_job]
+    functions = [
+        translate_paper_job,
+        download_job,
+        preprocess_vectorize_job,
+        vectorize_task_job,
+        graph_task_job,
+        graph_batch_job,
+    ]
     redis_settings = RedisSettings.from_dsn(get_settings().REDIS_URL)
     max_jobs = 4          # 同时在跑的任务上限，避免打爆 LLM/embedding
-    job_timeout = 3600    # 长文翻译可能很久
+    job_timeout = 3600    # 长任务（长文翻译/大文件向量化）可能很久
     keep_result = 3600

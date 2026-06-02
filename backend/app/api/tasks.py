@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime, timezone
 
 from app.agents.analyze_agent import AnalyzeAgent
+from app.queue import enqueue_download, enqueue_graph_task, enqueue_vectorize_task
 from app.agents.download_agent import DownloadAgent
 from app.agents.orchestrator import Orchestrator
 from app.agents.preprocess_agent import PreprocessAgent
@@ -286,7 +287,7 @@ async def create_download_task(
         raise HTTPException(status_code=404, detail="文献不存在")
     task_id = await queue_download_task(session, paper)
     await session.commit()
-    background_tasks.add_task(_background_download, task_id)
+    await enqueue_download(task_id)
     return PaperTaskQueuedResponse(task_id=task_id, status="pending")
 
 
@@ -340,7 +341,7 @@ async def create_vectorize_task(
     )
     session.add(task)
     await session.commit()
-    background_tasks.add_task(_background_vectorize, task_id, paper_id)
+    await enqueue_vectorize_task(task_id, paper_id)
     return VectorizeTaskQueuedResponse(task_id=task_id, status="pending")
 
 
@@ -411,7 +412,7 @@ async def retry_task(
     if task.task_type == TaskType.search:
         background_tasks.add_task(_background_search, task.id)
     elif task.task_type == TaskType.download:
-        background_tasks.add_task(_background_download, task.id)
+        await enqueue_download(task.id)
     elif task.task_type == TaskType.analyze:
         background_tasks.add_task(_background_analyze, task.id)
     elif task.task_type == TaskType.preprocess:
@@ -420,14 +421,14 @@ async def retry_task(
         pid = str(inp.get("paper_id") or task.related_paper_id or "")
         if not pid:
             raise HTTPException(status_code=400, detail="向量化任务缺少 paper_id")
-        background_tasks.add_task(_background_vectorize, task.id, pid)
+        await enqueue_vectorize_task(task.id, pid)
     elif task.task_type == TaskType.graph:
         from app.api.graph import _run_graph_task
 
         pid = str(inp.get("paper_id") or task.related_paper_id or "")
         if not pid:
             raise HTTPException(status_code=400, detail="图谱任务缺少 paper_id")
-        background_tasks.add_task(_run_graph_task, task.id, pid)
+        await enqueue_graph_task(task.id, pid)
     else:
         raise HTTPException(status_code=400, detail="不支持重试的任务类型")
 

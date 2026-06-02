@@ -23,30 +23,69 @@ async def get_arq_pool():
     return _pool
 
 
+async def _enqueue(job_name: str, *args, _fallback, **kwargs) -> None:
+    """通用入队：成功则交给 worker；redis 不可用时降级为进程内后台任务
+    （_fallback 是一个无参 coroutine 工厂，行为与迁移前的 fire-and-forget 一致）。"""
+    try:
+        pool = await get_arq_pool()
+        await pool.enqueue_job(job_name, *args, **kwargs)
+        logger.info("[queue] 已入队 %s args=%s", job_name, args[:2])
+    except Exception as e:
+        logger.warning("[queue] 入队 %s 失败（%s），降级为进程内后台任务", job_name, e)
+        asyncio.create_task(_fallback())
+
+
 async def enqueue_full_translation(
     paper_id: str, *, source_lang: str, target_lang: str, mode: str, force: bool
 ) -> None:
-    try:
-        pool = await get_arq_pool()
-        await pool.enqueue_job(
-            "translate_paper_job",
-            paper_id,
-            source_lang=source_lang,
-            target_lang=target_lang,
-            mode=mode,
-            force=force,
-        )
-        logger.info("[queue] 已入队翻译任务 paper=%s", paper_id)
-    except Exception as e:  # redis 不可用等 → 降级为进程内后台任务
-        logger.warning("[queue] 入队失败（%s），降级为进程内后台任务", e)
+    async def _fb():
         from app.api.translate import perform_full_translation
-
-        asyncio.create_task(
-            perform_full_translation(
-                paper_id,
-                source_lang=source_lang,
-                target_lang=target_lang,
-                mode=mode,
-                force=force,
-            )
+        await perform_full_translation(
+            paper_id, source_lang=source_lang, target_lang=target_lang, mode=mode, force=force
         )
+
+    await _enqueue(
+        "translate_paper_job", paper_id,
+        source_lang=source_lang, target_lang=target_lang, mode=mode, force=force,
+        _fallback=_fb,
+    )
+
+
+async def enqueue_download(task_id: str) -> None:
+    async def _fb():
+        from app.api.tasks import _background_download
+        await _background_download(task_id)
+
+    await _enqueue("download_job", task_id, _fallback=_fb)
+
+
+async def enqueue_preprocess_vectorize(paper_id: str) -> None:
+    async def _fb():
+        from app.api.papers import _run_preprocess_and_vectorize
+        await _run_preprocess_and_vectorize(paper_id)
+
+    await _enqueue("preprocess_vectorize_job", paper_id, _fallback=_fb)
+
+
+async def enqueue_vectorize_task(task_id: str, paper_id: str) -> None:
+    async def _fb():
+        from app.api.tasks import _background_vectorize
+        await _background_vectorize(task_id, paper_id)
+
+    await _enqueue("vectorize_task_job", task_id, paper_id, _fallback=_fb)
+
+
+async def enqueue_graph_task(task_id: str, paper_id: str) -> None:
+    async def _fb():
+        from app.api.graph import _run_graph_task
+        await _run_graph_task(task_id, paper_id)
+
+    await _enqueue("graph_task_job", task_id, paper_id, _fallback=_fb)
+
+
+async def enqueue_graph_batch(task_ids: list[str], paper_ids: list[str], concurrency: int = 2) -> None:
+    async def _fb():
+        from app.api.graph import _run_graph_batch
+        await _run_graph_batch(task_ids, paper_ids, concurrency)
+
+    await _enqueue("graph_batch_job", task_ids, paper_ids, concurrency, _fallback=_fb)
