@@ -96,6 +96,16 @@ export const axiosInstance = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
+// 每个请求自动带上登录 token
+axiosInstance.interceptors.request.use((config) => {
+  const t = localStorage.getItem('studymate.token');
+  if (t) {
+    config.headers = config.headers ?? {};
+    (config.headers as Record<string, string>).Authorization = `Bearer ${t}`;
+  }
+  return config;
+});
+
 function extractApiErrorDetail(data: { detail?: unknown } | undefined): string | null {
   const d = data?.detail;
   if (typeof d === 'string' && d.trim()) return d.trim();
@@ -128,6 +138,15 @@ axiosInstance.interceptors.response.use(
       return Promise.reject(err);
     }
     const s = err.response.status;
+    const url = err.config?.url || '';
+    // 登录态失效（非登录接口本身的 401）→ 清 token 跳登录页
+    if (s === 401 && !url.includes('/api/auth/')) {
+      localStorage.removeItem('studymate.token');
+      localStorage.removeItem('studymate.username');
+      toast.error('登录已过期，请重新登录');
+      if (window.location.pathname !== '/login') window.location.href = '/login';
+      return Promise.reject(err);
+    }
     const detail = extractApiErrorDetail(err.response.data);
     if (detail) {
       toast.error(detail);
@@ -389,9 +408,13 @@ function createSsePostStream(path: string, body: unknown, handlers: StreamHandle
   const abortController = new AbortController();
   void (async () => {
     try {
+      const _t = localStorage.getItem('studymate.token');
       const response = await fetch(`${API_BASE_URL}${path}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(_t ? { Authorization: `Bearer ${_t}` } : {}),
+        },
         body: JSON.stringify(body),
         signal: abortController.signal,
       });
@@ -603,6 +626,20 @@ export const chatApi = {
       {},
     );
     return normalizeMessage(data);
+  },
+};
+
+export const authApi = {
+  async login(username: string, password: string): Promise<{ token: string; username: string }> {
+    const { data } = await axiosInstance.post<{ token: string; username: string }>(
+      '/api/auth/login',
+      { username, password },
+    );
+    return data;
+  },
+  async me(): Promise<{ username: string }> {
+    const { data } = await axiosInstance.get<{ username: string }>('/api/auth/me');
+    return data;
   },
 };
 

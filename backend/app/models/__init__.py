@@ -1,6 +1,7 @@
 # ORM 模型聚合导出，供 Alembic / 测试与 API 引用。
 
 from app.database import Base
+from app.models.user import User
 from app.models.annotation import Annotation
 from app.models.document import Document, DocumentCitation, DocumentSection
 from app.models.experiment_plan import ExperimentPlan
@@ -67,4 +68,5 @@ __all__ = [
     "MediaAsset",
     "MediaAssetVersion",
     "ExperimentPlan",
+    "User",
 ]

@@ -29,14 +29,14 @@ from qdrant_client import AsyncQdrantClient
 
 
 
-from app.api import annotations, chat, config_api, documents, experiments, media, memories, papers, research, skills, tasks, topics, translate, voice, workspaces
+from app.api import annotations, auth, chat, config_api, documents, experiments, media, memories, papers, research, skills, tasks, topics, translate, voice, workspaces
 from app.api.graph import router as graph_router
 
 from app.config import get_settings, llm_is_ready
 
 from app.database import engine, init_db
 
-from app.middleware import ErrorHandlingMiddleware, RequestLoggingMiddleware
+from app.middleware import AuthMiddleware, ErrorHandlingMiddleware, RequestLoggingMiddleware
 
 from app.tasks.scheduler import start_scheduler, stop_scheduler
 
@@ -120,7 +120,12 @@ async def lifespan(app: FastAPI):
 
     await init_db()
 
-
+    # owner 播种失败绝不拖垮启动（鉴权问题单独排查，不让 app crash-loop）
+    try:
+        from app.auth import seed_owner
+        await seed_owner()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[auth] seed_owner 失败（不阻塞启动）：%s", e)
 
     start_scheduler()
 
@@ -172,6 +177,8 @@ app = FastAPI(title="StudyMate API", version="0.1.0", lifespan=lifespan)
 
 
 
+app.add_middleware(AuthMiddleware)
+
 app.add_middleware(ErrorHandlingMiddleware)
 
 app.add_middleware(RequestLoggingMiddleware)
@@ -203,6 +210,8 @@ if settings.APP_ENV == "development":
     )
 
 
+
+app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 
 app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 

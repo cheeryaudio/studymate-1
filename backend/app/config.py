@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     # arq 任务队列（翻译等阻塞任务移出请求路径）。默认指向 compose 内 redis 服务。
     REDIS_URL: str = "redis://redis:6379/0"
 
+    # 应用级登录（Phase 1：单用户正式登录，JWT）。nginx Basic Auth 边界保留作外层。
+    AUTH_SECRET: str = ""               # JWT 签名密钥，必填（来自 .env）；为空则鉴权关闭
+    AUTH_TOKEN_TTL_HOURS: int = 168     # token 有效期，默认 7 天
+    ADMIN_USERNAME: str = ""            # 首次启动播种 owner 账号（空则不播种）
+    ADMIN_PASSWORD: str = ""
+
     DATABASE_URL: str = Field(
         default_factory=_default_database_url,
         description="异步 SQLite 连接串（默认指向 backend/storage/db）",

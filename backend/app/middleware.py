@@ -12,10 +12,48 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.config import get_settings
+from app.auth import auth_enabled, decode_token
 from app.utils.logger import get_logger
 
 _access = get_logger("http.access")
 _err = get_logger("http.error")
+
+
+class AuthMiddleware(BaseHTTPMiddleware):
+    """应用级登录守卫：/api/* 需带有效 Bearer JWT；放行 /api/auth/* 与 OPTIONS。
+
+    AUTH_SECRET 未配置时整体放行（兼容未启用鉴权的环境）。nginx Basic Auth 仍是外层。
+    """
+
+    _EXEMPT_PREFIXES = ("/api/auth/",)
+
+    def _exempt(self, request: Request, path: str) -> bool:
+        if request.method == "OPTIONS" or not path.startswith("/api/"):
+            return True
+        if path.startswith(self._EXEMPT_PREFIXES):
+            return True
+        # 二进制文件服务（PDF / 媒体）经 <img>/<iframe>/raw fetch 加载，无法带 Bearer 头；
+        # 仍受 nginx Basic Auth 外层保护，故对其 GET 放行（不暴露给匿名公网）。
+        if request.method == "GET" and (
+            (path.startswith("/api/papers/") and path.endswith("/pdf"))
+            or (path.startswith("/api/media/") and path.endswith("/file"))
+        ):
+            return True
+        return False
+
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        path = request.url.path
+        if not auth_enabled() or self._exempt(request, path):
+            return await call_next(request)
+
+        auth = request.headers.get("Authorization", "")
+        parts = auth.split(None, 1)
+        token = parts[1].strip() if len(parts) == 2 and parts[0].lower() == "bearer" else ""
+        username = decode_token(token)
+        if not username:
+            return JSONResponse(status_code=401, content={"detail": "未登录或登录已过期"})
+        request.state.username = username
+        return await call_next(request)
 
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):

@@ -20,6 +20,7 @@ import { CommandPalette } from './CommandPalette';
 import { ReaderRecallButton } from './ReaderRecallButton';
 import { RedArrow } from './RedArrow';
 import { StudyMateLogo } from './StudyMateLogo';
+import { useAuthStore } from '../stores/authStore';
 import { TaskActivitySidebar } from './TaskActivitySidebar';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
@@ -43,6 +44,7 @@ export function useLayoutShell(): LayoutShellContextValue {
 
 export function Layout() {
   const location = useLocation();
+  const username = useAuthStore((s) => s.username);
   const navigate = useNavigate();
   const showGlobalTaskSidebar = !location.pathname.startsWith('/settings');
 
@@ -236,6 +238,27 @@ export function Layout() {
             {navItem('/memory', '长期记忆', BrainCircuit)}
             {navItem('/skills', '技能', Wrench)}
             {navItem('/settings', '设置', Settings)}
+            <button
+              type="button"
+              onClick={() => {
+                useAuthStore.getState().logout();
+                navigate('/login', { replace: true });
+              }}
+              title={username ? `当前登录：${username}` : '退出登录'}
+              style={{
+                marginTop: 6,
+                padding: '8px 10px',
+                border: 'none',
+                background: 'transparent',
+                color: C.muted,
+                cursor: 'pointer',
+                fontSize: 13,
+                textAlign: 'left',
+                borderRadius: 8,
+              }}
+            >
+              退出登录{username ? `（${username}）` : ''}
+            </button>
           </nav>
           <div
             style={{

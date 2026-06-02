@@ -16,6 +16,9 @@ dependencies = [
     "psycopg[binary]>=3.1.0",
     # 任务队列：把翻译/批量下载等阻塞任务移出请求路径（worker + redis）。
     "arq>=0.26.0",
+    # 应用级登录（Phase 1）：密码哈希 + JWT。
+    "bcrypt>=4.0",
+    "pyjwt>=2.8.0",
     "openai>=1.30.0",
     "httpx>=0.27.0",
     "qdrant-client>=1.9.0",
