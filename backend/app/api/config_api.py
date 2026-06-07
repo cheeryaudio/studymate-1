@@ -94,6 +94,10 @@ from app.schemas.config import (
 
     WebSearchSettingsUpdateBody,
 
+    LiteratureSearchSettingsOut,
+
+    LiteratureSearchSettingsUpdateBody,
+
     TranslationSettingsOut,
 
     TranslationSettingsUpdateBody,
@@ -648,6 +652,7 @@ def _rag_settings_out() -> RagSettingsOut:
         top_k=clamp_rag_top_k(),
         top_k_min=RAG_TOP_K_MIN,
         top_k_max=RAG_TOP_K_MAX,
+        min_score=float(getattr(s, "RAG_MIN_SCORE", 0.3)),
     )
 
 
@@ -663,13 +668,17 @@ async def get_rag_settings() -> RagSettingsOut:
 
 @router.post("/rag/settings/update", response_model=ProviderUpdateResponse)
 async def update_rag_settings(body: RagSettingsUpdateBody) -> ProviderUpdateResponse:
-    if body.use_rerank is None and body.top_k is None:
-        raise HTTPException(status_code=400, detail="请至少提供 use_rerank 或 top_k")
+    if body.use_rerank is None and body.top_k is None and body.min_score is None:
+        raise HTTPException(status_code=400, detail="请至少提供 use_rerank、top_k 或 min_score")
     updates: dict[str, str] = {}
     if body.use_rerank is not None:
         updates["RAG_USE_RERANK"] = "true" if body.use_rerank else "false"
     if body.top_k is not None:
         updates["RAG_TOP_K"] = str(clamp_rag_top_k(body.top_k))
+    min_score_clamped: float | None = None
+    if body.min_score is not None:
+        min_score_clamped = max(0.0, min(1.0, float(body.min_score)))
+        updates["RAG_MIN_SCORE"] = f"{min_score_clamped:.2f}"
     try:
         merge_env_updates(_ENV_PATH, updates)
         reload_settings()
@@ -683,6 +692,8 @@ async def update_rag_settings(body: RagSettingsUpdateBody) -> ProviderUpdateResp
         parts.append("已开启 RAG Rerank" if body.use_rerank else "已关闭 RAG Rerank")
     if body.top_k is not None:
         parts.append(f"默认 Top-K 已设为 {clamp_rag_top_k()}")
+    if min_score_clamped is not None:
+        parts.append(f"相关性门槛已设为 {min_score_clamped:.2f}")
     return ProviderUpdateResponse(message="；".join(parts) if parts else "RAG 设置已更新")
 
 
@@ -818,6 +829,57 @@ async def update_web_search_settings(body: WebSearchSettingsUpdateBody) -> Provi
     except ValidationError as e:
         raise HTTPException(status_code=400, detail=f"配置格式无效: {e}") from e
     return ProviderUpdateResponse(message="外搜设置已更新")
+
+
+def _literature_search_settings_out() -> LiteratureSearchSettingsOut:
+    s = get_settings()
+    raw_key = (s.SERPAPI_KEY or "").strip()
+    return LiteratureSearchSettingsOut(
+        google_scholar_enabled=bool(s.LITERATURE_GOOGLE_SCHOLAR_ENABLED),
+        serpapi_key_configured=bool(raw_key),
+        serpapi_key_preview=_mask_api_key(raw_key),
+    )
+
+
+@router.get("/literature-search", response_model=LiteratureSearchSettingsOut)
+async def get_literature_search_settings() -> LiteratureSearchSettingsOut:
+    """文献检索源：Google Scholar（经 SerpApi，用户自带 key）开关与 key。"""
+    return _literature_search_settings_out()
+
+
+@router.post("/literature-search/update", response_model=ProviderUpdateResponse)
+async def update_literature_search_settings(
+    body: LiteratureSearchSettingsUpdateBody,
+) -> ProviderUpdateResponse:
+    updates: dict[str, str] = {}
+    if body.serpapi_key is not None:
+        # 空字符串显式清空
+        updates["SERPAPI_KEY"] = body.serpapi_key.strip()
+    if body.google_scholar_enabled is not None:
+        updates["LITERATURE_GOOGLE_SCHOLAR_ENABLED"] = (
+            "true" if body.google_scholar_enabled else "false"
+        )
+    if not updates:
+        raise HTTPException(status_code=400, detail="未提供任何待更新字段")
+    # 启用 Google Scholar 但既没有现存 key、本次也没传 key → 拦截，避免空跑
+    if body.google_scholar_enabled:
+        will_have_key = bool(
+            (body.serpapi_key.strip() if body.serpapi_key is not None else "")
+            or (get_settings().SERPAPI_KEY or "").strip()
+        )
+        if not will_have_key:
+            raise HTTPException(
+                status_code=400,
+                detail="启用 Google Scholar 需先配置 SerpApi key",
+            )
+    try:
+        merge_env_updates(_ENV_PATH, updates)
+        reload_settings()
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"写入 .env 失败: {e}") from e
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"配置格式无效: {e}") from e
+    return ProviderUpdateResponse(message="文献检索源设置已更新")
 
 
 @router.get("/rag/rerank", response_model=RagRerankSettingsOut)
@@ -1019,6 +1081,11 @@ async def get_stats(session: AsyncSession = Depends(get_db)) -> SystemStatsRespo
 
     points_count = 0
 
+    # 真实集合名带 (embed provider, model) 后缀；基名 s.QDRANT_COLLECTION 查不到。
+    from app.rag.collection_names import current_chunks_collection
+
+    chunks_collection = current_chunks_collection()
+
     try:
 
         from qdrant_client import AsyncQdrantClient
@@ -1035,7 +1102,7 @@ async def get_stats(session: AsyncSession = Depends(get_db)) -> SystemStatsRespo
 
             try:
 
-                col = await client.get_collection(collection_name=s.QDRANT_COLLECTION)
+                col = await client.get_collection(collection_name=chunks_collection)
 
                 points_count = int(getattr(col, "points_count", 0) or 0)
 
@@ -1075,7 +1142,7 @@ async def get_stats(session: AsyncSession = Depends(get_db)) -> SystemStatsRespo
 
             available=v_available,
 
-            collection=s.QDRANT_COLLECTION,
+            collection=chunks_collection,
 
             points_count=points_count,
 

@@ -6,6 +6,7 @@
 # 失败时降级到纯向量检索（库里没图谱、LLM 抽实体失败、零匹配，都会降级）。
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass
@@ -13,11 +14,19 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models.graph import GraphEntity
 from app.providers import get_llm_provider
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _term_extract_timeout() -> float:
+    """抽词 LLM 调用的硬超时（秒）。GraphRAG 抽词只是收窄候选的辅助步骤，不该
+    堵在检索热路径上——某些 provider 非流式 / 推理型模型该调用要 20-30s，会把
+    /api/chat/stream 拖过 Cloudflare 容忍度。超时即降级到分词 fallback。"""
+    return float(getattr(get_settings(), "GRAPH_TERM_EXTRACT_TIMEOUT", 4.0) or 4.0)
 
 
 @dataclass
@@ -74,7 +83,10 @@ async def extract_query_terms(query: str, *, max_terms: int = 8) -> list[str]:
 
 只输出 JSON 数组（最多 {max_terms} 个，按重要性降序）：
 ["term1", "term2", ...]"""
-        resp = await llm.chat([{"role": "user", "content": prompt}])
+        resp = await asyncio.wait_for(
+            llm.chat([{"role": "user", "content": prompt}]),
+            timeout=_term_extract_timeout(),
+        )
         clean = re.sub(r"```json|```", "", resp).strip()
         m = re.search(r"\[[\s\S]*\]", clean)
         if m:

@@ -41,6 +41,7 @@ export interface RagSettings {
   top_k: number;
   top_k_min: number;
   top_k_max: number;
+  min_score: number;
 }
 
 // Agent 行为
@@ -71,6 +72,17 @@ export interface WebSearchSettingsUpdate {
   provider?: WebSearchProvider;
   searxng_url?: string;
   semantic_scholar_api_key?: string;
+}
+
+// 文献检索源：Google Scholar（经 SerpApi，用户自带 key）
+export interface LiteratureSearchSettings {
+  google_scholar_enabled: boolean;
+  serpapi_key_configured: boolean;
+  serpapi_key_preview?: string | null;
+}
+export interface LiteratureSearchSettingsUpdate {
+  google_scholar_enabled?: boolean;
+  serpapi_key?: string;
 }
 
 export interface TranslationSettings {
@@ -122,7 +134,7 @@ export interface TranslateSelectionResult {
 export interface Task {
   id: string;
   task_type: 'search' | 'download' | 'analyze' | 'preprocess' | 'vectorize' | 'graph';
-  status: 'pending' | 'running' | 'success' | 'failed';
+  status: 'pending' | 'running' | 'retrying' | 'success' | 'failed';
   input_data?: Record<string, unknown>;
   output_data?: {
     download?: {
@@ -133,6 +145,8 @@ export interface Task {
     };
   } & Record<string, unknown>;
   error_message?: string;
+  retry_count?: number;
+  next_retry_at?: string;
   related_paper_id?: string;
   created_at: string;
   started_at?: string;
@@ -146,6 +160,8 @@ export interface SearchResult {
   title?: string;
   /** 文献库本地 PDF 文件名（无标题时用于引用展示） */
   filename?: string;
+  /** 片段所在 PDF 页码（来自向量库 payload）；用于引用溯源跳转高亮，元数据回退时可能为空 */
+  page?: number | null;
 }
 
 /** 对话 RAG 检索状态（SSE rag_meta） */
@@ -323,6 +339,24 @@ export interface ProvidersStatus {
   llm: ProviderConfig;
   embed: ProviderConfig;
   rerank: ProviderConfig;
+}
+
+/** 已保存的 LLM 模型预设（按供应商区分，可一键切换为账户当前模型） */
+export interface LLMPreset {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  base_url?: string | null;
+  connection_mode: ProviderConnectionMode;
+  key_configured: boolean;
+  api_key_preview?: string | null;
+  is_active: boolean;
+}
+
+export interface LLMPresetList {
+  items: LLMPreset[];
+  active_id: string | null;
 }
 
 export interface SystemStats {
@@ -557,6 +591,161 @@ export interface Annotation {
   note: string;
   created_at?: string;
   updated_at?: string;
+}
+
+// ---------------- 学习产物（思维导图/闪卡/测验） ----------------
+
+export type ArtifactKind = 'mindmap' | 'flashcards' | 'quiz';
+export type ArtifactStatus = 'pending' | 'running' | 'done' | 'failed';
+
+export interface MindmapNode {
+  title: string;
+  children?: MindmapNode[];
+}
+export interface Flashcard {
+  front: string;
+  back: string;
+}
+export interface QuizQuestion {
+  question: string;
+  options: string[];
+  answer: number;
+  explanation?: string;
+}
+
+export interface PaperArtifact {
+  paper_id: string;
+  kind: ArtifactKind;
+  status: ArtifactStatus;
+  content: MindmapNode | Flashcard[] | QuizQuestion[] | null;
+  error_message?: string | null;
+  updated_at?: string | null;
+}
+
+// ---------------- 研究分析（共识/空白） ----------------
+
+export type AnalysisKind = 'consensus' | 'gap';
+export type AnalysisStatus = 'pending' | 'running' | 'done' | 'failed';
+export type Stance = 'support' | 'oppose' | 'neutral' | 'unclear';
+
+export interface ConsensusResult {
+  meter: { support: number; oppose: number; neutral: number; unclear: number };
+  summary: string;
+  papers: { paper_id: string; title: string; stance: Stance; reason: string }[];
+}
+export interface GapResult {
+  summary: string;
+  gaps: { title: string; detail: string }[];
+}
+
+export interface AnalysisRun {
+  id: string;
+  kind: AnalysisKind;
+  query: string;
+  status: AnalysisStatus;
+  result: ConsensusResult | GapResult | null;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ---------------- 论文播客讲解 ----------------
+
+export type PodcastStatus = 'pending' | 'running' | 'done' | 'failed';
+
+export interface PodcastTurn {
+  speaker: string;
+  text: string;
+}
+
+export interface Podcast {
+  paper_id: string;
+  status: PodcastStatus;
+  script: PodcastTurn[];
+  has_audio: boolean;
+  error_message?: string | null;
+  updated_at?: string | null;
+}
+
+// ---------------- 引文网络图谱 ----------------
+
+export type CitationRelation = 'seed' | 'reference' | 'citation' | 'related';
+
+export interface CitationNode {
+  openalex_id: string;
+  title: string;
+  year?: number | null;
+  authors: string[];
+  doi?: string | null;
+  cited_by_count: number;
+  relation: CitationRelation;
+  in_library: boolean;
+  paper_id?: string | null;
+}
+
+export interface CitationEdge {
+  source: string;
+  target: string;
+  type: string;
+}
+
+export interface CitationGraph {
+  seed_id: string;
+  seed: CitationNode;
+  nodes: CitationNode[];
+  edges: CitationEdge[];
+}
+
+// ---------------- 结构化抽取表 ----------------
+
+export type ExtractionStatus = 'pending' | 'running' | 'done' | 'failed' | 'partial';
+
+export interface ExtractionColumn {
+  key: string;
+  name: string;
+  prompt: string;
+}
+
+export interface ExtractionEvidence {
+  text: string;
+  paper_id: string;
+  score: number;
+}
+
+export interface ExtractionCell {
+  paper_id: string;
+  column_key: string;
+  value?: string | null;
+  evidence?: ExtractionEvidence[] | null;
+  status: ExtractionStatus;
+  error_message?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ExtractionTableListItem {
+  id: string;
+  name: string;
+  paper_count: number;
+  column_count: number;
+  status: ExtractionStatus;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExtractionTable {
+  id: string;
+  name: string;
+  paper_ids: string[];
+  columns: ExtractionColumn[];
+  status: ExtractionStatus;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
+  cells_total: number;
+  cells_done: number;
+  cells_failed: number;
+  cells: ExtractionCell[];
 }
 
 

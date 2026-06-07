@@ -7,6 +7,7 @@ from typing import List, Tuple
 import httpx
 
 from app.providers.base import BaseRerankProvider, ProviderError
+from app.utils.retry import retry_async
 
 
 def normalize_ollama_host(base_url: str) -> str:
@@ -41,11 +42,14 @@ class OllamaRerankProvider(BaseRerankProvider):
             "documents": documents,
             "top_n": n,
         }
-        try:
+        async def _call():
             async with httpx.AsyncClient(timeout=120.0) as client:
                 r = await client.post(url, json=payload)
                 r.raise_for_status()
-                body = r.json()
+                return r.json()
+
+        try:
+            body = await retry_async(_call, attempts=2, base_delay=0.5, max_delay=4.0, label="rerank:ollama")
         except httpx.HTTPError as e:
             raise ProviderError(f"Ollama Rerank HTTP 错误: {e}") from e
         except Exception as e:

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { PodcastPanel } from '../components/PodcastPanel';
+import { StudyArtifacts } from '../components/StudyArtifacts';
 
 import { annotationsApi, getPaperPdfUrl, papersApi, translateApi } from '../api/client';
 import {
@@ -88,6 +90,30 @@ export function PaperReaderPage() {
   // 译文段落悬停 → 原文 PDF 联动高亮
   const [hoverSeg, setHoverSeg] = useState<{ page: number; text: string; nonce: number } | null>(null);
   const hoverNonceRef = useRef(0);
+
+  // 引用溯源：从对话「检索来源」点片段跳来时，location.state 带 citeText/citePage。
+  // PDF 就绪后定位并高亮该片段（复用译文联动那套 hoverSeg → PdfJsViewer.highlight）。
+  const location = useLocation();
+  const citeState = location.state as { citeText?: string; citePage?: number | null } | null;
+  const citeAppliedRef = useRef(false);
+  useEffect(() => {
+    const text = citeState?.citeText?.trim();
+    const page = citeState?.citePage;
+    if (!text || citeAppliedRef.current) return;
+    if (pdfPhase !== 'ready') return;
+    if (!page || page < 1) return; // 无页码（元数据回退）只打开文献，不强行高亮错页
+    citeAppliedRef.current = true;
+    setHoverSeg({ page, text, nonce: ++hoverNonceRef.current });
+    // 重定位 scroll：PDF 懒渲染下，上方页面渲染后会撑高、把目标页挤走，首次
+    // scrollIntoView 容易落不准。延时再 bump nonce 触发几次重新滚动，等版面稳定。
+    const timers = [500, 1200, 2200].map((ms) =>
+      window.setTimeout(
+        () => setHoverSeg((prev) => (prev ? { ...prev, nonce: ++hoverNonceRef.current } : prev)),
+        ms,
+      ),
+    );
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [citeState, pdfPhase]);
 
   const loadAnnotations = useCallback(async () => {
     if (!paperId) return;
@@ -324,6 +350,14 @@ export function PaperReaderPage() {
               </button>
             </>
           ) : null}
+          <button
+            type="button"
+            onClick={() => navigate(`/papers/${paperId}/citations`)}
+            style={ghostBtn(C.text)}
+            title="查看该文献的引文网络（参考/被引/相似）"
+          >
+            引文图谱
+          </button>
           <button type="button" onClick={() => void load()} style={ghostBtn(C.text)}>
             刷新
           </button>
@@ -439,6 +473,8 @@ export function PaperReaderPage() {
                   </a>
                 ) : null}
               </div>
+              <PodcastPanel paperId={paperId} />
+              <StudyArtifacts paperId={paperId} />
               <div style={{ marginTop: 12 }}>
                 <div style={smallLabel()}>快捷提问</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>

@@ -32,6 +32,17 @@ class LocalPassthroughRerankProvider(BaseRerankProvider):
 
 @lru_cache
 def get_llm_provider() -> BaseLLMProvider:
+    # 优先用账户级激活预设（对话栏切换写入的「当前模型」）；未设置时回落 .env。
+    # 缓存在 active_llm.set_active_llm() 切换时被清除，故此处可安全 lru_cache。
+    from app.providers.active_llm import get_active_llm, resolve_active_base
+
+    active = get_active_llm()
+    if active:
+        return OpenAICompatLLMProvider(
+            base_url=resolve_active_base(active),
+            api_key=active.get("api_key"),
+            model=active.get("model"),
+        )
     s = get_settings()
     base = resolve_llm_api_base(s)
     return OpenAICompatLLMProvider(

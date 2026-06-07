@@ -67,6 +67,57 @@ async def graph_batch_job(ctx, task_ids: list[str], paper_ids: list[str], concur
     await _run_graph_batch(task_ids, paper_ids, concurrency)
 
 
+async def extract_table_job(ctx, table_id: str, *, only_failed: bool = False) -> None:
+    """结构化抽取表：对 论文 × 列 逐格抽取（grounding 走 RAG/正文缓存）。"""
+    from app.api.extractions import perform_extraction
+
+    logger.info("[worker] extract_table_job table=%s only_failed=%s", table_id, only_failed)
+    await perform_extraction(table_id, only_failed=only_failed)
+
+
+async def podcast_job(ctx, paper_id: str) -> None:
+    """论文播客讲解：LLM 双人脚本 → 逐句 TTS → WAV 拼接。"""
+    from app.api.podcasts import perform_podcast
+
+    logger.info("[worker] podcast_job paper=%s", paper_id)
+    await perform_podcast(paper_id)
+
+
+async def artifact_job(ctx, paper_id: str, kind: str) -> None:
+    """论文衍生学习产物（思维导图 / 闪卡 / 测验）。"""
+    from app.api.artifacts import perform_artifact
+
+    logger.info("[worker] artifact_job paper=%s kind=%s", paper_id, kind)
+    await perform_artifact(paper_id, kind)
+
+
+async def analysis_job(ctx, run_id: str) -> None:
+    """研究分析（观点共识 / 研究空白）。"""
+    from app.api.analysis import perform_analysis
+
+    logger.info("[worker] analysis_job run=%s", run_id)
+    await perform_analysis(run_id)
+
+
+async def _refresh_active_llm() -> None:
+    """worker 是独立进程，不会感知 API 侧的模型切换。启动时载入一次，并在每个
+    job 开始前刷新，保证后台任务（图谱抽取 / 翻译等用到 LLM 处）跟随当前激活预设。"""
+    try:
+        from app.providers.active_llm import load_active_llm_from_db
+
+        await load_active_llm_from_db()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[worker] 刷新激活 LLM 预设失败（回落 .env）：%s", e)
+
+
+async def on_startup(ctx) -> None:
+    await _refresh_active_llm()
+
+
+async def on_job_start(ctx) -> None:
+    await _refresh_active_llm()
+
+
 class WorkerSettings:
     functions = [
         translate_paper_job,
@@ -75,7 +126,13 @@ class WorkerSettings:
         vectorize_task_job,
         graph_task_job,
         graph_batch_job,
+        extract_table_job,
+        podcast_job,
+        artifact_job,
+        analysis_job,
     ]
+    on_startup = on_startup
+    on_job_start = on_job_start
     redis_settings = RedisSettings.from_dsn(get_settings().REDIS_URL)
     max_jobs = 4          # 同时在跑的任务上限，避免打爆 LLM/embedding
     job_timeout = 3600    # 长任务（长文翻译/大文件向量化）可能很久

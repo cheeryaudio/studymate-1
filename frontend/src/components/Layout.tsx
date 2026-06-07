@@ -11,6 +11,8 @@ import {
   Wrench,
   Settings,
   Plus,
+  Table2,
+  BarChart3,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -233,6 +235,8 @@ export function Layout() {
             {navItem('/chat', '对话', MessageSquare)}
             {navItem('/research', '研究任务', Briefcase)}
             {navItem('/papers', '文献库', Library)}
+            {navItem('/extractions', '抽取表', Table2)}
+            {navItem('/analysis', '研究分析', BarChart3)}
             {navItem('/topics', '研究主题', Lightbulb)}
             {navItem('/graph', '知识图谱', Network)}
             {navItem('/memory', '长期记忆', BrainCircuit)}

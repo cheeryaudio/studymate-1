@@ -15,6 +15,7 @@ from app.models.paper import Paper, PaperStatus
 from app.models.task import AgentTask
 from app.rag.paper_identity import find_existing_paper
 from app.utils.file_manager import get_paper_path
+from app.utils.retry import retry_async
 
 _EUTILS_ELINK = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/elink.fcgi"
 _UNPAYWALL = "https://api.unpaywall.org/v2"
@@ -185,18 +186,19 @@ async def check_oa_status(
 
     url = f"{_UNPAYWALL}/{_quote_doi(d)}"
     params = {"email": "studymate@research.tool"}
-    try:
+
+    async def _call():
         async with httpx.AsyncClient(
             timeout=timeout, follow_redirects=True, headers={"User-Agent": _API_UA}
         ) as client:
             r = await client.get(url, params=params)
-            if r.status_code == 404:
-                # Unpaywall 没收录 → 未知状态而非闭源
-                return {"oa_status": "unknown", "oa_url": None, "host_type": None, "license": None}
-            if r.status_code != 200:
-                return {"oa_status": "unknown", "oa_url": None, "host_type": None, "license": None}
-            data = r.json()
+            r.raise_for_status()  # 404/4xx 立即抛(→unknown)，429/5xx 交给 retry_async
+            return r.json()
+
+    try:
+        data = await retry_async(_call, attempts=3, base_delay=1.0, max_delay=8.0, label="unpaywall")
     except Exception:
+        # 未收录(404)/限流重试后仍失败/网络错误 → 统一按 unknown 处理，不阻断下载流程
         return {"oa_status": "unknown", "oa_url": None, "host_type": None, "license": None}
 
     is_oa = bool(data.get("is_oa"))

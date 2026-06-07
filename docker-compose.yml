@@ -62,7 +62,7 @@ services:
       - STORAGE_BASE_PATH=./storage
       - HTTP_PROXY=http://host.docker.internal:10808
       - HTTPS_PROXY=http://host.docker.internal:10808
-      - NO_PROXY=postgres,redis,qdrant,localhost,127.0.0.1,deepseek.com,api.deepseek.com,host.docker.internal,export.arxiv.org,arxiv.org,eutils.ncbi.nlm.nih.gov,api.semanticscholar.org,api.unpaywall.org,www.ncbi.nlm.nih.gov
+      - NO_PROXY=postgres,redis,qdrant,localhost,127.0.0.1,deepseek.com,api.deepseek.com,host.docker.internal,export.arxiv.org,arxiv.org,eutils.ncbi.nlm.nih.gov,api.semanticscholar.org,api.unpaywall.org,api.openalex.org,www.ncbi.nlm.nih.gov
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on: &backend-deps

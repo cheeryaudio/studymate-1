@@ -29,7 +29,7 @@ from qdrant_client import AsyncQdrantClient
 
 
 
-from app.api import annotations, auth, chat, config_api, documents, experiments, media, memories, papers, research, skills, tasks, topics, translate, voice, workspaces
+from app.api import analysis, annotations, artifacts, auth, chat, citation_graph, config_api, documents, experiments, extractions, llm_presets, media, memories, papers, podcasts, research, skills, tasks, topics, translate, voice, workspaces
 from app.api.graph import router as graph_router
 
 from app.config import get_settings, llm_is_ready
@@ -126,6 +126,13 @@ async def lifespan(app: FastAPI):
         await seed_owner()
     except Exception as e:  # noqa: BLE001
         logger.warning("[auth] seed_owner 失败（不阻塞启动）：%s", e)
+
+    # 载入账户级激活的 LLM 预设到进程内 holder（无激活则回落 .env）。容错内置。
+    try:
+        from app.providers.active_llm import load_active_llm_from_db
+        await load_active_llm_from_db()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[active_llm] 启动载入激活预设失败（回落 .env）：%s", e)
 
     start_scheduler()
 
@@ -224,7 +231,19 @@ app.include_router(tasks.router, prefix="/api/tasks", tags=["tasks"])
 
 app.include_router(translate.router, prefix="/api/translate", tags=["translate"])
 
+app.include_router(extractions.router, prefix="/api/extractions", tags=["extractions"])
+
+app.include_router(citation_graph.router, prefix="/api/citation-graph", tags=["citation-graph"])
+
+app.include_router(podcasts.router, prefix="/api/podcasts", tags=["podcasts"])
+
+app.include_router(artifacts.router, prefix="/api/artifacts", tags=["artifacts"])
+
+app.include_router(analysis.router, prefix="/api/analysis", tags=["analysis"])
+
 app.include_router(config_api.router, prefix="/api/config", tags=["config"])
+
+app.include_router(llm_presets.router, prefix="/api/config/llm-presets", tags=["llm-presets"])
 
 app.include_router(graph_router, prefix="/api/graph", tags=["graph"])
 

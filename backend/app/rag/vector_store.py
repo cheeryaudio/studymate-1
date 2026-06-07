@@ -96,6 +96,7 @@ class VectorStore:
                     "text": str(pl.get("text", "")),
                     "paper_id": str(pl.get("paper_id", "")),
                     "chunk_id": str(pl.get("chunk_id", "")),
+                    "page": pl.get("page"),  # 供引用溯源在阅读器定位高亮（可能为 None）
                     "score": float(h.score),
                 }
             )

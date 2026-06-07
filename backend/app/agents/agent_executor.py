@@ -1766,7 +1766,9 @@ async def _tool_query_rag(ctx: AgentContext, args: dict) -> ToolResult:
     strategy = (str(args.get("strategy") or "hybrid").strip().lower()) or "hybrid"
     if strategy not in ("vector", "graph", "hybrid"):
         return ToolResult(False, f"strategy 非法：{strategy}", {"error": "bad_strategy"})
-    chunks, sources, rag_meta = await answer_library_question(
+    # 仅检索：不在工具内生成 prose（agent 会基于 sources 合成最终答案）。
+    # 避免「工具内一次慢 LLM 生成（被丢弃）+ agent 再合成一遍」的双重生成。
+    _chunks, sources, rag_meta = await answer_library_question(
         ctx.session,
         ctx.conversation_id,
         question,
@@ -1775,15 +1777,30 @@ async def _tool_query_rag(ctx: AgentContext, args: dict) -> ToolResult:
         top_k=top_k,
         topic_id=topic_id,
         strategy=strategy,
+        generate_answer=False,
     )
-    answer = "".join(chunks)
     sse: list[dict] = [{"type": "rag_meta", "content": rag_meta}]
     if sources:
         sse.append({"type": "sources", "content": sources})
+    if sources:
+        # observation：把检索片段交给 agent 合成。_trim_tool_obs_data 会把每条 source
+        # 截到 ~200 字并整体硬截断到 4000，足够 agent 引用作答。
+        ctx_lines = []
+        for i, s in enumerate(sources):
+            title = str(s.get("title") or "").strip()
+            text = str(s.get("text") or "").strip()
+            head = f"[{i + 1}]" + (f" 《{title}》" if title else "")
+            ctx_lines.append(f"{head} {text}")
+        summary = (
+            f"已检索到 {len(sources)} 个相关片段（请据此作答，并标注对应文献）：\n\n"
+            + "\n\n".join(ctx_lines)
+        )
+    else:
+        summary = "本地文献库未检索到与该问题相关的片段。"
     return ToolResult(
         True,
-        answer[:2000] if answer else "RAG 未生成文本（请检查 LLM/向量库配置）。",
-        {"answer": answer, "sources": sources, "rag_meta": rag_meta},
+        summary,
+        {"sources": sources, "rag_meta": rag_meta},
         sse_events=sse,
     )
 
@@ -1849,12 +1866,23 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
     oa_sem = _asyncio.Semaphore(8)
 
     async def _annotate_oa(meta: dict) -> dict[str, Any]:
-        async with oa_sem:
-            info = await check_oa_status(
-                doi=meta.get("doi"),
-                arxiv_id=meta.get("arxiv_id"),
-                timeout=8.0,
-            )
+        # OpenAlex 在搜索阶段已带回确定的 OA 信号（open + 直链，或 closed）——
+        # 直接复用，省去一次 Unpaywall 往返；仅当缺失/unknown 时才回查 Unpaywall。
+        pre_status = meta.get("oa_status")
+        if pre_status in ("open", "closed") and (pre_status == "closed" or meta.get("oa_url")):
+            info = {
+                "oa_status": pre_status,
+                "oa_url": meta.get("oa_url"),
+                "host_type": meta.get("oa_host_type"),
+                "license": None,
+            }
+        else:
+            async with oa_sem:
+                info = await check_oa_status(
+                    doi=meta.get("doi"),
+                    arxiv_id=meta.get("arxiv_id"),
+                    timeout=8.0,
+                )
         risk = assess_download_risk(
             oa_status=info["oa_status"],
             arxiv_id=meta.get("arxiv_id"),

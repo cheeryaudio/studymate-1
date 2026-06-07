@@ -24,6 +24,7 @@ from app.agents.identity_loader import (
     agent_loop_operational_rules,
 )
 from app.agents.loop_events import AgentLoopEvent
+from app.utils.retry import RetryEvent, reset_retry_reporter, set_retry_reporter
 from app.agents.skill_loader import (
     resolve_skill,
     resolve_skills_top_k,
@@ -538,30 +539,76 @@ async def run_agent_loop(
     for step in range(max_steps):
         decision_messages = _build_decision_messages()
 
-        # 双层重试：OpenAI SDK 内部 max_retries=4，agent 层再兜底 1 次
         result_obj = None
         last_err: Exception | None = None
-        for attempt in range(2):
-            try:
-                result_obj = await llm.chat_with_tools(
-                    decision_messages,
-                    tools=tools_schema,
-                    parallel_tool_calls=True,
-                    temperature=0.15,
-                    # 8192：mimo 的 reasoning_content 会与 content 争用同一 max_tokens 预算。
-                    # 长综述 / 多步任务 4096 仍不够，给到 8192 才稳。
-                    max_tokens=8192,
-                )
-                last_err = None
-                break
-            except Exception as e:
-                last_err = e
-                logger.warning(
-                    "[agent_loop] chat_with_tools failed step=%s attempt=%s: %s",
-                    step, attempt + 1, e,
-                )
-                if attempt == 0:
-                    await asyncio.sleep(1.5)
+        streamed_answer = ""  # 本步已作为 token 流式发出的正式答案（情形 A 不再重复整段）
+
+        # 优先流式（带 tools）：答案增量实时 yield token、推理增量实时 yield thinking，
+        # 让用户在推理型模型长思考期间也有可见反馈，不再干等几十秒（也避免被 Cloudflare 判超时）。
+        # 工具步通常 content 为空、只发 tool_calls；答案步 content 非空、无 tool_calls。
+        try:
+            content_seen: list[str] = []
+            suppress_content = False  # 检测到文本格式 <function=…> 后停止把 content 当答案吐
+            reason_buf: list[str] = []
+
+            def _flush_reason() -> str:
+                t = "".join(reason_buf).strip()
+                reason_buf.clear()
+                return t
+
+            async for kind, val in llm.chat_with_tools_stream(
+                decision_messages,
+                tools=tools_schema,
+                parallel_tool_calls=True,
+                temperature=0.15,
+                # 8192：mimo 的 reasoning_content 会与 content 争用同一 max_tokens 预算。
+                max_tokens=8192,
+            ):
+                if kind == "reasoning":
+                    reason_buf.append(val)
+                    if sum(len(x) for x in reason_buf) >= 120:  # 节流：攒够一截再发，避免刷屏
+                        t = _flush_reason()
+                        if t:
+                            yield AgentLoopEvent("thinking", {"id": str(uuid.uuid4()), "step": step + 1, "text": t[:400]})
+                elif kind == "content":
+                    t = _flush_reason()  # 进入正式答案，收尾残留推理
+                    if t:
+                        yield AgentLoopEvent("thinking", {"id": str(uuid.uuid4()), "step": step + 1, "text": t[:400]})
+                    content_seen.append(val)
+                    if not suppress_content and "<function" not in "".join(content_seen):
+                        streamed_answer += val
+                        yield AgentLoopEvent("token", val)
+                    else:
+                        suppress_content = True
+                elif kind == "final":
+                    result_obj = val
+        except Exception as e:
+            last_err = e
+            logger.warning("[agent_loop] chat_with_tools_stream failed step=%s: %s", step, e)
+            if streamed_answer:
+                # 已流出部分答案，无法干净重试，避免重复输出
+                yield AgentLoopEvent("error", f"流式生成中断：{e}")
+                return
+            # 回退非流式（自带一次重试）
+            for attempt in range(2):
+                try:
+                    result_obj = await llm.chat_with_tools(
+                        decision_messages,
+                        tools=tools_schema,
+                        parallel_tool_calls=True,
+                        temperature=0.15,
+                        max_tokens=8192,
+                    )
+                    last_err = None
+                    break
+                except Exception as e2:
+                    last_err = e2
+                    logger.warning(
+                        "[agent_loop] chat_with_tools fallback failed step=%s attempt=%s: %s",
+                        step, attempt + 1, e2,
+                    )
+                    if attempt == 0:
+                        await asyncio.sleep(1.5)
         if last_err is not None or result_obj is None:
             yield AgentLoopEvent("error", str(last_err) if last_err else "LLM 调用返回空")
             return
@@ -569,6 +616,12 @@ async def run_agent_loop(
         # ---- 情形 A：LLM 不再调工具，直接给用户答复 ----
         if not result_obj.tool_calls:
             final_text = (result_obj.content or "").strip()
+            # 答案已在上方流式逐 token 发出：仅落库统计 + done，不再重复整段。
+            if streamed_answer.strip():
+                _notify_chunks.append(final_text or streamed_answer)
+                yield AgentLoopEvent("done", "")
+                _fire_long_task_notify()
+                return
             if not final_text:
                 # 空响应（无 tool_calls 且 content="") —— DeepSeek 偶发，重试 1 次再放弃
                 logger.warning(
@@ -688,8 +741,67 @@ async def run_agent_loop(
 
         exec_results: list[tuple[ToolCall, ToolResult]] = []
         if runnable:
-            for tc in runnable:
-                exec_results.append(await _run_one(tc))
+            # 工具内部的外部调用（检索源 / 抓取 / embed 等）若触发重试，经 retry_async
+            # 的 reporter 推到队列；这里边跑工具边把"重试中"事件实时 yield 给前端，
+            # 避免长退避期间前端看起来像卡死。
+            retry_q: asyncio.Queue = asyncio.Queue()
+
+            def _push_retry(ev: RetryEvent) -> None:
+                retry_q.put_nowait(ev)
+
+            rtoken = set_retry_reporter(_push_retry)
+            try:
+                for tc in runnable:
+                    fut = asyncio.ensure_future(_run_one(tc))
+                    while not fut.done():
+                        try:
+                            ev: RetryEvent = await asyncio.wait_for(retry_q.get(), timeout=0.3)
+                        except asyncio.TimeoutError:
+                            continue
+                        yield AgentLoopEvent(
+                            "retry",
+                            {
+                                "id": str(uuid.uuid4()),
+                                "event_type": "retry",
+                                "title": tc.name,
+                                "status": "retrying",
+                                "payload": {
+                                    "tool_name": tc.name,
+                                    "tool_call_id": tc.id,
+                                    "attempt": ev.attempt,
+                                    "max_attempts": ev.max_attempts,
+                                    "delay": ev.delay,
+                                    "reason": ev.error,
+                                    "label": ev.label,
+                                    "step": step + 1,
+                                },
+                            },
+                        )
+                    # 排空该工具执行期间残留的重试事件
+                    while not retry_q.empty():
+                        ev = retry_q.get_nowait()
+                        yield AgentLoopEvent(
+                            "retry",
+                            {
+                                "id": str(uuid.uuid4()),
+                                "event_type": "retry",
+                                "title": tc.name,
+                                "status": "retrying",
+                                "payload": {
+                                    "tool_name": tc.name,
+                                    "tool_call_id": tc.id,
+                                    "attempt": ev.attempt,
+                                    "max_attempts": ev.max_attempts,
+                                    "delay": ev.delay,
+                                    "reason": ev.error,
+                                    "label": ev.label,
+                                    "step": step + 1,
+                                },
+                            },
+                        )
+                    exec_results.append(fut.result())
+            finally:
+                reset_retry_reporter(rtoken)
         # 通知统计：仅数"实际执行的"调用；用过 update_task_plan 即视为含 plan
         _notify_tool_calls += len(runnable)
         if any(tc.name == "update_task_plan" for tc in runnable):

@@ -17,6 +17,8 @@ class TaskOut(BaseModel):
     input_data: Optional[dict[str, Any]] = None
     output_data: Optional[dict[str, Any]] = None
     error_message: Optional[str] = None
+    retry_count: int = 0
+    next_retry_at: Optional[datetime] = None
     related_paper_id: Optional[str] = None
     created_at: Optional[datetime] = None
     started_at: Optional[datetime] = None
@@ -43,7 +45,7 @@ class SearchTaskCreateBody(BaseModel):
     @field_validator("sources")
     @classmethod
     def validate_sources(cls, v: list[str]) -> list[str]:
-        allowed = {"arxiv", "semantic_scholar", "pubmed"}
+        allowed = {"openalex", "arxiv", "semantic_scholar", "pubmed", "google_scholar"}
         for s in v:
             if s not in allowed:
                 raise ValueError(f"非法 source: {s}，允许 {allowed}")

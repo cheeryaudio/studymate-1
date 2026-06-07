@@ -116,7 +116,7 @@ class ChatStreamBody(BaseModel):
     def validate_sources(cls, v: Optional[list[str]]) -> Optional[list[str]]:
         if not v:
             return None
-        allowed = {"arxiv", "semantic_scholar", "pubmed"}
+        allowed = {"openalex", "arxiv", "semantic_scholar", "pubmed", "google_scholar"}
         out = [s for s in v if s in allowed]
         return out or None
 

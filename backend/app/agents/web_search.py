@@ -10,6 +10,7 @@ import httpx
 
 from app.config import get_settings
 from app.utils.logger import get_logger
+from app.utils.retry import retry_async
 
 logger = get_logger(__name__)
 
@@ -40,10 +41,14 @@ async def _search_searxng(query: str, max_results: int) -> list[WebSearchHit]:
         "safesearch": "0",
         "language": "auto",
     }
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        r = await client.get(f"{base}/search", params=params)
-        r.raise_for_status()
-        data = r.json()
+    async def _call():
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            r = await client.get(f"{base}/search", params=params)
+            r.raise_for_status()
+            return r.json()
+
+    # 有 DDG 兜底，故只做一次短退避重试，避免拖慢；瞬时 5xx/限速时仍给一次机会。
+    data = await retry_async(_call, attempts=2, base_delay=0.5, max_delay=4.0, label="searxng")
     out: list[WebSearchHit] = []
     for item in (data.get("results") or [])[:max_results]:
         title = str(item.get("title") or "").strip()

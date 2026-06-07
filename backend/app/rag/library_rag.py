@@ -179,8 +179,14 @@ async def answer_library_question(
     top_k: int | None = None,
     topic_id: str | None = None,
     strategy: str = "hybrid",
+    generate_answer: bool = True,
 ) -> tuple[list[str], list[dict], dict[str, Any]]:
     """基于本地文献库检索并流式生成回答。
+
+    generate_answer=False：只检索、不调 LLM 生成 prose（返回 chunks=[]）。用于
+    agent loop 内的 query_library_rag——agent 会拿 sources 自己合成最终答案，工具
+    再生成一遍 prose 是纯浪费（observation 里 answer 字段本就被 _trim 丢弃），且把
+    一次慢 LLM 调用堵在工具执行里，拖长「running query library rag」。
 
     topic_id：可选，限定检索范围只在某个主题下的论文中。
     strategy：vector | graph | hybrid（默认）。详见 gather_library_rows。
@@ -307,6 +313,10 @@ async def answer_library_question(
             openai_msgs.append({"role": m.role, "content": m.content})
 
     chunks: list[str] = []
+    # 仅检索模式：跳过 prose 生成，把上下文交给调用方（agent）自行合成。
+    if not generate_answer:
+        return chunks, rag_sources, rag_meta
+
     if not llm_is_ready(get_settings()):
         chunks.append(
             "当前 LLM 未就绪：云厂商需配置 API Key；Ollama 需配置 Base URL（Key 可留空）。"

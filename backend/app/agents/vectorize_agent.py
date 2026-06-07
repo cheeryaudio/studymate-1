@@ -37,10 +37,19 @@ class VectorizeAgent(BaseAgent):
         except Exception as e:
             raise RuntimeError("Embedding 供应商未配置，无法向量化") from e
 
+        # 上下文化分块：嵌入用文本前置论文标题（payload 仍存原文，见 store.upsert）。
+        settings_now = get_settings()
+        contextual = bool(getattr(settings_now, "RAG_CONTEXTUAL_CHUNKS", False))
+        if contextual:
+            from app.rag.contextual import contextual_embed_text
+
         all_vectors: list[list[float]] = []
         for i in range(0, len(chunks), 32):
             batch = chunks[i : i + 32]
-            texts = [str(c.get("text", "")) for c in batch]
+            if contextual:
+                texts = [contextual_embed_text(paper.title, str(c.get("text", ""))) for c in batch]
+            else:
+                texts = [str(c.get("text", "")) for c in batch]
             vecs = await embedder.embed(texts)
             all_vectors.extend(vecs)
 

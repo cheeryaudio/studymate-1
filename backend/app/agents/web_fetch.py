@@ -8,6 +8,7 @@ import httpx
 
 from app.config import get_settings
 from app.utils.logger import get_logger
+from app.utils.retry import retry_async
 
 logger = get_logger(__name__)
 
@@ -71,19 +72,26 @@ async def fetch_url(
     max_bytes = int(settings.FETCH_URL_MAX_BYTES or 2_000_000)
     max_chars = max_chars or 20_000
 
-    async with httpx.AsyncClient(
-        timeout=20.0,
-        follow_redirects=True,
-        headers=_DEFAULT_HEADERS,
-    ) as client:
-        # 用 stream 可以提前截断；这里直接 get 简化，后端有 size cap 由 raise_for_status 后再切
-        resp = await client.get(url)
-        resp.raise_for_status()
-        ctype = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
-        raw = resp.content[:max_bytes]
-        truncated_bytes = len(resp.content) > max_bytes
+    async def _call() -> tuple[bytes, str, str]:
+        async with httpx.AsyncClient(
+            timeout=20.0,
+            follow_redirects=True,
+            headers=_DEFAULT_HEADERS,
+        ) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            ctype_ = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
+            return resp.content, ctype_, str(resp.url)
 
-    final_url = str(resp.url)
+    full, ctype, final_url = await retry_async(
+        _call,
+        attempts=max(2, int(settings.EXTERNAL_RETRY_ATTEMPTS)),
+        base_delay=float(settings.EXTERNAL_RETRY_BASE_DELAY),
+        max_delay=float(settings.EXTERNAL_RETRY_MAX_DELAY),
+        label="web_fetch",
+    )
+    raw = full[:max_bytes]
+    truncated_bytes = len(full) > max_bytes
     try:
         text = raw.decode("utf-8", errors="replace")
     except Exception as e:

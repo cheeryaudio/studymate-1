@@ -5,11 +5,13 @@ import React, { useEffect, useState } from 'react';
 
 import { configApi, getApiBaseUrl } from '../api/client';
 import { ProviderEditCard } from '../components/ProviderEditCard';
+import { LLMPresetsCard } from '../components/LLMPresetsCard';
 import { ReadinessPanel } from '../components/ReadinessPanel';
 import { RagSettingsCard } from '../components/RagSettingsCard';
 import { AgentSettingsCard } from '../components/AgentSettingsCard';
 import { MemorySettingsCard } from '../components/MemorySettingsCard';
 import { WebSearchSettingsCard } from '../components/WebSearchSettingsCard';
+import { LiteratureSearchSettingsCard } from '../components/LiteratureSearchSettingsCard';
 import { MultimodalSettingsCard } from '../components/MultimodalSettingsCard';
 import { VoiceSettingsCard } from '../components/VoiceSettingsCard';
 import { TranslationSettingsCard } from '../components/TranslationSettingsCard';
@@ -464,6 +466,8 @@ export function SettingsPage() {
 
               />
 
+              <LLMPresetsCard />
+
               <RagSettingsCard />
 
               <AgentSettingsCard />
@@ -471,6 +475,8 @@ export function SettingsPage() {
               <MemorySettingsCard />
 
               <WebSearchSettingsCard />
+
+              <LiteratureSearchSettingsCard />
 
             </>
 

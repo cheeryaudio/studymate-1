@@ -32,7 +32,27 @@ class PaperSource(str, enum.Enum):
     arxiv = "arxiv"
     semanticscholar = "semanticscholar"
     pubmed = "pubmed"
+    openalex = "openalex"
+    google_scholar = "google_scholar"
     manual = "manual"
+
+
+def paper_source_from_raw(raw: object) -> "PaperSource":
+    """把检索结果里的 source 字符串归一为 PaperSource 枚举（未知回退 arxiv）。
+    各源命名不一致（如 semantic_scholar vs semanticscholar），统一在此处理，
+    避免在多个建 Paper 的地方重复映射、导致漏判（曾把 openalex 误判成 arxiv）。"""
+    s = str(raw or "arxiv").lower()
+    if s in ("semantic_scholar", "semanticscholar"):
+        return PaperSource.semanticscholar
+    if s == "pubmed":
+        return PaperSource.pubmed
+    if s == "openalex":
+        return PaperSource.openalex
+    if s in ("google_scholar", "googlescholar", "scholar"):
+        return PaperSource.google_scholar
+    if s == "manual":
+        return PaperSource.manual
+    return PaperSource.arxiv
 
 
 class Paper(Base):

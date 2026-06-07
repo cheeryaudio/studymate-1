@@ -83,6 +83,38 @@ async def enqueue_graph_task(task_id: str, paper_id: str) -> None:
     await _enqueue("graph_task_job", task_id, paper_id, _fallback=_fb)
 
 
+async def enqueue_extraction(table_id: str, *, only_failed: bool = False) -> None:
+    async def _fb():
+        from app.api.extractions import perform_extraction
+        await perform_extraction(table_id, only_failed=only_failed)
+
+    await _enqueue("extract_table_job", table_id, only_failed=only_failed, _fallback=_fb)
+
+
+async def enqueue_podcast(paper_id: str) -> None:
+    async def _fb():
+        from app.api.podcasts import perform_podcast
+        await perform_podcast(paper_id)
+
+    await _enqueue("podcast_job", paper_id, _fallback=_fb)
+
+
+async def enqueue_artifact(paper_id: str, kind: str) -> None:
+    async def _fb():
+        from app.api.artifacts import perform_artifact
+        await perform_artifact(paper_id, kind)
+
+    await _enqueue("artifact_job", paper_id, kind, _fallback=_fb)
+
+
+async def enqueue_analysis(run_id: str) -> None:
+    async def _fb():
+        from app.api.analysis import perform_analysis
+        await perform_analysis(run_id)
+
+    await _enqueue("analysis_job", run_id, _fallback=_fb)
+
+
 async def enqueue_graph_batch(task_ids: list[str], paper_ids: list[str], concurrency: int = 2) -> None:
     async def _fb():
         from app.api.graph import _run_graph_batch

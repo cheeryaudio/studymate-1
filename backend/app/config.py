@@ -138,6 +138,45 @@ class Settings(BaseSettings):
         le=30,
         description="RAG 默认召回片段数（Top-K）；Agent 可在单次工具调用中覆盖",
     )
+    RAG_RECALL_MULTIPLIER: int = Field(
+        default=3,
+        ge=1,
+        le=20,
+        description=(
+            "rerank 前的候选池倍数：向量召回 top_k * 该值 条再交给 reranker 精排。"
+            "调大让 reranker 有更丰富的候选可选（尤其配合单篇配额提升覆盖率），代价是 rerank 略增耗时。"
+        ),
+    )
+    RAG_MAX_CHUNKS_PER_PAPER: int = Field(
+        default=3,
+        ge=0,
+        description=(
+            "单篇论文在最终结果里的 chunk 上限（0=不限）。>0 时避免某一篇的多个 chunk 挤占 "
+            "top_k、挤掉其它相关论文，提升「一对多」查询的论文覆盖率（多样性约束）。"
+            "评测：cap=3 让 recall@10 0.84→0.92、nDCG 0.865→0.917，MRR/hit@1 不变；"
+            "cap=2 召回更高(0.94)但小 top_k 下可能稀释聚焦答案。"
+        ),
+    )
+    RAG_MIN_SCORE: float = Field(
+        default=0.35,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "库检索片段的最低分数门槛：低于此分的片段视为不相关、不喂给 LLM，"
+            "避免域外问题召回垃圾上下文导致幻觉。对 rerank 分与向量余弦分通用"
+            "（实测相关片段 ≥0.6、域外 <0.27；0.35 可挡掉偶发 0.31 假阳性）。"
+            "设 0 关闭过滤。可在设置页调。"
+        ),
+    )
+
+    RAG_CONTEXTUAL_CHUNKS: bool = Field(
+        default=False,
+        description=(
+            "上下文化分块：嵌入每个 chunk 前前置论文标题，让孤立片段带上文档语境，"
+            "提升覆盖率/缩写召回（Anthropic contextual retrieval 思路）。开启后集合名加 "
+            "_ctx 后缀，与非上下文化向量隔离，需重嵌入。query 端不加前缀（仅文档侧）。"
+        ),
+    )
 
     FREE_TRANSLATE_PROVIDER: str = Field(
         default="bing",
@@ -258,6 +297,76 @@ class Settings(BaseSettings):
     SEMANTIC_SCHOLAR_API_KEY: str = Field(
         default="",
         description="可选，提升 Semantic Scholar 配额；申请：https://www.semanticscholar.org/product/api",
+    )
+
+    OPENALEX_API_KEY: str = Field(
+        default="",
+        description="可选，OpenAlex API key（2026.02 起建议带 key，每 key 含 $1/天免费额度）；"
+        "申请：https://openalex.org/ 。留空则走 polite pool（带 mailto）。",
+    )
+    OPENALEX_MAILTO: str = Field(
+        default="studymate@research.tool",
+        description="OpenAlex polite pool 联系邮箱，随请求一起发送以获得更稳定的限速。",
+    )
+
+    SERPAPI_KEY: str = Field(
+        default="",
+        description="可选，SerpApi key（用于通过 SerpApi 转售接口检索 Google Scholar）；"
+        "按查询计费，由用户自带。申请：https://serpapi.com/",
+    )
+    LITERATURE_GOOGLE_SCHOLAR_ENABLED: bool = Field(
+        default=False,
+        description="是否启用 Google Scholar（经 SerpApi）作为文献检索源。"
+        "仅在启用且已配置 SERPAPI_KEY 时才会加入默认检索源。",
+    )
+    SEARCH_SOURCE_DEADLINE: float = Field(
+        default=12.0,
+        ge=2.0,
+        description=(
+            "多源文献检索合并的软截止秒数：到点未返回的源（如本机 IP 被 arXiv "
+            "持续 429 卡到超时）直接放弃，先用已完成源的结果，避免整次搜索被最慢"
+            "的源拖到 30s+。"
+        ),
+    )
+    ARXIV_API_BASE: str = Field(
+        default="http://export.arxiv.org/api/query",
+        description=(
+            "arXiv Atom API 根地址。本机 IP 被官方持续 429 时，可改指向自建镜像/"
+            "反代（任何转发到 export.arxiv.org 的 URL 都行）。"
+        ),
+    )
+    ARXIV_PROXY: str = Field(
+        default="",
+        description=(
+            "仅 arXiv 请求走的 HTTP(S) 代理（如 http://host:port）。本机无全局代理时，"
+            "给 arXiv 单独挂一个能绕开 IP 限速的出口即可恢复该源；留空则直连。"
+        ),
+    )
+    ARXIV_MIN_INTERVAL_SECONDS: float = Field(
+        default=3.0,
+        ge=0.0,
+        description=(
+            "进程内对 arXiv 的最小请求间隔（官方建议 ≥3s）。礼貌限速，显著降低 429。"
+        ),
+    )
+
+    # ===== 外部调用统一重试（见 utils/retry.py）=====
+    EXTERNAL_RETRY_ATTEMPTS: int = Field(
+        default=4,
+        description="出网调用（rerank/翻译/检索源/抓取等）默认总尝试次数（含首次）。",
+    )
+    EXTERNAL_RETRY_BASE_DELAY: float = Field(
+        default=1.0, description="重试基础退避秒数（指数退避起点）。"
+    )
+    EXTERNAL_RETRY_MAX_DELAY: float = Field(
+        default=30.0, description="重试单次退避上限秒数。"
+    )
+    EMBED_RETRY_ATTEMPTS: int = Field(
+        default=5,
+        description="Embedding 调用总尝试次数（含首次）。后台向量化遇供应商限额时需更长重试。",
+    )
+    EMBED_RETRY_MAX_DELAY: float = Field(
+        default=60.0, description="Embedding 重试单次退避上限秒数（限额窗口可能较长）。"
     )
 
 

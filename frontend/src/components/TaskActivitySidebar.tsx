@@ -214,6 +214,7 @@ export function TaskActivitySidebar() {
   const taskStatusLabel = (st: Task['status']) => {
     if (st === 'pending') return '等待中';
     if (st === 'running') return '运行中';
+    if (st === 'retrying') return '重试中';
     if (st === 'success') return '完成';
     return '失败';
   };
@@ -222,7 +223,20 @@ export function TaskActivitySidebar() {
     if (st === 'success') return 'success';
     if (st === 'failed') return 'error';
     if (st === 'running') return 'info';
+    if (st === 'retrying') return 'warn';
     return 'warn';
+  };
+
+  // 「重试中」的简要说明：第几次 + 下次重试倒计时（让用户看到在退避而非卡死）
+  const retryDetail = (t: Task): string | null => {
+    if (t.status !== 'retrying') return null;
+    const n = t.retry_count ?? 0;
+    let when = '';
+    if (t.next_retry_at) {
+      const secs = Math.round((new Date(t.next_retry_at).getTime() - Date.now()) / 1000);
+      if (secs > 0) when = `，约 ${secs}s 后重试`;
+    }
+    return `第 ${n} 次重试${when}（外部服务限流/超时，正在自动退避）`;
   };
 
   return (
@@ -346,16 +360,19 @@ export function TaskActivitySidebar() {
                         </span>
                       </div>
                     </div>
-                  ) : t.status === 'running' ? (
+                  ) : t.status === 'running' || t.status === 'retrying' ? (
                     <div
                       style={{
                         marginTop: 6,
                         height: 3,
                         borderRadius: 2,
-                        background: `linear-gradient(90deg, ${C.accent}, transparent)`,
+                        background: `linear-gradient(90deg, ${t.status === 'retrying' ? C.warn : C.accent}, transparent)`,
                         animation: 'sm-progress 1.2s ease infinite',
                       }}
                     />
+                  ) : null}
+                  {retryDetail(t) ? (
+                    <div style={{ color: C.warn, marginTop: 6, lineHeight: 1.4 }}>{retryDetail(t)}</div>
                   ) : null}
                   {errorMessage ? (
                     <div style={{ color: C.err, marginTop: 6, lineHeight: 1.4 }}>{errorMessage}</div>

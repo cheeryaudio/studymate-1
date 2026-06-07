@@ -5,6 +5,7 @@ from typing import List, Tuple
 import httpx
 
 from app.providers.base import BaseRerankProvider, ProviderError
+from app.utils.retry import retry_async
 
 
 class CohereRerankProvider(BaseRerankProvider):
@@ -32,11 +33,15 @@ class CohereRerankProvider(BaseRerankProvider):
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
-        try:
+        async def _call():
             async with httpx.AsyncClient(timeout=60.0) as client:
                 r = await client.post(self._RERANK_URL, json=payload, headers=headers)
                 r.raise_for_status()
-                body = r.json()
+                return r.json()
+
+        try:
+            # rerank 在检索链路上对延迟敏感：只做一次短退避重试，避免瞬时抖动直接丢重排。
+            body = await retry_async(_call, attempts=2, base_delay=0.5, max_delay=4.0, label="rerank:cohere")
         except httpx.HTTPError as e:
             raise ProviderError(f"Cohere Rerank HTTP 错误: {e}") from e
         except Exception as e:

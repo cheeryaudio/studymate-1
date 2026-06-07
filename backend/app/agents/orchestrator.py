@@ -16,7 +16,7 @@ from app.agents.preprocess_agent import PreprocessAgent
 from app.agents.search_agent import SearchAgent
 from app.agents.vectorize_agent import VectorizeAgent
 from app.database import AsyncSessionLocal
-from app.models.paper import Paper, PaperSource, PaperStatus
+from app.models.paper import Paper, PaperStatus, paper_source_from_raw
 from app.models.task import AgentTask, TaskStatus, TaskType
 from app.rag.paper_identity import (
     expanded_search_limit,
@@ -29,13 +29,7 @@ logger = get_logger(__name__)
 
 
 def _paper_from_meta(meta: dict[str, Any]) -> Paper:
-    src_raw = str(meta.get("source") or "arxiv").lower()
-    if src_raw in ("semantic_scholar", "semanticscholar"):
-        ps = PaperSource.semanticscholar
-    elif src_raw == "pubmed":
-        ps = PaperSource.pubmed
-    else:
-        ps = PaperSource.arxiv
+    ps = paper_source_from_raw(meta.get("source"))
     authors = meta.get("authors") or []
     if not isinstance(authors, list):
         authors = []

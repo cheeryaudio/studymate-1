@@ -40,7 +40,7 @@ from app.models.agent_interaction import (
     ChatAgentEvent,
     ChatAgentPlan,
 )
-from app.models.paper import Paper, PaperSource, PaperStatus
+from app.models.paper import Paper, PaperStatus, paper_source_from_raw
 from app.providers import ProviderError, get_llm_provider
 from app.rag.library_helpers import get_library_stats
 from app.rag.paper_identity import expanded_search_limit, filter_new_paper_metas
@@ -65,17 +65,25 @@ from app.utils.logger import get_logger
 router = APIRouter()
 logger = get_logger(__name__)
 
-_SEARCH_SOURCE_DEFAULT = ["arxiv", "pubmed"]
+_SEARCH_SOURCE_DEFAULT = ["openalex", "arxiv", "pubmed"]
 _TOOL_REGISTRY = create_default_tool_registry()
 
 
 def _resolve_literature_sources(body: ChatStreamBody) -> list[str]:
+    s = get_settings()
+    # Google Scholar（经 SerpApi）仅在用户在设置里启用且配置了 key 时才可用
+    gs_on = bool(s.LITERATURE_GOOGLE_SCHOLAR_ENABLED) and bool((s.SERPAPI_KEY or "").strip())
+    default = list(_SEARCH_SOURCE_DEFAULT)
+    if gs_on and "google_scholar" not in default:
+        default.append("google_scholar")
     raw = body.sources
     if not raw:
-        return list(_SEARCH_SOURCE_DEFAULT)
-    allowed = {"arxiv", "semantic_scholar", "pubmed"}
-    filtered = [s for s in raw if s in allowed]
-    return filtered if filtered else list(_SEARCH_SOURCE_DEFAULT)
+        return default
+    allowed = {"openalex", "arxiv", "semantic_scholar", "pubmed"}
+    if gs_on:
+        allowed.add("google_scholar")
+    filtered = [src for src in raw if src in allowed]
+    return filtered if filtered else default
 
 
 def _mode_system(mode: str) -> str:
@@ -186,15 +194,6 @@ def _parse_authors(raw: str | None) -> list[str]:
     return [x.strip() for x in re.split(r"[,;，、]", raw) if x.strip()]
 
 
-def _paper_source(raw: object) -> PaperSource:
-    s = str(raw or "arxiv").lower()
-    if s in ("semantic_scholar", "semanticscholar"):
-        return PaperSource.semanticscholar
-    if s == "pubmed":
-        return PaperSource.pubmed
-    return PaperSource.arxiv
-
-
 def _paper_from_search_meta(meta: dict) -> Paper:
     authors = meta.get("authors") or []
     if not isinstance(authors, list):
@@ -207,7 +206,7 @@ def _paper_from_search_meta(meta: dict) -> Paper:
         doi=meta.get("doi"),
         arxiv_id=meta.get("arxiv_id"),
         url=meta.get("url"),
-        source=_paper_source(meta.get("source")),
+        source=paper_source_from_raw(meta.get("source")),
         status=PaperStatus.found,
     )
 
@@ -1196,6 +1195,10 @@ async def chat_stream(
                                     st,
                                     payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
                                 )
+                        elif ev.type == "retry" and isinstance(ev.content, dict):
+                            # 工具内外部调用正在退避重试——实时流给前端，避免误以为卡死。
+                            # 瞬态事件，不落库（最终 tool_result 才落库）。
+                            yield _sse_bytes({"type": "retry", "content": ev.content})
                         elif ev.type == "skill_match" and isinstance(ev.content, dict):
                             yield _sse_bytes({"type": "skill_match", "content": ev.content})
                         elif ev.type == "thinking" and isinstance(ev.content, dict):

@@ -15,7 +15,9 @@ from app.providers.base import (
     ProviderError,
     ToolCall,
 )
+from app.config import get_settings
 from app.utils.logger import get_logger
+from app.utils.retry import retry_async
 
 logger = get_logger(__name__)
 
@@ -214,6 +216,106 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
         except Exception as e:
             raise ProviderError(f"LLM tool 未知错误: {e}") from e
 
+    async def chat_with_tools_stream(
+        self,
+        messages: List[dict],
+        *,
+        tools: List[dict],
+        parallel_tool_calls: bool = True,
+        **kwargs,
+    ) -> AsyncGenerator[tuple, None]:
+        """流式版 chat_with_tools。逐增量 yield：
+          ("reasoning", text) —— 推理型模型的思考增量（mimo reasoning_content / deepseek reasoning）
+          ("content", text)   —— 正式回答增量
+        末尾 yield ("final", ChatWithToolsResult)。
+
+        典型路径：工具步 content 为空、只有 tool_calls；答案步 content 非空、无 tool_calls。
+        非标准协议（mimo 偶发把 <function=…> 当文本塞 content）由末尾兜底解析处理。
+        """
+        try:
+            extra: dict[str, Any] = dict(kwargs)
+            extra.setdefault("tool_choice", "auto")
+            if parallel_tool_calls:
+                extra["parallel_tool_calls"] = True
+            extra.setdefault("stream_options", {"include_usage": True})
+            stream = await self._client.chat.completions.create(
+                model=self._model,
+                messages=messages,
+                tools=tools,
+                stream=True,
+                **extra,
+            )
+            content_parts: list[str] = []
+            tool_acc: dict[int, dict] = {}  # index -> {id, name, args}
+            finish_reason = ""
+            async for event in stream:
+                if not event.choices:
+                    _log_cache_usage(getattr(event, "usage", None), model=self._model, stream=True)
+                    continue
+                choice = event.choices[0]
+                if choice.finish_reason:
+                    finish_reason = choice.finish_reason
+                delta = choice.delta
+                if not delta:
+                    continue
+                rc = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
+                if rc:
+                    yield ("reasoning", rc)
+                if delta.content:
+                    content_parts.append(delta.content)
+                    yield ("content", delta.content)
+                for tcd in (getattr(delta, "tool_calls", None) or []):
+                    idx = getattr(tcd, "index", 0) or 0
+                    slot = tool_acc.setdefault(idx, {"id": "", "name": "", "args": ""})
+                    if getattr(tcd, "id", None):
+                        slot["id"] = tcd.id
+                    fn = getattr(tcd, "function", None)
+                    if fn is not None:
+                        if getattr(fn, "name", None):
+                            slot["name"] = fn.name
+                        if getattr(fn, "arguments", None):
+                            slot["args"] += fn.arguments
+
+            content = "".join(content_parts)
+            tool_calls: list[ToolCall] = []
+            for idx in sorted(tool_acc):
+                slot = tool_acc[idx]
+                name = (slot["name"] or "").strip()
+                if not name:
+                    continue
+                raw = slot["args"] or "{}"
+                try:
+                    parsed = json.loads(raw) if raw else {}
+                    if not isinstance(parsed, dict):
+                        parsed = {"_value": parsed}
+                except json.JSONDecodeError:
+                    logger.warning(
+                        "[llm.tool_calls.stream] %s.arguments not valid JSON: %r",
+                        name, raw[:200],
+                    )
+                    parsed = {}
+                tool_calls.append(ToolCall(id=slot["id"] or "", name=name, arguments=parsed))
+
+            # mimo/Qwen 文本格式工具调用兜底（与非流式 chat_with_tools 一致）
+            if not tool_calls and content and "<function=" in content:
+                text_calls, cleaned = _parse_text_tool_calls(content)
+                if text_calls:
+                    tool_calls = text_calls
+                    content = cleaned
+                    if finish_reason in ("", "stop"):
+                        finish_reason = "tool_calls"
+
+            yield (
+                "final",
+                ChatWithToolsResult(
+                    content=content, tool_calls=tool_calls, finish_reason=finish_reason
+                ),
+            )
+        except (APIError, OpenAIError) as e:
+            raise ProviderError(f"LLM tool 流式调用失败: {e}") from e
+        except Exception as e:
+            raise ProviderError(f"LLM tool 流式未知错误: {e}") from e
+
     async def chat_stream(
         self, messages: List[dict], **kwargs
     ) -> AsyncGenerator[str, None]:
@@ -252,11 +354,13 @@ class OpenAICompatEmbedProvider(BaseEmbedProvider):
     ) -> None:
         self._model = model
         key = api_key or "ollama"
+        # max_retries=0：把重试交给 utils.retry.retry_async 统一管理（更长退避 +
+        # 尊重 Retry-After + 可上报前端），避免 SDK 秒级退避与外层重试叠加成黑盒。
         self._client = AsyncOpenAI(
             base_url=base_url if base_url else None,
             api_key=key,
             timeout=_DEFAULT_TIMEOUT,
-            max_retries=4,
+            max_retries=0,
         )
         # 全进程并发闸：批量向量化时多个后台任务会同时调 embed()，过高并发会被
         # 上游限流/拒绝。provider 是 lru_cache 单例，信号量挂在实例上即全局生效。
@@ -272,12 +376,24 @@ class OpenAICompatEmbedProvider(BaseEmbedProvider):
     async def embed(self, texts: List[str]) -> List[List[float]]:
         if not texts:
             return []
-        try:
+        settings = get_settings()
+
+        async def _call():
+            # 信号量在 _call 内获取，使退避 sleep 发生在锁外，不长时间占用并发额度。
             async with self._get_sem():
-                resp = await self._client.embeddings.create(
+                return await self._client.embeddings.create(
                     model=self._model,
                     input=texts,
                 )
+
+        try:
+            resp = await retry_async(
+                _call,
+                attempts=max(1, int(settings.EMBED_RETRY_ATTEMPTS)),
+                base_delay=float(settings.EXTERNAL_RETRY_BASE_DELAY),
+                max_delay=float(settings.EMBED_RETRY_MAX_DELAY),
+                label="embed",
+            )
             data = sorted(resp.data, key=lambda d: d.index)
             return [list(d.embedding) for d in data]
         except (APIError, OpenAIError) as e:

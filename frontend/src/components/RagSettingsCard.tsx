@@ -57,6 +57,7 @@ export function RagSettingsCard() {
   const [topK, setTopK] = useState(5);
   const [topKMin, setTopKMin] = useState(1);
   const [topKMax, setTopKMax] = useState(30);
+  const [minScore, setMinScore] = useState(0.3);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -68,6 +69,7 @@ export function RagSettingsCard() {
         setTopK(s.top_k);
         setTopKMin(s.top_k_min);
         setTopKMax(s.top_k_max);
+        setMinScore(s.min_score);
       } catch {
         toast.error('无法加载 RAG 设置');
       } finally {
@@ -76,7 +78,7 @@ export function RagSettingsCard() {
     })();
   }, []);
 
-  const save = async (patch: { use_rerank?: boolean; top_k?: number }) => {
+  const save = async (patch: { use_rerank?: boolean; top_k?: number; min_score?: number }) => {
     setSaving(true);
     try {
       const r = await configApi.updateRagSettings(patch);
@@ -109,6 +111,22 @@ export function RagSettingsCard() {
       try {
         const s = await configApi.getRagSettings();
         setTopK(s.top_k);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  const handleMinScoreCommit = async (raw: number) => {
+    const v = Number.isFinite(raw) ? raw : 0.3;
+    const clamped = Math.min(1, Math.max(0, Math.round(v * 100) / 100));
+    setMinScore(clamped);
+    try {
+      await save({ min_score: clamped });
+    } catch {
+      try {
+        const s = await configApi.getRagSettings();
+        setMinScore(s.min_score);
       } catch {
         /* ignore */
       }
@@ -174,6 +192,52 @@ export function RagSettingsCard() {
           <span style={{ fontSize: 12, color: C.muted }}>
             {topKMin}–{topKMax}
           </span>
+        </div>
+      </div>
+
+      <div style={{ paddingTop: 20, marginTop: 16, borderTop: `1px solid ${C.border}` }}>
+        <label style={{ display: 'block', fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 4 }}>
+          相关性门槛（最低分）
+        </label>
+        <p style={{ margin: '0 0 12px', fontSize: 12, color: C.muted, lineHeight: 1.6 }}>
+          低于此分的检索片段视为不相关、不喂给模型，避免答非所问 / 幻觉。
+          0 关闭过滤；建议 0.3 起。实测相关片段 ≥0.6、域外 &lt;0.27。
+        </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            disabled={loading || saving}
+            value={minScore}
+            onChange={(e) => setMinScore(Number(e.target.value))}
+            onMouseUp={() => void handleMinScoreCommit(minScore)}
+            onTouchEnd={() => void handleMinScoreCommit(minScore)}
+            onKeyUp={(e) => {
+              if (e.key.startsWith('Arrow')) void handleMinScoreCommit(minScore);
+            }}
+            style={{ flex: 1, accentColor: C.accent, cursor: loading || saving ? 'not-allowed' : 'pointer' }}
+          />
+          <input
+            type="number"
+            min={0}
+            max={1}
+            step={0.05}
+            disabled={loading || saving}
+            value={minScore}
+            onChange={(e) => setMinScore(Number(e.target.value))}
+            onBlur={() => void handleMinScoreCommit(minScore)}
+            style={{
+              width: 72,
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: `1px solid ${C.border}`,
+              background: C.card,
+              color: C.text,
+              fontSize: 14,
+            }}
+          />
         </div>
       </div>
     </div>

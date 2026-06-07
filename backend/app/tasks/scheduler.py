@@ -18,8 +18,22 @@ from app.models.paper import Paper, PaperStatus
 from app.models.task import AgentTask, TaskStatus, TaskType
 from app.utils.logger import get_logger
 from app.utils.paper_delete import mark_paper_failed
+from app.utils.retry import is_transient
 
 logger = get_logger("scheduler")
+
+
+async def _reset_to_pending_vectorize(paper_id: str) -> None:
+    """把论文退回 pending_vectorize，让主调度循环下一轮自动重试向量化。"""
+    try:
+        async with AsyncSessionLocal() as db:
+            paper = await db.get(Paper, paper_id)
+            if paper is not None:
+                paper.status = PaperStatus.pending_vectorize
+                paper.updated_at = datetime.now(timezone.utc)
+                await db.commit()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("退回 pending_vectorize 失败 paper_id=%s: %s", paper_id, e)
 
 _task: asyncio.Task | None = None
 
@@ -182,8 +196,19 @@ async def _run_preprocess_and_vectorize_standalone(paper_id: str) -> None:
             await vectorize_agent.execute(vec_task)
             logger.info("向量化完成 paper_id=%s", paper_id)
     except Exception as e:
-        logger.error("向量化失败 paper_id=%s: %s", paper_id, e)
-        await mark_paper_failed(paper_id, f"vectorize: {e}")
+        # 瞬时失败（供应商限额/超时/Qdrant 暂时不可用等）：embed 已在 provider 层做过
+        # 多次长退避重试仍未成功，说明是较持久的外部问题——不要永久标失败，
+        # 而是退回 pending_vectorize，由主调度循环每 60s 自动再试，待限额恢复后成功。
+        # 仅永久错误（未配置 embedder、chunks 缺失等）才真正标失败。
+        if is_transient(e):
+            logger.warning(
+                "向量化瞬时失败 paper_id=%s，退回 pending_vectorize 待下轮重试: %s",
+                paper_id, e,
+            )
+            await _reset_to_pending_vectorize(paper_id)
+        else:
+            logger.error("向量化永久失败 paper_id=%s: %s", paper_id, e)
+            await mark_paper_failed(paper_id, f"vectorize: {e}")
         return
 
     try:

@@ -16,7 +16,15 @@ import type {
   PaperCandidateBatch,
   PaperStatus,
   PaperTranslation,
+  Podcast,
+  PaperArtifact,
+  AnalysisRun,
+  CitationGraph,
+  ExtractionTable,
+  ExtractionTableListItem,
   ProvidersStatus,
+  LLMPreset,
+  LLMPresetList,
   RagMeta,
   SearchResult,
   SkillMatchInfo,
@@ -35,6 +43,8 @@ import type {
   MemorySettings,
   WebSearchSettings,
   WebSearchSettingsUpdate,
+  LiteratureSearchSettings,
+  LiteratureSearchSettingsUpdate,
   Workspace,
   WorkspaceDetail,
   WorkspacePaper,
@@ -264,12 +274,15 @@ function parseSearchResult(x: unknown): SearchResult | null {
   const score = typeof sc === 'number' ? sc : Number(sc ?? 0);
   const title = o.title != null ? String(o.title) : undefined;
   const filename = o.filename != null ? String(o.filename) : undefined;
+  const pageNum = o.page != null ? Number(o.page) : null;
+  const page = pageNum != null && Number.isFinite(pageNum) ? pageNum : null;
   return {
     paper_id,
     text,
     score: Number.isFinite(score) ? score : 0,
     title,
     filename,
+    page,
   };
 }
 
@@ -497,6 +510,26 @@ function createSsePostStream(path: string, body: unknown, handlers: StreamHandle
           ) {
             const event = normalizeAgentEvent(data.content);
             if (event) handlers.onAgentEvent?.(event);
+          } else if (data.type === 'retry' && data.content && typeof data.content === 'object') {
+            // 工具内外部调用正在退避重试——复用 thinking 解释行实时展示，避免误以为卡死。
+            const o = data.content as Record<string, unknown>;
+            const p = (o.payload && typeof o.payload === 'object'
+              ? (o.payload as Record<string, unknown>)
+              : {}) as Record<string, unknown>;
+            const tool = String(p.tool_name ?? o.title ?? '外部调用');
+            const attempt = typeof p.attempt === 'number' ? p.attempt : 0;
+            const maxA = typeof p.max_attempts === 'number' ? p.max_attempts : 0;
+            const delay = typeof p.delay === 'number' ? p.delay : 0;
+            const reason = typeof p.reason === 'string' ? p.reason : '';
+            const text =
+              `🔄 ${tool} 限流/超时，正在重试（第 ${attempt}/${Math.max(0, maxA - 1)} 次` +
+              `${delay ? `，约 ${Math.round(delay)}s 后` : ''}）` +
+              `${reason ? `：${reason.slice(0, 80)}` : ''}`;
+            handlers.onThinking?.({
+              id: `retry-${String(p.tool_call_id ?? tool)}-${attempt}`,
+              step: typeof p.step === 'number' ? p.step : 0,
+              text,
+            });
           } else if (
             data.type === 'thinking' &&
             data.content &&
@@ -870,6 +903,7 @@ export const configApi = {
   async updateRagSettings(patch: {
     use_rerank?: boolean;
     top_k?: number;
+    min_score?: number;
   }): Promise<{ success: boolean; message: string }> {
     const { data } = await axiosInstance.post<{ success: boolean; message: string }>(
       '/api/config/rag/settings/update',
@@ -926,6 +960,21 @@ export const configApi = {
     return data;
   },
 
+  // ----- 文献检索源（Google Scholar / SerpApi）-----
+  async getLiteratureSearchSettings(): Promise<LiteratureSearchSettings> {
+    const { data } = await axiosInstance.get<LiteratureSearchSettings>('/api/config/literature-search');
+    return data;
+  },
+  async updateLiteratureSearchSettings(
+    patch: LiteratureSearchSettingsUpdate,
+  ): Promise<{ success: boolean; message: string }> {
+    const { data } = await axiosInstance.post<{ success: boolean; message: string }>(
+      '/api/config/literature-search/update',
+      patch,
+    );
+    return data;
+  },
+
   async getTranslationSettings(): Promise<TranslationSettings> {
     const { data } = await axiosInstance.get<TranslationSettings>('/api/config/translation');
     return data;
@@ -976,6 +1025,65 @@ export const configApi = {
     const { data } = await axiosInstance.get<ReadinessResponse>(
       '/api/config/readiness',
       { timeout: 120_000 },
+    );
+    return data;
+  },
+};
+
+/** 已保存的 LLM 模型预设：增删改 + 激活（设为账户当前模型）+ 连通性测试 */
+export const llmPresetsApi = {
+  async list(): Promise<LLMPresetList> {
+    const { data } = await axiosInstance.get<LLMPresetList>('/api/config/llm-presets');
+    return data;
+  },
+
+  async create(payload: {
+    name: string;
+    provider: string;
+    model: string;
+    base_url?: string;
+    api_key?: string;
+    connection_mode?: 'official_api' | 'custom_gateway';
+    activate?: boolean;
+  }): Promise<LLMPreset> {
+    const { data } = await axiosInstance.post<LLMPreset>('/api/config/llm-presets', payload);
+    return data;
+  },
+
+  async update(
+    id: string,
+    patch: Partial<{
+      name: string;
+      provider: string;
+      model: string;
+      base_url: string;
+      api_key: string;
+      connection_mode: 'official_api' | 'custom_gateway';
+    }>,
+  ): Promise<LLMPreset> {
+    const { data } = await axiosInstance.put<LLMPreset>(
+      `/api/config/llm-presets/${encodeURIComponent(id)}`,
+      patch,
+    );
+    return data;
+  },
+
+  async remove(id: string): Promise<void> {
+    await axiosInstance.delete(`/api/config/llm-presets/${encodeURIComponent(id)}`);
+  },
+
+  async activate(id: string): Promise<LLMPresetList> {
+    const { data } = await axiosInstance.post<LLMPresetList>(
+      `/api/config/llm-presets/${encodeURIComponent(id)}/activate`,
+      {},
+    );
+    return data;
+  },
+
+  async test(id: string): Promise<{ success: boolean; latency_ms: number; error?: string }> {
+    const { data } = await axiosInstance.post<{ success: boolean; latency_ms: number; error?: string }>(
+      `/api/config/llm-presets/${encodeURIComponent(id)}/test`,
+      {},
     );
     return data;
   },
@@ -1559,5 +1667,128 @@ export const voiceApi = {
       { responseType: 'blob' },
     );
     return URL.createObjectURL(resp.data);
+  },
+};
+
+export const artifactApi = {
+  async get(paperId: string, kind: string): Promise<PaperArtifact | null> {
+    try {
+      const { data } = await axiosInstance.get<PaperArtifact>(
+        `/api/artifacts/papers/${encodeURIComponent(paperId)}/${kind}`,
+      );
+      return data;
+    } catch (e) {
+      if ((e as { response?: { status?: number } })?.response?.status === 404) return null;
+      throw e;
+    }
+  },
+  async create(paperId: string, kind: string, force = false): Promise<PaperArtifact> {
+    const { data } = await axiosInstance.post<PaperArtifact>(
+      `/api/artifacts/papers/${encodeURIComponent(paperId)}/${kind}`,
+      null,
+      { params: { force } },
+    );
+    return data;
+  },
+};
+
+export const analysisApi = {
+  async create(body: { kind: string; query?: string; topic_id?: string }): Promise<AnalysisRun> {
+    const { data } = await axiosInstance.post<AnalysisRun>('/api/analysis', body);
+    return data;
+  },
+  async get(runId: string): Promise<AnalysisRun> {
+    const { data } = await axiosInstance.get<AnalysisRun>(`/api/analysis/${runId}`);
+    return data;
+  },
+  async list(kind?: string): Promise<AnalysisRun[]> {
+    const { data } = await axiosInstance.get<AnalysisRun[]>('/api/analysis', { params: { kind } });
+    return data;
+  },
+};
+
+export const podcastApi = {
+  async get(paperId: string): Promise<Podcast | null> {
+    try {
+      const { data } = await axiosInstance.get<Podcast>(
+        `/api/podcasts/papers/${encodeURIComponent(paperId)}`,
+      );
+      return data;
+    } catch (e) {
+      if ((e as { response?: { status?: number } })?.response?.status === 404) return null;
+      throw e;
+    }
+  },
+  async create(paperId: string, force = false): Promise<Podcast> {
+    const { data } = await axiosInstance.post<Podcast>(
+      `/api/podcasts/papers/${encodeURIComponent(paperId)}`,
+      null,
+      { params: { force } },
+    );
+    return data;
+  },
+  // 音频走鉴权，<audio src> 无法带 header → 取 blob 再转 object URL（同 voiceApi）
+  async audioObjectUrl(paperId: string): Promise<string> {
+    const resp = await axiosInstance.get<Blob>(
+      `/api/podcasts/papers/${encodeURIComponent(paperId)}/audio`,
+      { responseType: 'blob' },
+    );
+    return URL.createObjectURL(resp.data);
+  },
+};
+
+export const citationGraphApi = {
+  async get(
+    paperId: string,
+    opts?: { ref_limit?: number; cite_limit?: number; rel_limit?: number },
+  ): Promise<CitationGraph> {
+    const { data } = await axiosInstance.get<CitationGraph>(
+      `/api/citation-graph/${encodeURIComponent(paperId)}`,
+      { params: opts, timeout: 90_000 },
+    );
+    return data;
+  },
+  async add(node: {
+    title: string;
+    doi?: string | null;
+    openalex_id?: string;
+    year?: number | null;
+    authors?: string[];
+  }): Promise<{ paper_id: string; task_id: string; status: string }> {
+    const { data } = await axiosInstance.post('/api/citation-graph/add', node);
+    return data;
+  },
+};
+
+export const extractionsApi = {
+  async list(): Promise<ExtractionTableListItem[]> {
+    const { data } = await axiosInstance.get<ExtractionTableListItem[]>('/api/extractions');
+    return data;
+  },
+  async get(id: string): Promise<ExtractionTable> {
+    const { data } = await axiosInstance.get<ExtractionTable>(`/api/extractions/${id}`);
+    return data;
+  },
+  async create(payload: {
+    name: string;
+    paper_ids: string[];
+    columns: { name: string; prompt: string }[];
+  }): Promise<ExtractionTable> {
+    const { data } = await axiosInstance.post<ExtractionTable>('/api/extractions', payload);
+    return data;
+  },
+  async addColumn(id: string, column: { name: string; prompt: string }): Promise<ExtractionTable> {
+    const { data } = await axiosInstance.post<ExtractionTable>(
+      `/api/extractions/${id}/columns`,
+      column,
+    );
+    return data;
+  },
+  async rerun(id: string): Promise<ExtractionTable> {
+    const { data } = await axiosInstance.post<ExtractionTable>(`/api/extractions/${id}/rerun`, {});
+    return data;
+  },
+  async remove(id: string): Promise<void> {
+    await axiosInstance.delete(`/api/extractions/${id}`);
   },
 };

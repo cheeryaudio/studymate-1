@@ -1,8 +1,10 @@
 // 对话主界面：消息列表、Markdown、模式切换、流式输入与侧栏联动。
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Volume2, Loader2, Mic, MicOff } from 'lucide-react';
 
 import { ChatConversationHeader } from '../components/ChatConversationHeader';
+import { ModelSwitcher } from '../components/ModelSwitcher';
 import { StreamOutput } from '../components/StreamOutput';
 import { StudyMateLogo } from '../components/StudyMateLogo';
 import { voiceApi } from '../api/client';
@@ -100,8 +102,17 @@ function uniqueSourceCitations(sources: SearchResult[]): SearchResult[] {
 
 function SourcesBlock({ sources }: { sources: SearchResult[] }) {
   const [showChunks, setShowChunks] = useState(false);
+  const navigate = useNavigate();
   const citations = useMemo(() => uniqueSourceCitations(sources), [sources]);
   if (!citations.length) return null;
+
+  // 点击引用片段 → 打开阅读器并高亮该片段（溯源）。用导航 state 传全文，避免 URL 超长。
+  const openSource = (s: SearchResult) => {
+    if (!s.paper_id) return;
+    navigate(`/papers/${encodeURIComponent(s.paper_id)}/read`, {
+      state: { citeText: s.text || '', citePage: s.page ?? null },
+    });
+  };
 
   return (
     <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
@@ -140,17 +151,45 @@ function SourcesBlock({ sources }: { sources: SearchResult[] }) {
       ) : null}
       {showChunks ? (
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {sources.map((s, i) => (
-            <div key={`${s.paper_id}-chunk-${i}`}>
-              <div style={{ fontSize: 12, color: C.textSecondary, fontWeight: 600, marginBottom: 4 }}>
-                {sourceCitationLabel(s)}
+          {sources.map((s, i) => {
+            const clickable = !!s.paper_id && !!s.text.trim();
+            return (
+              <div
+                key={`${s.paper_id}-chunk-${i}`}
+                onClick={clickable ? () => openSource(s) : undefined}
+                title={clickable ? '在阅读器中查看并高亮原文' : undefined}
+                style={{
+                  cursor: clickable ? 'pointer' : 'default',
+                  borderLeft: `2px solid ${clickable ? C.border : 'transparent'}`,
+                  paddingLeft: 8,
+                  borderRadius: 4,
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: C.textSecondary,
+                    fontWeight: 600,
+                    marginBottom: 4,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <span>{sourceCitationLabel(s)}</span>
+                  {clickable ? (
+                    <span style={{ color: C.muted, fontWeight: 400, fontSize: 11 }}>
+                      {s.page != null ? `· p.${s.page} 跳转高亮 ↗` : '· 在阅读器查看 ↗'}
+                    </span>
+                  ) : null}
+                </div>
+                <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>
+                  {s.text.slice(0, 200)}
+                  {s.text.length > 200 ? '…' : ''}
+                </div>
               </div>
-              <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>
-                {s.text.slice(0, 200)}
-                {s.text.length > 200 ? '…' : ''}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : null}
     </div>
@@ -1125,6 +1164,7 @@ export function ChatPage() {
           background: C.panel,
         }}
       >
+        <ModelSwitcher disabled={streamBusy} />
         <ChatModeSelector mode={currentMode} disabled={streamBusy} onChange={setMode} />
         {attachedImages.length > 0 && (
           <div

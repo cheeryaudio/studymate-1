@@ -28,10 +28,15 @@ def _suffix(provider: Optional[str], model: Optional[str]) -> str:
 
 
 def chunks_collection_for(provider: Optional[str], model: Optional[str]) -> str:
-    """显式按 (provider, model) 构造文献片段集合名；空配置退回设置默认。"""
-    base = get_settings().QDRANT_COLLECTION
+    """显式按 (provider, model) 构造文献片段集合名；空配置退回设置默认。
+    上下文化分块开启时再加 _ctx 后缀，与非上下文化向量隔离（语义不同不可混存）。"""
+    s = get_settings()
+    base = s.QDRANT_COLLECTION
     suffix = _suffix(provider, model)
-    return f"{base}{suffix}" if suffix else base
+    name = f"{base}{suffix}" if suffix else base
+    if getattr(s, "RAG_CONTEXTUAL_CHUNKS", False):
+        name = f"{name}_ctx"
+    return name
 
 
 def memory_collection_for(provider: Optional[str], model: Optional[str]) -> str:

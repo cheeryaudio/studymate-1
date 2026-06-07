@@ -18,6 +18,9 @@ class User(Base):
     )
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    # 账户级「当前模型」：指向 llm_presets.id；切换 LLM 即更新此列，记住上次选择。
+    # 不加 FK 约束（预设删除时由 API 层负责把指向它的此列清空），保持迁移轻量。
+    active_llm_preset_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

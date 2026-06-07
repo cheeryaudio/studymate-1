@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -27,6 +27,7 @@ class TaskType(str, enum.Enum):
 class TaskStatus(str, enum.Enum):
     pending = "pending"
     running = "running"
+    retrying = "retrying"  # 外部调用瞬时失败、正在退避重试中（用于前端区分"卡住"）
     success = "success"
     failed = "failed"
 
@@ -47,6 +48,11 @@ class AgentTask(Base):
     input_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONColumn, nullable=True)
     output_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONColumn, nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # 重试可观测性：累计已发生的重试次数 + 下次重试预计时间（供前端显示"重试中 (n)·约 Ns 后"）
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     related_paper_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("papers.id", ondelete="SET NULL"), nullable=True
     )

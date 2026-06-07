@@ -10,6 +10,9 @@ import { GraphPage } from './pages/GraphPage';
 import { MemoryPage } from './pages/MemoryPage';
 import { PapersPage } from './pages/PapersPage';
 import { PaperReaderPage } from './pages/PaperReaderPage';
+import { ExtractionsPage } from './pages/ExtractionsPage';
+import { CitationGraphPage } from './pages/CitationGraphPage';
+import { AnalysisPage } from './pages/AnalysisPage';
 import { ResearchPage } from './pages/ResearchPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { WorkspaceDetailPage } from './pages/WorkspaceDetailPage';
@@ -30,6 +33,9 @@ export default function App() {
           <Route path="research/:workspaceId" element={<WorkspaceDetailPage />} />
           <Route path="papers" element={<PapersPage />} />
           <Route path="papers/:paperId/read" element={<PaperReaderPage />} />
+          <Route path="papers/:paperId/citations" element={<CitationGraphPage />} />
+          <Route path="extractions" element={<ExtractionsPage />} />
+          <Route path="analysis" element={<AnalysisPage />} />
           <Route path="graph" element={<GraphPage />} />
           <Route path="memory" element={<MemoryPage />} />
           <Route path="skills" element={<SkillsPage />} />

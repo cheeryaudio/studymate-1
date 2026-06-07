@@ -12,6 +12,7 @@ import httpx
 from openai import APIError, AsyncOpenAI, OpenAIError
 
 from app.providers.base import ProviderError
+from app.utils.retry import retry_async
 
 
 _DEFAULT_TIMEOUT = httpx.Timeout(120.0, connect=20.0)
@@ -96,14 +97,14 @@ class TTSProvider:
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
-        try:
+        async def _call():
             async with httpx.AsyncClient(timeout=_DEFAULT_TIMEOUT) as client:
                 r = await client.post(url, json=payload, headers=headers)
-                if r.status_code >= 400:
-                    raise ProviderError(
-                        f"TTS HTTP {r.status_code}：{r.text[:300]}"
-                    )
-                data = r.json()
+                r.raise_for_status()  # 4xx 立即抛(不重试)，429/5xx 交给 retry_async
+                return r.json()
+
+        try:
+            data = await retry_async(_call, attempts=3, base_delay=1.0, max_delay=8.0, label="tts")
         except httpx.HTTPError as e:
             raise ProviderError(f"TTS 网络错误：{e}") from e
 

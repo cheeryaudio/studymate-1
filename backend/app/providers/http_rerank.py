@@ -7,6 +7,7 @@ from typing import Any, List, Tuple
 import httpx
 
 from app.providers.base import BaseRerankProvider, ProviderError
+from app.utils.retry import retry_async
 
 
 def _parse_rerank_body(body: dict[str, Any]) -> List[Tuple[int, float]]:
@@ -105,11 +106,14 @@ class HttpJsonRerankProvider(BaseRerankProvider):
         }
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
-        try:
+        async def _call():
             async with httpx.AsyncClient(timeout=60.0) as client:
                 r = await client.post(url, json=payload, headers=headers)
                 r.raise_for_status()
-                body = r.json()
+                return r.json()
+
+        try:
+            body = await retry_async(_call, attempts=2, base_delay=0.5, max_delay=4.0, label="rerank:http")
         except httpx.HTTPError as e:
             raise ProviderError(f"Rerank HTTP 错误: {e}") from e
         except Exception as e:
