@@ -469,6 +469,39 @@ def embed_is_ready(s: Settings) -> bool:
     return True
 
 
+def provider_key_warnings(s: Settings) -> list[dict]:
+    """未就绪 / 缺 API Key 的供应商清单，供启动日志、状态端点、前端横幅复用。
+
+    每项：{id, label, env, detail, required}。required=True 的（LLM/embed）会拦核心功能，
+    应当醒目提示；optional 的（rerank/多模态/TTS）仅当用户启用了该供应商但没配 key 才列出。
+    """
+    out: list[dict] = []
+
+    if not llm_is_ready(s):
+        out.append({"id": "llm", "label": "LLM", "env": "LLM_API_KEY",
+                    "detail": "LLM 未配置，对话无法进行", "required": True})
+    if not embed_is_ready(s):
+        out.append({"id": "embed", "label": "Embedding", "env": "EMBED_API_KEY",
+                    "detail": "Embedding 未配置，RAG 检索 / 向量化无法使用", "required": True})
+
+    rprov = (s.RERANK_PROVIDER or "none").strip().lower()
+    if rprov not in ("none", "local", "ollama", "custom") and not _has_api_key(s.RERANK_API_KEY):
+        out.append({"id": "rerank", "label": f"Rerank（{rprov}）", "env": "RERANK_API_KEY",
+                    "detail": f"Rerank（{rprov}）已启用但缺 API Key，检索精排不可用", "required": False})
+
+    mprov = (s.MULTIMODAL_PROVIDER or "none").strip().lower()
+    if mprov not in ("", "none") and not _has_api_key(s.MULTIMODAL_API_KEY):
+        out.append({"id": "multimodal", "label": "多模态", "env": "MULTIMODAL_API_KEY",
+                    "detail": "多模态已启用但缺 API Key，图像理解 / 生成不可用", "required": False})
+
+    tprov = (s.TTS_PROVIDER or "none").strip().lower()
+    if tprov not in ("", "none") and not _has_api_key(s.TTS_API_KEY):
+        out.append({"id": "tts", "label": "TTS", "env": "TTS_API_KEY",
+                    "detail": "TTS 已启用但缺 API Key，语音 / 播客不可用", "required": False})
+
+    return out
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

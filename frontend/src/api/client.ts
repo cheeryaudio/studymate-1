@@ -867,10 +867,33 @@ export const tasksApi = {
   },
 };
 
+export type ProviderKeyWarning = {
+  id: string;
+  label: string;
+  env: string;
+  detail: string;
+  required: boolean;
+};
+
+export type ProviderStatus = {
+  ok: boolean;
+  all_configured: boolean;
+  missing: ProviderKeyWarning[];
+  missing_envs: string[];
+};
+
 export const configApi = {
   async getProviders(): Promise<ProvidersStatus> {
     const { data } = await axiosInstance.get<ProvidersStatus>(
       '/api/config/providers',
+    );
+    return data;
+  },
+
+  // 轻量「缺 API Key」状态（纯读配置、无外网探测），全站横幅用。
+  async getProviderStatus(): Promise<ProviderStatus> {
+    const { data } = await axiosInstance.get<ProviderStatus>(
+      '/api/config/provider-status',
     );
     return data;
   },

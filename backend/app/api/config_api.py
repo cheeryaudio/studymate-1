@@ -31,6 +31,7 @@ from app.config import (
     embed_is_ready,
     get_settings,
     llm_is_ready,
+    provider_key_warnings,
     reload_settings,
     resolve_llm_api_base,
 )
@@ -474,6 +475,21 @@ async def get_public_config_legacy() -> LegacyConfigResponse:
 
 
 
+
+
+@router.get("/provider-status")
+async def get_provider_status() -> dict:
+    """轻量「缺 API Key」状态：纯读配置、不做任何外网探测，供全站横幅每次进页面拉取。
+
+    与 /readiness 区别：readiness 会实测连通性 + 延迟（重，按需点）；本端点零网络开销，适合常驻轮询。
+    """
+    warns = provider_key_warnings(get_settings())
+    return {
+        "ok": not any(w["required"] for w in warns),
+        "all_configured": len(warns) == 0,
+        "missing": warns,
+        "missing_envs": [w["env"] for w in warns],
+    }
 
 
 @router.get("/providers", response_model=ProvidersResponse)

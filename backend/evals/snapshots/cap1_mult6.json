@@ -1,0 +1,1 @@
+{"config": {"rerank": true, "min_score": 0.35, "recall_mult": 6, "cap_per_paper": 1, "embed_model": "BAAI/bge-m3"}, "agg": {"n_pos": 19, "recall@5": 0.8421, "recall@10": 0.9298, "MRR": 0.9649, "nDCG@10": 0.9217, "hit@1": 0.9474, "neg_fp_rate": 0.0, "n_neg": 4}}

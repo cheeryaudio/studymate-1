@@ -19,6 +19,7 @@ import {
 import type { Conversation } from '../types';
 import { ChatConversationRow } from './ChatConversationRow';
 import { CommandPalette } from './CommandPalette';
+import { MissingKeysBanner } from './MissingKeysBanner';
 import { ReaderRecallButton } from './ReaderRecallButton';
 import { RedArrow } from './RedArrow';
 import { StudyMateLogo } from './StudyMateLogo';
@@ -345,6 +346,7 @@ export function Layout() {
             background: C.bg,
           }}
         >
+          <MissingKeysBanner />
           <Outlet />
         </main>
 

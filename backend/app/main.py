@@ -32,7 +32,7 @@ from qdrant_client import AsyncQdrantClient
 from app.api import analysis, annotations, artifacts, auth, chat, citation_graph, config_api, documents, experiments, extractions, llm_presets, media, memories, papers, podcasts, research, skills, tasks, topics, translate, voice, workspaces
 from app.api.graph import router as graph_router
 
-from app.config import get_settings, llm_is_ready
+from app.config import get_settings, llm_is_ready, provider_key_warnings
 
 from app.database import engine, init_db
 
@@ -101,6 +101,18 @@ async def _startup_checks() -> None:
             "LLM 配置: 未就绪（云厂商需 API Key；Ollama 需 LLM_BASE_URL，Docker 下访问宿主机请用 host.docker.internal）"
 
         )
+
+
+
+    # embed / rerank / 多模态 / TTS 一并自检，缺 key 全部列出来（别只盯 LLM，避免用户「完全无感」）。
+
+    warns = [w for w in provider_key_warnings(s) if w["id"] != "llm"]
+
+    for w in warns:
+
+        level = "必需" if w["required"] else "可选"
+
+        logger.warning("[%s] %s — 缺 %s，请在「设置」页或 .env 配置", level, w["detail"], w["env"])
 
 
 

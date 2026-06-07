@@ -93,6 +93,34 @@ GOLD: list[dict] = [
      "relevant": ["protein structure prediction powered by", "balancing speed and precision",
                   "interpretable protein structure", "biolm-score"]},
 
+    # ── 新入库内容扩充（2026-06-07）──
+    # 注意：仅锚定 status=vectorized 的论文。库内大量近期论文为 rejected（不在向量索引里，
+    # 永远召回不到），把它们当 gold 会假性拉低指标——食品微生物/乳酸菌、GNN 分子、部分碱基
+    # 编辑论文均为 rejected，故未纳入。
+    # 肽表示学习 / 生成（2026-05-31 批，全部 vectorized）
+    {"id": "peptide-rep", "kind": "recall", "lang": "en",
+     "query": "deep learning representation and generation of therapeutic peptides",
+     "relevant": ["general language model for peptide function",
+                  "multi-modal contrastive diffusion model for therapeutic peptide",
+                  "co-modeling the sequential and graphical routes for peptide",
+                  "color: a compositional linear operation", "peptrix"]},
+    {"id": "peptide-diffusion", "kind": "specific", "lang": "en",
+     "query": "contrastive diffusion model for therapeutic peptide generation",
+     "relevant": ["multi-modal contrastive diffusion model for therapeutic peptide"]},
+    {"id": "zh-peptide-rep", "kind": "crosslingual", "lang": "zh",
+     "query": "用于治疗性多肽表示与生成的深度学习方法",
+     "relevant": ["general language model for peptide function",
+                  "multi-modal contrastive diffusion model for therapeutic peptide",
+                  "co-modeling the sequential and graphical routes for peptide"]},
+
+    # 碱基编辑（2026-05-29 批，仅取 vectorized 的 4 篇；扩充自单条 crispr-offtarget）
+    {"id": "base-editor-multi", "kind": "recall", "lang": "en",
+     "query": "CRISPR base editing toolbox, variant effects and off-target profiling",
+     "relevant": ["expanding the crispr base editing toolbox in drosophila",
+                  "genome-wide profiling of base-editor",
+                  "side-by-side comparison of variant function",
+                  "harnessing nucleotide metabolism to control glycosylase"]},
+
     # 负例（库里没有 → 应召回空 / 极少）
     {"id": "neg-quantum", "kind": "negative", "lang": "en",
      "query": "quantum cryptography BB84 quantum key distribution security proof", "relevant": []},
