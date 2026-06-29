@@ -12,6 +12,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.auth import get_current_user
+from app.models.user import User
 from app.models.conversation import Conversation
 from app.models.paper import Paper
 from app.models.workspace import Workspace, WorkspacePaper
@@ -124,6 +126,7 @@ async def _load_workspace_papers(
 @router.get("", response_model=WorkspaceListResponse)
 async def list_workspaces(
     session: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),  # auth gate (IDOR hardening)
 ) -> WorkspaceListResponse:
     rs = await session.execute(select(Workspace).order_by(Workspace.updated_at.desc()))
     workspaces = list(rs.scalars().all())
@@ -198,6 +201,7 @@ async def update_workspace(
 async def delete_workspace(
     workspace_id: str,
     session: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),  # auth gate (IDOR hardening)
 ) -> None:
     w = await session.get(Workspace, workspace_id)
     if w is None:

@@ -25,6 +25,18 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def run_python_enabled() -> bool:
+    """Host code exec is OFF unless an operator explicitly opts in.
+
+    Guards against prompt-injection -> host RCE: the tool sits alongside
+    web_search / fetch_url, so untrusted content can steer a call here.
+    """
+    return os.environ.get("ENABLE_RUN_PYTHON", "").strip().lower() in _TRUTHY
+
+
 def _preexec_limits(cpu_seconds: int, memory_mb: int) -> None:
     """Apply rlimits in the forked child before exec."""
     try:
@@ -64,6 +76,23 @@ async def run_python(
     memory_mb: int = 512,
 ) -> dict[str, Any]:
     """运行一段 Python，返回 stdout/stderr/产出文件列表。"""
+    if not run_python_enabled():
+        logger.warning(
+            "[python_exec] refused: ENABLE_RUN_PYTHON not set (host exec disabled)"
+        )
+        return {
+            "ok": False,
+            "error": "run_python_disabled",
+            "stdout": "",
+            "stderr": (
+                "run_python is disabled. Set ENABLE_RUN_PYTHON=1 on the backend "
+                "to enable host Python execution (single-user trusted hosts only)."
+            ),
+            "exit_code": None,
+            "timed_out": False,
+            "new_or_changed_files": [],
+            "duration_ms": 0,
+        }
     if not code.strip():
         return {
             "ok": False,

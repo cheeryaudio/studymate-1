@@ -16,12 +16,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.preprocess_agent import PreprocessAgent
+from app.auth import get_current_user
 from app.queue import enqueue_preprocess_vectorize
 from app.agents.vectorize_agent import VectorizeAgent
 from app.database import AsyncSessionLocal, get_db
 from app.models.paper import Paper, PaperStatus
 from app.models.paper_translation import PaperTranslation, PaperTranslationStatus
 from app.models.task import AgentTask
+from app.models.user import User
 from app.schemas.tasks import TaskListResponse, TaskOut
 from app.schemas.papers import (
     DeletePaperResponse,
@@ -526,6 +528,7 @@ async def sweep_orphan_vectors(
 async def delete_paper(
     paper_id: str,
     session: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),  # auth gate (IDOR hardening)
 ) -> DeletePaperResponse:
     """硬删除任意状态文献，并清理对应本地目录与向量。"""
     out = await hard_delete_paper(session, paper_id)

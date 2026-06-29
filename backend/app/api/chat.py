@@ -13,6 +13,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.auth import get_current_user
+from app.models.user import User
 
 from app.agents.search_agent import SearchAgent
 from app.queue import enqueue_download
@@ -753,6 +755,7 @@ async def create_conversation(
 @router.get("/conversations", response_model=ConversationListResponse)
 async def list_conversations(
     session: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),  # auth gate (IDOR hardening)
 ) -> ConversationListResponse:
     """列出所有会话及消息条数。"""
     msg_count_sq = (
@@ -800,6 +803,7 @@ async def update_conversation(
 async def delete_conversation(
     conv_id: str,
     session: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),  # auth gate (IDOR hardening)
 ) -> Response:
     """删除会话及其消息。"""
     r = await session.execute(select(Conversation).where(Conversation.id == conv_id))
