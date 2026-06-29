@@ -61,6 +61,14 @@ _AGENT_SYSTEM = """{operational_rules}
 
 业务规则：
 - 用户要求「找 N 篇/条」相关文献：query_library_rag 的 top_k 设为 N，或先 set_rag_top_k 再 RAG；勿编造未检索到的文献
+- 【Agentic RAG —— 你驱动检索，而非被检索牵着走】：
+  · 检索前先想清楚要查什么。复杂/多跳/含多个子点的问题，用 query_library_rag 的 sub_queries
+    把它拆成 2-4 个聚焦子查询分别检索；简单单点问题直接用 question。不要把整段长问题原样丢进去。
+  · 检索后看返回的 rag_meta.grade（召回质量自评）：strong→直接据片段作答；partial→若关键点缺失
+    可补一次更聚焦检索；weak/empty→必须改写 query（换更具体表述）或换 strategy（hybrid→vector）
+    重新调用一次 query_library_rag，不要用低相关片段硬答。
+  · 同一问题的 RAG 改写重检至多 2 次；2 次后仍 weak/empty 就如实告诉用户库内相关资料有限，
+    并可建议外搜（search_external_papers）补充——切勿空转或编造。
 - 外网 search_external_papers 后提醒用户在界面确认；用户说确认下载时用 confirm_pending_downloads
 - 删除文献：先 list_papers 或 search_local_library 定位目标并告知用户；用户明确同意后再 delete_paper/delete_papers 且 confirmed=true；未确认时不得删除
 - 不要编造 paper_id；从工具返回的 data 中取 id

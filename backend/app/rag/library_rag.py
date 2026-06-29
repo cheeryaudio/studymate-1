@@ -6,39 +6,22 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.identity_loader import agent_identity_prompt
-from app.config import get_settings, llm_is_ready
 from app.rag.rag_settings import clamp_rag_top_k
-from app.models.conversation import Message
-from app.providers import get_llm_provider
 from app.rag.library_helpers import (
     enrich_rag_sources,
     extract_focus_paper_id,
     extract_library_search_topic,
     extract_rag_search_query,
     get_library_stats,
-    is_library_presence_query,
     load_paper_metadata_rows,
-    load_vectorized_library_digest,
     order_rag_rows,
     rag_hint_message,
     search_papers_metadata,
 )
 from app.rag.retriever import Retriever
+from app.utils.logger import get_logger
 
-
-def format_rag_context(rows: list[dict]) -> str:
-    parts: list[str] = []
-    for i, r in enumerate(rows):
-        text = str(r.get("text", ""))
-        pid = str(r.get("paper_id", ""))
-        title = str(r.get("title", "")).strip()
-        src = str(r.get("source_type", "vector"))
-        head = f"[{i + 1}]"
-        if title:
-            head += f" 《{title}》"
-        parts.append(f"{head} {text}\n来源：paper_id={pid}（{src}）")
-    return "\n\n".join(parts)
+logger = get_logger(__name__)
 
 
 async def gather_library_rows(
@@ -169,116 +152,58 @@ async def vector_context_block(query: str, *, top_k: int = 8) -> str:
     return "（暂未从向量库检索到相关片段。）"
 
 
-async def answer_library_question(
+def grade_retrieval(report, *, top_k_used: int) -> tuple[str, dict[str, Any]]:
+    """对召回质量做确定性打分（不调 LLM），供 agent 决定是否改写重检。
+
+    grade：
+      - "strong"：命中足够且最高相关分高 → 直接作答
+      - "partial"：有命中但偏少 / 分数中等 → 可补一次更聚焦检索
+      - "weak"：有命中但相关分很低 → 应改写 query 或换 strategy 重检
+      - "empty"：向量库 0 命中 → 必须改写 / 换策略；仍空则如实说库里没有
+
+    分数尺度随 embed / rerank provider 变化，故同时返回原始 stats，让 agent（LLM）
+    也能自行判断，不被单一阈值误导。这就是 agentic RAG 的「检索后自评」信号源——
+    agent loop 读到 weak/empty 会自己改写 query 重新调 query_library_rag。
+    """
+    vec_chunks = [c for c in report.chunks if str(c.get("source_type", "")) == "vector"]
+    scores = sorted((float(c.get("score", 0.0)) for c in vec_chunks), reverse=True)
+    n = len(scores)
+    top = scores[0] if scores else 0.0
+    mean_top3 = round(sum(scores[:3]) / min(3, n), 4) if n else 0.0
+    want = max(1, top_k_used // 2)
+    if n == 0:
+        grade = "empty"
+    elif top < 0.20:
+        grade = "weak"
+    elif n < want or top < 0.35:
+        grade = "partial"
+    else:
+        grade = "strong"
+    return grade, {"vector_hits": n, "top_score": round(top, 4), "mean_top3": mean_top3}
+
+
+async def retrieve_library_sources(
     session: AsyncSession,
-    conversation_id: str,
     message: str,
-    mode: str,
     *,
-    tool_name: str = "ask_rag",
     top_k: int | None = None,
     topic_id: str | None = None,
     strategy: str = "hybrid",
-    generate_answer: bool = True,
-) -> tuple[list[str], list[dict], dict[str, Any]]:
-    """基于本地文献库检索并流式生成回答。
+) -> tuple[list[dict], dict[str, Any]]:
+    """Agentic RAG 检索内核：只检索 + 评分，不生成 prose。
 
-    generate_answer=False：只检索、不调 LLM 生成 prose（返回 chunks=[]）。用于
-    agent loop 内的 query_library_rag——agent 会拿 sources 自己合成最终答案，工具
-    再生成一遍 prose 是纯浪费（observation 里 answer 字段本就被 _trim 丢弃），且把
-    一次慢 LLM 调用堵在工具执行里，拖长「running query library rag」。
+    返回 (sources, rag_meta)。rag_meta 含 grade（召回质量）+ score_stats，agent 据此
+    决定 strong→直接作答 / partial→可补检 / weak|empty→改写 query 或换 strategy 重检。
 
-    topic_id：可选，限定检索范围只在某个主题下的论文中。
-    strategy：vector | graph | hybrid（默认）。详见 gather_library_rows。
+    替代旧 answer_library_question(generate_answer=False)：旧版即使在「仅检索」模式
+    也会徒劳地拉 10 条历史、构建 system prompt、format_rag_context（agent 路径全部
+    丢弃不用），是真实的死重量；这里一刀切掉。
     """
-    stmt = (
-        select(Message)
-        .where(Message.conversation_id == conversation_id)
-        .order_by(Message.created_at.desc())
-        .limit(10)
-    )
-    hist_result = await session.execute(stmt)
-    history = list(reversed(list(hist_result.scalars().all())))
-
     top_k_used = clamp_rag_top_k(top_k)
     rows, used_fallback, stats, report, focus_paper_id = await gather_library_rows(
         session, message, top_k=top_k_used, topic_id=topic_id, strategy=strategy
     )
-    presence_q = is_library_presence_query(message)
-    search_topic = extract_rag_search_query(message, focus_paper_id=focus_paper_id)
-
-    openai_msgs: list[dict[str, str]] = [
-        {"role": "system", "content": agent_identity_prompt(mode=mode)},
-    ]
-
-    if tool_name == "summarize_library":
-        digest = await load_vectorized_library_digest(session)
-        if digest:
-            openai_msgs.append(
-                {
-                    "role": "system",
-                    "content": (
-                        "以下是文献库中已完成向量化的全部文献摘要，请据此总结：\n\n"
-                        f"{digest}"
-                    ),
-                }
-            )
-        elif rows:
-            ctx = format_rag_context(rows)
-            openai_msgs.append(
-                {
-                    "role": "system",
-                    "content": "以下是与问题相关的文献库内容：\n\n" + ctx,
-                }
-            )
-    elif rows:
-        ctx = format_rag_context(rows)
-        if focus_paper_id:
-            lead = (
-                f"【系统已限定单篇文献】paper_id={focus_paper_id}；检索主题：「{search_topic}」。"
-                f"共 {len(rows)} 条片段（Top-K={top_k_used}）。请仅依据该文献内容回答，勿引用库内其他论文。"
-            )
-        else:
-            lead = (
-                f"【系统已查询本地文献库】检索主题：「{search_topic}」。"
-                f"共 {len(rows)} 条匹配记录（本次 Top-K={top_k_used}）。"
-            )
-        if presence_q:
-            lead += "用户询问库内是否存在相关文献：请明确回答「有」或「没有」，并列出匹配文献标题。"
-        relevance = (
-            "请仅根据以上内容回答，勿声称无法访问文献库或外网数据库。"
-            "若用户要求特定篇数：按相关度介绍文献；末尾相似度较低的片段可能不相关，"
-            "应甄别后如实说明实际相关篇数与内容，勿强行凑满条数。"
-        )
-        openai_msgs.append(
-            {
-                "role": "system",
-                "content": f"{lead}\n\n{ctx}\n\n{relevance}",
-            }
-        )
-    else:
-        hint = rag_hint_message(stats, 0, used_fallback=used_fallback)
-        if report.error:
-            hint += f" 技术原因：{report.error}"
-        stats_line = (
-            f"【文献库统计】共 {stats.get('total', 0)} 篇，"
-            f"已向量化 {stats.get('vectorized', 0)} 篇，"
-            f"有 PDF {stats.get('with_pdf', 0)} 篇。"
-        )
-        if presence_q:
-            answer_guide = (
-                f"【系统已查询本地文献库】未在标题/摘要/向量片段中找到与「{search_topic}」明显匹配的文献。"
-                f"{stats_line}\n"
-                "请直接告诉用户：当前本地库内未检索到该主题相关文献（勿扯 PubMed/Google Scholar）。"
-                "若向量化篇数为 0，说明需先在文献库完成导入与向量化。"
-            )
-        else:
-            answer_guide = (
-                f"【系统已查询本地文献库】未检索到与问题直接相关的片段。{stats_line}\n"
-                f"{hint} 请据此如实说明，不要编造论文，不要使用外网数据库无法访问的套话。"
-            )
-        openai_msgs.append({"role": "system", "content": answer_guide})
-
+    grade, score_stats = grade_retrieval(report, top_k_used=top_k_used)
     rag_sources = order_rag_rows(
         await enrich_rag_sources(session, rows), focus_paper_id
     )
@@ -291,13 +216,15 @@ async def answer_library_question(
         "search_ok": report.search_ok,
         "rerank_ok": report.rerank_ok,
         "top_k": top_k_used,
+        "grade": grade,
+        "score_stats": score_stats,
         "hint": rag_hint_message(
             stats,
             len(rag_sources),
             used_fallback=used_fallback,
             focus_paper_id=focus_paper_id,
         ),
-        "tool": tool_name,
+        "tool": "ask_rag",
     }
     if focus_paper_id:
         rag_meta["focus_paper_id"] = focus_paper_id
@@ -307,24 +234,4 @@ async def answer_library_question(
     graph_rag_info = getattr(report, "graph_rag", None)
     if graph_rag_info:
         rag_meta["graph_rag"] = graph_rag_info
-
-    for m in history:
-        if m.role in ("user", "assistant", "system"):
-            openai_msgs.append({"role": m.role, "content": m.content})
-
-    chunks: list[str] = []
-    # 仅检索模式：跳过 prose 生成，把上下文交给调用方（agent）自行合成。
-    if not generate_answer:
-        return chunks, rag_sources, rag_meta
-
-    if not llm_is_ready(get_settings()):
-        chunks.append(
-            "当前 LLM 未就绪：云厂商需配置 API Key；Ollama 需配置 Base URL（Key 可留空）。"
-            "若在 Docker 内访问宿主机 Ollama，请使用 http://host.docker.internal:11434/v1 而非 localhost。"
-        )
-        return chunks, rag_sources, rag_meta
-
-    llm = get_llm_provider()
-    async for token in llm.chat_stream(openai_msgs):
-        chunks.append(token)
-    return chunks, rag_sources, rag_meta
+    return rag_sources, rag_meta

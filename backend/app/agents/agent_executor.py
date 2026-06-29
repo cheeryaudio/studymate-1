@@ -134,16 +134,32 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {
         "name": "query_library_rag",
         "description": (
-            "基于已向量化文献做语义检索并生成回答（RAG）。"
-            "用户要求检索 N 篇/条时，请设置 top_k=N（1-30）。"
-            "未指定 top_k 时使用设置页默认值。"
+            "对已向量化文献做语义检索，返回相关片段 + 召回质量评分（agentic RAG，由你驱动）。"
+            "【检索前规划】复杂/多跳/含多个子点的问题：用 sub_queries 拆成 2-4 个聚焦子查询"
+            "（如「X 的抗菌机制」「X 的最小抑菌浓度」），别把一整句长问题原样丢进 question。"
+            "简单单点问题用 question 即可。"
+            "【检索后自评】返回的 rag_meta.grade 表示召回质量：strong=可直接作答；"
+            "partial=可补一次更聚焦检索；weak/empty=应改写 query 或换 strategy 重新调用本工具一次"
+            "（同一问题重检上限 2 次），不要用低相关片段硬答。"
+            "用户要求检索 N 篇/条时设 top_k=N（1-30），未指定则用设置页默认值。"
             "topic_id：可选，限定只在某个 topic 下的论文中检索（用 list_topics 拿 id）。"
             "strategy：vector（纯向量）| graph（仅图谱投票）| hybrid（默认，图谱+向量结合）"
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "question": {"type": "string", "description": "要问文献库的问题"},
+                "question": {
+                    "type": "string",
+                    "description": "要问文献库的问题（单点问题用这个；拆了 sub_queries 时可省略）",
+                },
+                "sub_queries": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "可选，2-4 个聚焦子查询；用于把复杂/多跳问题拆开分别检索后合并去重。"
+                        "传了它就以它为准（question 可省）"
+                    ),
+                },
                 "top_k": {
                     "type": "integer",
                     "description": "本次召回片段上限（1-30），默认用配置 RAG_TOP_K",
@@ -157,7 +173,6 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "description": "vector | graph | hybrid（默认 hybrid）",
                 },
             },
-            "required": ["question"],
         },
     },
     {
@@ -1756,51 +1771,124 @@ async def _tool_search_local(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 async def _tool_query_rag(ctx: AgentContext, args: dict) -> ToolResult:
-    from app.rag.library_rag import answer_library_question
+    """Agentic RAG：agent 驱动检索（可拆 sub_queries）→ 工具回灌召回质量评分 →
+    agent 自行判断 strong 直接答 / weak|empty 改写重检。检索内核只检索不生成 prose
+    （agent 会基于 sources 自己合成答案），避免「工具内慢 LLM 生成 + agent 再合成」双重生成。
+    """
+    from app.rag.library_rag import retrieve_library_sources
     from app.rag.rag_settings import clamp_rag_top_k
 
-    question = (args.get("question") or ctx.user_message).strip()
     raw_top_k = args.get("top_k")
     top_k = clamp_rag_top_k(int(raw_top_k)) if raw_top_k is not None else None
     topic_id = (str(args.get("topic_id") or "").strip()) or None
     strategy = (str(args.get("strategy") or "hybrid").strip().lower()) or "hybrid"
     if strategy not in ("vector", "graph", "hybrid"):
         return ToolResult(False, f"strategy 非法：{strategy}", {"error": "bad_strategy"})
-    # 仅检索：不在工具内生成 prose（agent 会基于 sources 合成最终答案）。
-    # 避免「工具内一次慢 LLM 生成（被丢弃）+ agent 再合成一遍」的双重生成。
-    _chunks, sources, rag_meta = await answer_library_question(
-        ctx.session,
-        ctx.conversation_id,
-        question,
-        "ask",
-        tool_name="ask_rag",
-        top_k=top_k,
-        topic_id=topic_id,
-        strategy=strategy,
-        generate_answer=False,
-    )
-    sse: list[dict] = [{"type": "rag_meta", "content": rag_meta}]
-    if sources:
-        sse.append({"type": "sources", "content": sources})
-    if sources:
-        # observation：把检索片段交给 agent 合成。_trim_tool_obs_data 会把每条 source
-        # 截到 ~200 字并整体硬截断到 4000，足够 agent 引用作答。
+
+    # ---- 检索前 query planning：agent 可传 sub_queries 拆复杂/多跳问题 ----
+    raw_subs = args.get("sub_queries")
+    queries: list[str] = []
+    if isinstance(raw_subs, list):
+        for q in raw_subs:
+            s = str(q or "").strip()
+            if s:
+                queries.append(s)
+    queries = queries[:4]  # 防止 agent 一次拆爆，浪费检索
+    if not queries:
+        single = (args.get("question") or ctx.user_message or "").strip()
+        if not single:
+            return ToolResult(False, "question / sub_queries 均为空。", {"error": "empty_question"})
+        queries = [single]
+
+    # ---- 逐子查询检索（共享 ctx.session 串行）→ 合并去重 → grade 取最好一档 ----
+    GRADE_RANK = {"empty": 0, "weak": 1, "partial": 2, "strong": 3}
+    merged: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    per_query_meta: list[dict] = []
+    best_grade = "empty"
+    last_meta: dict = {}
+    for q in queries:
+        sources, rag_meta = await retrieve_library_sources(
+            ctx.session, q, top_k=top_k, topic_id=topic_id, strategy=strategy
+        )
+        last_meta = rag_meta
+        g = str(rag_meta.get("grade") or "empty")
+        if GRADE_RANK.get(g, 0) > GRADE_RANK.get(best_grade, 0):
+            best_grade = g
+        per_query_meta.append(
+            {
+                "query": q,
+                "grade": g,
+                "hits": rag_meta.get("hits", 0),
+                "score_stats": rag_meta.get("score_stats"),
+            }
+        )
+        for s in sources:
+            key = (str(s.get("paper_id") or ""), str(s.get("text") or "")[:80])
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(s)
+
+    # 汇总 rag_meta：以最后一条为底，覆盖聚合后的 hits/grade + 子查询明细
+    agg_meta = dict(last_meta)
+    agg_meta["hits"] = len(merged)
+    agg_meta["grade"] = best_grade
+    if len(queries) > 1:
+        agg_meta["sub_queries"] = per_query_meta
+
+    sse: list[dict] = [{"type": "rag_meta", "content": agg_meta}]
+    if merged:
+        sse.append({"type": "sources", "content": merged})
+
+    # ---- observation：召回片段 + 质量评分 + 自评指引（弱则提示改写重检）----
+    stats = agg_meta.get("score_stats") or {}
+    grade_zh = {
+        "strong": "充分",
+        "partial": "中等",
+        "weak": "偏弱",
+        "empty": "未命中",
+    }.get(best_grade, best_grade)
+    if merged:
+        # _trim_tool_obs_data 会把每条 source 截到 ~200 字并整体硬截到 4000，足够引用
         ctx_lines = []
-        for i, s in enumerate(sources):
+        for i, s in enumerate(merged):
             title = str(s.get("title") or "").strip()
             text = str(s.get("text") or "").strip()
             head = f"[{i + 1}]" + (f" 《{title}》" if title else "")
             ctx_lines.append(f"{head} {text}")
+        if best_grade in ("weak", "empty"):
+            guidance = (
+                "\n\n⚠ 召回质量偏弱：这些片段可能不足以可靠作答。请换更具体或不同表述的 query"
+                "（必要时把 strategy 从 hybrid 换成 vector，或拆成 sub_queries）重新调用一次"
+                " query_library_rag；同一问题重检至多 2 次。重检仍无改善再如实告知用户库内相关"
+                "资料有限——不要用低相关片段硬凑答案。"
+            )
+        elif best_grade == "partial":
+            guidance = (
+                "\n\n召回质量中等：若现有片段已足以回答即可作答；若关键点缺失，"
+                "可补一次更聚焦的检索。"
+            )
+        else:
+            guidance = ""
+        top = stats.get("top_score")
         summary = (
-            f"已检索到 {len(sources)} 个相关片段（请据此作答，并标注对应文献）：\n\n"
+            f"已检索到 {len(merged)} 个相关片段（召回质量：{grade_zh}"
+            + (f"，最高相关分 {top}" if top is not None else "")
+            + "）。请据此作答并标注对应文献。\n\n"
             + "\n\n".join(ctx_lines)
+            + guidance
         )
     else:
-        summary = "本地文献库未检索到与该问题相关的片段。"
+        summary = (
+            "本地文献库未检索到与该问题相关的片段（召回质量：未命中）。请换不同表述或换"
+            " strategy 重检一次；若仍为空，如实告知用户库内暂无相关文献，不要编造，"
+            "也不要说去查 PubMed/Google Scholar。"
+        )
     return ToolResult(
         True,
         summary,
-        {"sources": sources, "rag_meta": rag_meta},
+        {"sources": merged, "rag_meta": agg_meta},
         sse_events=sse,
     )
 

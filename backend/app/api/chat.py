@@ -713,25 +713,6 @@ async def _prepare_candidate_batch_for_message(
     )
 
 
-async def _rag_answer(
-    session: AsyncSession,
-    conversation_id: str,
-    message: str,
-    mode: str,
-    *,
-    tool_name: str = "ask_rag",
-) -> tuple[list[str], list[dict], dict[str, Any]]:
-    from app.rag.library_rag import answer_library_question
-
-    return await answer_library_question(
-        session,
-        conversation_id,
-        message,
-        mode,
-        tool_name=tool_name,
-    )
-
-
 @router.post("/conversations", response_model=CreateConversationResponse)
 async def create_conversation(
     body: CreateConversationBody,
