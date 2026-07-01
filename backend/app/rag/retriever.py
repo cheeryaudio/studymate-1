@@ -192,36 +192,3 @@ class Retriever:
             if own_store:
                 await store.close()
 
-    async def retrieve_with_context(
-        self, query: str, top_k: int = 6
-    ) -> tuple[str, list[dict]]:
-        """
-        formatted_context:
-        [1] {text}
-        来源：paper_id={paper_id}
-
-        Qdrant / 嵌入不可用等情况下返回 ('', [])，不抛异常。
-        """
-        try:
-            rows = await self.retrieve(query, top_k=top_k)
-        except Exception:
-            return "", []
-        if not rows:
-            return "", []
-        parts: list[str] = []
-        for i, r in enumerate(rows):
-            text = str(r.get("text", ""))
-            pid = str(r.get("paper_id", ""))
-            parts.append(f"[{i + 1}] {text}\n来源：paper_id={pid}")
-        formatted = "\n\n".join(parts)
-        normalized: list[dict] = []
-        for r in rows:
-            normalized.append(
-                {
-                    "text": str(r.get("text", "")),
-                    "paper_id": str(r.get("paper_id", "")),
-                    "score": float(r.get("score", 0.0)),
-                }
-            )
-        return formatted, normalized
-

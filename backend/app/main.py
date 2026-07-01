@@ -29,7 +29,7 @@ from qdrant_client import AsyncQdrantClient
 
 
 
-from app.api import analysis, annotations, artifacts, auth, chat, citation_graph, config_api, documents, experiments, extractions, llm_presets, media, memories, papers, podcasts, research, skills, tasks, topics, translate, voice, workspaces
+from app.api import analysis, annotations, artifacts, auth, chat, citation_graph, config_api, documents, experiments, extractions, llm_presets, media, memories, papers, podcasts, skills, tasks, topics, translate, voice, workspaces
 from app.api.graph import router as graph_router
 
 from app.config import get_settings, llm_is_ready, provider_key_warnings
@@ -233,9 +233,6 @@ if settings.APP_ENV == "development":
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 
 app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
-
-# 已弃用：请使用 /api/chat Agent 工具链（research-angles / summarize-library 等 skill）
-app.include_router(research.router, prefix="/api/research", tags=["research"], deprecated=True)
 
 app.include_router(papers.router, prefix="/api/papers", tags=["papers"])
 

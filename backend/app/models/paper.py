@@ -74,6 +74,7 @@ class Paper(Base):
     status: Mapped[PaperStatus] = mapped_column(
         Enum(PaperStatus, native_enum=False),
         default=PaperStatus.found,
+        index=True,  # 全站最热过滤列：scheduler 每 60s + RAG + 各种计数都按 status 查
     )
     relevance_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     analysis_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

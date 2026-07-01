@@ -1226,7 +1226,12 @@ async def chat_stream(
                     yield _sse_bytes({"type": "error", "content": msg})
                     return
             except Exception as e:
-                yield _sse_bytes({"type": "error", "content": str(e)})
+                # 流已开始（200 已发头），绕过 ErrorHandlingMiddleware，raw str(e) 会把
+                # 内部路径/SQL 直吐客户端。这里只给客户端一句通用错误，真错落服务端日志。
+                logger.exception("[chat_stream] event_gen 未捕获异常")
+                yield _sse_bytes(
+                    {"type": "error", "content": "服务端处理出错，请重试；若持续请查看后端日志。"}
+                )
 
     return StreamingResponse(
         event_gen(),

@@ -13,8 +13,6 @@ from fastapi import BackgroundTasks
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.analyze_agent import AnalyzeAgent
-from app.agents.orchestrator import Orchestrator
 from app.agents.search_agent import SearchAgent
 from app.api.papers import _run_preprocess_and_vectorize
 from app.api.tasks import queue_download_task
@@ -2202,8 +2200,6 @@ async def _tool_confirm_downloads(ctx: AgentContext) -> ToolResult:
 
 
 async def _tool_queue_download(ctx: AgentContext, args: dict) -> ToolResult:
-    from app.api.tasks import _background_download
-
     paper = await _find_paper(ctx.session, str(args.get("paper_id", "")))
     if paper is None:
         return ToolResult(False, "文献不存在。", {})

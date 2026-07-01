@@ -29,7 +29,6 @@ from app.agents.skill_loader import (
     resolve_skill,
     resolve_skills_top_k,
     skill_guide_multi_prompt_block,
-    skill_guide_prompt_block,
     skill_playbook_enabled,
 )
 from app.agents.skill_runner import run_skill_playbook
@@ -361,21 +360,20 @@ async def run_agent_loop(
     memory_block = ""
     memory_used_ids: list[str] = []
     try:
-        from app.agents.memory_store import build_memory_block_for_turn
+        from app.agents.memory_store import (
+            build_memory_block_for_turn,
+            mark_memories_used,
+        )
 
         memory_block, memory_used_ids = await build_memory_block_for_turn(
             session, user_message=user_message
         )
+        # 注入到本轮上下文的记忆算"被用过"，刷新 last_used_at（供 recency/淘汰用）。
+        # 此前只有显式 recall_memory 工具会 mark，turn 级注入的从不更新——形同没用过。
+        if memory_used_ids:
+            await mark_memories_used(session, memory_used_ids)
     except Exception as e:
         logger.warning("memory injection skipped: %s", e)
-    if memory_block:
-        yield AgentLoopEvent(
-            "memory_injected",
-            {
-                "memory_ids": memory_used_ids,
-                "block_chars": len(memory_block),
-            },
-        )
 
     # 把 volatile 三段拼成单个尾部块；只有当至少一段非空时才插入分隔线，
     # 这样"无 skill / 无记忆"的简单对话仍保持 system prompt 的纯静态前缀。

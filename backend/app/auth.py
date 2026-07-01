@@ -40,6 +40,10 @@ def auth_enabled() -> bool:
 
 def create_token(username: str) -> str:
     s = get_settings()
+    # 空 AUTH_SECRET 会用空 HS256 密钥签发 → 任何人可伪造同样能通过 decode 的 token。
+    # 鉴权禁用时也不该有人走登录发 token，硬失败而非静默签发。
+    if not (s.AUTH_SECRET or "").strip():
+        raise RuntimeError("AUTH_SECRET 未配置，拒绝签发 token（鉴权已禁用）")
     now = datetime.now(timezone.utc)
     payload = {
         "sub": username,

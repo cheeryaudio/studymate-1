@@ -135,21 +135,17 @@ async def gather_library_rows(
             rows = fallback_rows
             used_fallback = True
     elif not rows:
-        meta_rows2 = await search_papers_metadata(session, message, limit=top_k)
+        # 兜底二次检索也必须带 scope_ids，否则 topic_id 限定的查询在向量 0 命中时
+        # 会漏检出主题外的论文（跨 topic 串数据）。
+        meta_rows2 = await search_papers_metadata(
+            session, message, limit=top_k, paper_ids=scope_ids
+        )
         if meta_rows2:
             rows = meta_rows2
             used_fallback = True
 
     rows = order_rag_rows(rows, focus_paper_id)
     return rows, used_fallback, stats, report, focus_paper_id
-
-
-async def vector_context_block(query: str, *, top_k: int = 8) -> str:
-    """供已弃用的 /api/research SSE 使用的向量上下文块。"""
-    formatted, _ = await Retriever().retrieve_with_context(query, top_k=top_k)
-    if formatted.strip():
-        return formatted
-    return "（暂未从向量库检索到相关片段。）"
 
 
 def grade_retrieval(report, *, top_k_used: int) -> tuple[str, dict[str, Any]]:
@@ -170,16 +166,27 @@ def grade_retrieval(report, *, top_k_used: int) -> tuple[str, dict[str, Any]]:
     n = len(scores)
     top = scores[0] if scores else 0.0
     mean_top3 = round(sum(scores[:3]) / min(3, n), 4) if n else 0.0
-    want = max(1, top_k_used // 2)
+    # 按「覆盖率」评分而非绝对分数：分数地板 RAG_MIN_SCORE 已在检索阶段滤掉低相关
+    # 片段，到这里的 chunk 都算够相关，所以 grade 该看「召回够不够」。用绝对阈值不行——
+    # 会被两件事同时废掉：① provider 分数量纲不同（cosine vs cohere/jina rerank 不可比）；
+    # ② 地板预筛使 top 恒 ≥ 地板，任何低于地板的 weak/partial 阈值永不可达。
+    # 原始分照样放进 score_stats，交给 agent（LLM）做绝对相关性的二次判断。
+    want = max(1, top_k_used)
+    ratio = n / want
     if n == 0:
         grade = "empty"
-    elif top < 0.20:
+    elif n <= 1 or ratio < 0.34:
         grade = "weak"
-    elif n < want or top < 0.35:
+    elif ratio < 0.67:
         grade = "partial"
     else:
         grade = "strong"
-    return grade, {"vector_hits": n, "top_score": round(top, 4), "mean_top3": mean_top3}
+    return grade, {
+        "vector_hits": n,
+        "requested": want,
+        "top_score": round(top, 4),
+        "mean_top3": mean_top3,
+    }
 
 
 async def retrieve_library_sources(

@@ -40,10 +40,12 @@ class AgentTask(Base):
     )
     task_type: Mapped[TaskType] = mapped_column(
         Enum(TaskType, native_enum=False),
+        index=True,  # scheduler 每 tick 按 (task_type, status, started_at) 扫全表
     )
     status: Mapped[TaskStatus] = mapped_column(
         Enum(TaskStatus, native_enum=False),
         default=TaskStatus.pending,
+        index=True,
     )
     input_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONColumn, nullable=True)
     output_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONColumn, nullable=True)
@@ -54,7 +56,8 @@ class AgentTask(Base):
         DateTime(timezone=True), nullable=True
     )
     related_paper_id: Mapped[Optional[str]] = mapped_column(
-        String(36), ForeignKey("papers.id", ondelete="SET NULL"), nullable=True
+        String(36), ForeignKey("papers.id", ondelete="SET NULL"), nullable=True,
+        index=True,  # orphan 检测的 NOT EXISTS 相关子查询按此列关联
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

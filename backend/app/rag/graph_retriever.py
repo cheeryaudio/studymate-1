@@ -50,7 +50,6 @@ class GraphCandidates:
     votes: list[PaperVote]
     extracted_terms: list[str]   # 从用户消息抽出的查询词
     matched_entities: list[str]  # 真正匹配到 GraphEntity 的查询词子集
-    fallback_used: bool          # True 表示抽实体失败回退到分词
 
 
 def _normalize(s: str) -> str:
@@ -198,12 +197,7 @@ async def find_candidate_papers(
 ) -> GraphCandidates:
     """端到端：query → 抽实体 → 匹配 → 投票 → top-K paper_ids。"""
     terms = await extract_query_terms(query)
-    fallback_used = False
     matches = await match_entities(session, terms)
-    if not matches and terms:
-        # 二次尝试：把每个 term 再用更激进的子串
-        logger.info("[graph_rag] 一轮匹配 0 命中，开启降级匹配")
-        fallback_used = True
     votes = vote_papers(matches)
     matched_terms = sorted({t for t, _ in matches})
     return GraphCandidates(
@@ -211,5 +205,4 @@ async def find_candidate_papers(
         votes=votes[:top_k],
         extracted_terms=terms,
         matched_entities=matched_terms,
-        fallback_used=fallback_used,
     )

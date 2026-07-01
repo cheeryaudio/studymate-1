@@ -96,7 +96,14 @@ class AnalyzeAgent(BaseAgent):
             analysis = self._fallback_analysis(title, abstract, has_focus=has_focus)
 
         if has_focus:
-            score = float(analysis.get("relevance_score", _DEFAULT_PASS_SCORE))
+            # LLM 可能给出 "relevance_score": null（key 在但值为 None），此时 .get 的默认值
+            # 不生效 → float(None) 抛 TypeError（在 try 外，会让 analyze 任务失败、论文被误判
+            # rejected）。显式兜底到默认通过分。
+            raw_score = analysis.get("relevance_score", _DEFAULT_PASS_SCORE)
+            try:
+                score = float(raw_score) if raw_score is not None else _DEFAULT_PASS_SCORE
+            except (TypeError, ValueError):
+                score = _DEFAULT_PASS_SCORE
         else:
             # 无焦点：强制默认通过分，覆盖 LLM 任意自作主张
             score = _DEFAULT_PASS_SCORE

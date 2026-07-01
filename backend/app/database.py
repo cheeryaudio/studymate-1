@@ -47,10 +47,23 @@ def _make_engine():
     # SQLite 高并发 quirk：默认拿不到写锁就立刻报 "database is locked"。
     # 必须开 WAL + busy_timeout，否则 chat_stream 长事务一开就会让其它写请求 500。
     connect_args = {"timeout": 30.0} if is_sqlite else {}
+    # Postgres：asyncpg 空闲连接会被 PG/反代按 idle timeout 掐断，池里留下死连接，
+    # 下次 checkout 拿到它就在第一条 query 抛 ConnectionDoesNotExistError/InterfaceError。
+    # pool_pre_ping 每次借出前探活自动重连；pool_recycle 定期回收超时前的连接。
+    # sqlite 用文件/内存连接，这些无意义，保持原样。
+    pool_kwargs: dict = {}
+    if not is_sqlite:
+        pool_kwargs = {
+            "pool_pre_ping": True,
+            "pool_recycle": 1800,
+            "pool_size": 10,
+            "max_overflow": 10,
+        }
     engine_ = create_async_engine(
         settings.DATABASE_URL,
         echo=settings.DB_ECHO,
         connect_args=connect_args,
+        **pool_kwargs,
     )
     if is_sqlite:
         event.listen(engine_.sync_engine, "connect", _set_sqlite_pragmas)

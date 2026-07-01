@@ -482,7 +482,6 @@ def render_skill_markdown(
 # in-memory caches; cleared on reload or embed-model switch
 _SKILL_EMBED_CACHE: dict[str, list[float]] = {}
 _SKILL_EMBED_SIGNATURE: tuple[str, str] | None = None
-_SKILL_EMBED_MISSING: bool = False  # 上次尝试时 embed 不可用，避免反复试
 
 
 def _skill_embed_text(skill: AgentSkill) -> str:
@@ -503,7 +502,7 @@ def _current_embed_signature() -> tuple[str, str]:
 
 async def _ensure_skill_embeddings() -> bool:
     """如有必要，把所有 skill 的向量预计算到内存。返回 True 表示语义通道可用。"""
-    global _SKILL_EMBED_SIGNATURE, _SKILL_EMBED_MISSING
+    global _SKILL_EMBED_SIGNATURE
     sig = _current_embed_signature()
     if not sig[0] or not sig[1]:
         return False
@@ -513,7 +512,6 @@ async def _ensure_skill_embeddings() -> bool:
     # 不同 embed 模型空间不可比；切换模型时强制重算
     if _SKILL_EMBED_SIGNATURE != sig:
         _SKILL_EMBED_CACHE.clear()
-        _SKILL_EMBED_MISSING = False
 
     try:
         from app.providers.registry import get_embed_provider
@@ -525,13 +523,11 @@ async def _ensure_skill_embeddings() -> bool:
         vectors = await get_embed_provider().embed(texts)
     except Exception as e:
         logger.warning("[skill_loader] 预计算 skill embedding 失败，回退纯关键词匹配: %s", e)
-        _SKILL_EMBED_MISSING = True
         return False
 
     for skill, vec in zip(skills, vectors):
         _SKILL_EMBED_CACHE[skill.skill_id] = list(vec)
     _SKILL_EMBED_SIGNATURE = sig
-    _SKILL_EMBED_MISSING = False
     logger.info(
         "[skill_loader] 已为 %d 条 skill 预计算 embedding（%s/%s）",
         len(skills),

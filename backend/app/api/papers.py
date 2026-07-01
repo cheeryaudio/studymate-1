@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pypdf import PdfReader
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.preprocess_agent import PreprocessAgent
@@ -36,7 +36,6 @@ from app.schemas.papers import (
 )
 from app.utils.file_manager import (
     get_paper_path,
-    get_to_vectorize_path,
     move_all_pending_files_to_vectorize,
 )
 from app.utils.paper_delete import hard_delete_paper, mark_paper_failed

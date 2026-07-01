@@ -72,7 +72,7 @@ async def fetch_url(
     max_bytes = int(settings.FETCH_URL_MAX_BYTES or 2_000_000)
     max_chars = max_chars or 20_000
 
-    async def _call() -> tuple[bytes, str, str]:
+    async def _call() -> tuple[bytes, str, str, int]:
         async with httpx.AsyncClient(
             timeout=20.0,
             follow_redirects=True,
@@ -81,9 +81,11 @@ async def fetch_url(
             resp = await client.get(url)
             resp.raise_for_status()
             ctype_ = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
-            return resp.content, ctype_, str(resp.url)
+            # status_code 必须从闭包里传出去：resp 是 _call 的局部变量，
+            # 外层 return 处引用不到（历史 bug：NameError on happy path）。
+            return resp.content, ctype_, str(resp.url), resp.status_code
 
-    full, ctype, final_url = await retry_async(
+    full, ctype, final_url, status_code = await retry_async(
         _call,
         attempts=max(2, int(settings.EXTERNAL_RETRY_ATTEMPTS)),
         base_delay=float(settings.EXTERNAL_RETRY_BASE_DELAY),
@@ -114,7 +116,7 @@ async def fetch_url(
     return {
         "url": url,
         "final_url": final_url,
-        "status_code": resp.status_code,
+        "status_code": status_code,
         "content_type": ctype,
         "extraction_method": extraction_method,
         "bytes_fetched": len(raw),

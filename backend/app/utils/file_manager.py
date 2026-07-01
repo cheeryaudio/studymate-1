@@ -31,15 +31,6 @@ def get_to_vectorize_path(paper_id: str) -> Path:
     return p
 
 
-def move_to_pending(paper_id: str, filename: str) -> Path:
-    """将文件从 `papers/{id}/` 移至 `pending/{id}/`。"""
-    src = get_paper_path(paper_id) / filename
-    dest_dir = get_pending_path(paper_id)
-    dest = dest_dir / filename
-    shutil.move(str(src), str(dest))
-    return dest
-
-
 def move_to_vectorize(paper_id: str, filename: str) -> Path:
     """将文件从 `pending/{id}/`（或调用方约定来源）移至 `to_vectorize/{id}/`。"""
     src = get_pending_path(paper_id) / filename

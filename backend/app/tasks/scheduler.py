@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import exists, select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.analyze_agent import AnalyzeAgent
@@ -21,6 +21,16 @@ from app.utils.paper_delete import mark_paper_failed
 from app.utils.retry import is_transient
 
 logger = get_logger("scheduler")
+
+# 恢复类任务（卡住/孤儿论文重跑下载/分析/向量化）的并发闸门。
+# 每个恢复协程会开一条 DB 连接并跨多秒 LLM 调用持有它；一次 tick 若发现 N 篇卡住，
+# 不限并发地 create_task 会瞬间占满连接池（pool_size+overflow）。限到 3 与主向量化一致。
+_RECOVERY_SEM = asyncio.Semaphore(3)
+
+
+async def _spawn_bounded(coro_fn, paper_id: str) -> None:
+    async with _RECOVERY_SEM:
+        await coro_fn(paper_id)
 
 
 async def _reset_to_pending_vectorize(paper_id: str) -> None:
@@ -104,7 +114,7 @@ async def _run_pending_vectorization() -> None:
     if stuck_ids:
         logger.info("发现 %s 篇卡住的预处理文献，重新触发", len(stuck_ids))
         for pid in stuck_ids:
-            asyncio.create_task(_run_preprocess_and_vectorize_standalone(pid))
+            asyncio.create_task(_spawn_bounded(_run_preprocess_and_vectorize_standalone, pid))
 
     async with AsyncSessionLocal() as session:
         cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
@@ -118,7 +128,7 @@ async def _run_pending_vectorization() -> None:
     if stuck_dl_ids:
         logger.info("发现 %s 篇卡住的下载文献，自动重试下载", len(stuck_dl_ids))
         for pid in stuck_dl_ids:
-            asyncio.create_task(_run_stuck_download_recover(pid))
+            asyncio.create_task(_spawn_bounded(_run_stuck_download_recover, pid))
 
     # 卡住的 analyzing 论文：重跑分析；若仍失败则置 rejected
     async with AsyncSessionLocal() as session:
@@ -133,7 +143,7 @@ async def _run_pending_vectorization() -> None:
     if stuck_an_ids:
         logger.info("发现 %s 篇卡住的分析任务，自动重试", len(stuck_an_ids))
         for pid in stuck_an_ids:
-            asyncio.create_task(_run_stuck_analyze_recover(pid))
+            asyncio.create_task(_spawn_bounded(_run_stuck_analyze_recover, pid))
 
     # 下载完了但从来没启动 analyze（孤儿 downloaded paper）：自动接入流水线。
     # 触发条件：status=downloaded AND updated_at < 5min前 AND 没有 analyze task。
@@ -159,7 +169,7 @@ async def _run_pending_vectorization() -> None:
             len(orphan_dl_ids),
         )
         for pid in orphan_dl_ids:
-            asyncio.create_task(_run_orphan_downloaded_analyze(pid))
+            asyncio.create_task(_spawn_bounded(_run_orphan_downloaded_analyze, pid))
 
     await _cleanup_stale_tasks()
 
@@ -425,6 +435,20 @@ async def _cleanup_stale_tasks() -> None:
         if all_failed:
             await db.commit()
             logger.warning("清理超时任务 %s 个（all types）", all_failed)
+
+        # 保留清理：agent_tasks 只增不减会让上面这些每 tick 的扫描越来越慢。
+        # 删掉 14 天前、已终态（success/failed）的历史任务；进行中的绝不动。
+        retain_cutoff = now - timedelta(days=14)
+        del_res = await db.execute(
+            delete(AgentTask).where(
+                AgentTask.status.in_((TaskStatus.success, TaskStatus.failed)),
+                AgentTask.created_at < retain_cutoff,
+            )
+        )
+        deleted = del_res.rowcount or 0
+        if deleted:
+            await db.commit()
+            logger.info("保留清理：删除 %s 条 14 天前的终态任务", deleted)
 
 
 def start_scheduler() -> asyncio.Task:

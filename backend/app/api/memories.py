@@ -120,17 +120,6 @@ async def create_memory(
     return _to_out(mem)
 
 
-@router.get("/{memory_id}", response_model=MemoryOut)
-async def get_memory(
-    memory_id: str,
-    session: AsyncSession = Depends(get_db),
-) -> MemoryOut:
-    mem = await session.get(AgentMemory, memory_id)
-    if mem is None:
-        raise HTTPException(status_code=404, detail="记忆不存在")
-    return _to_out(mem)
-
-
 @router.patch("/{memory_id}", response_model=MemoryOut)
 async def update_memory(
     memory_id: str,
