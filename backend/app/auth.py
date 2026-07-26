@@ -17,6 +17,10 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 _ALG = "HS256"
 
+# HttpOnly cookie 名：仅用于浏览器原生加载的 PDF/媒体 GET（<img>/<iframe> 带不了自定义头）。
+# 其余接口仍只认 X-Auth-Token 头，故 cookie 不构成 CSRF 面。
+AUTH_COOKIE_NAME = "sm_auth"
+
 
 def _b(raw: str) -> bytes:
     # bcrypt 上限 72 字节，超出显式截断（避免 bcrypt 4.x 直接抛 ValueError）

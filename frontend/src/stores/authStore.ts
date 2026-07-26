@@ -11,6 +11,12 @@ export function getToken(): string | null {
 export function clearAuth(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+  // 让后端清除 HttpOnly 鉴权 cookie（PDF/媒体 GET 用）。fire-and-forget，同源带 cookie。
+  try {
+    void fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+  } catch {
+    /* 忽略：登出清 cookie 失败不应阻断前端登出 */
+  }
 }
 
 interface AuthState {

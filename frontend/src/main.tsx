@@ -9,6 +9,15 @@ import { applyThemeCssVars, C } from './theme/colors';
 applyThemeCssVars();
 
 const globalCss = `
+/* Russo One 自托管（ATLAS 文字商标用）：Google Fonts 在国内常被墙，
+   改为同源加载，避免回退成普通字体。文件见 public/fonts/。 */
+@font-face {
+  font-family: 'Russo One';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('${import.meta.env.BASE_URL}fonts/russo-one-latin.woff2') format('woff2');
+}
 :root {
   /* 统一缓动函数：iOS / Apple 风格的 emphasized ease-out */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
