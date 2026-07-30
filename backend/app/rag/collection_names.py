@@ -27,14 +27,28 @@ def _suffix(provider: Optional[str], model: Optional[str]) -> str:
     return f"_{_slug(p)}_{_slug(m)}"
 
 
-def chunks_collection_for(provider: Optional[str], model: Optional[str]) -> str:
+def chunks_collection_for(
+    provider: Optional[str],
+    model: Optional[str],
+    *,
+    contextual: bool | None = None,
+    base: str | None = None,
+) -> str:
     """显式按 (provider, model) 构造文献片段集合名；空配置退回设置默认。
-    上下文化分块开启时再加 _ctx 后缀，与非上下文化向量隔离（语义不同不可混存）。"""
-    s = get_settings()
-    base = s.QDRANT_COLLECTION
+
+    ``contextual`` / ``base`` 可显式传入，供长任务在启动时冻结配置快照，避免任务
+    执行期间切换 embedding 设置后把旧模型向量写入新集合。未传时保持原有行为。
+    """
+    s = get_settings() if base is None or contextual is None else None
+    collection_base = base if base is not None else s.QDRANT_COLLECTION
+    use_contextual = (
+        bool(contextual)
+        if contextual is not None
+        else bool(getattr(s, "RAG_CONTEXTUAL_CHUNKS", False))
+    )
     suffix = _suffix(provider, model)
-    name = f"{base}{suffix}" if suffix else base
-    if getattr(s, "RAG_CONTEXTUAL_CHUNKS", False):
+    name = f"{collection_base}{suffix}" if suffix else collection_base
+    if use_contextual:
         name = f"{name}_ctx"
     return name
 

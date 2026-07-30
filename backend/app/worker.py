@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from arq.connections import RedisSettings
 
-from app.config import get_settings
+from app.config import get_settings, reload_settings
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -99,9 +99,35 @@ async def analysis_job(ctx, run_id: str) -> None:
     await perform_analysis(run_id)
 
 
-async def _refresh_active_llm() -> None:
-    """worker 是独立进程，不会感知 API 侧的模型切换。启动时载入一次，并在每个
-    job 开始前刷新，保证后台任务（图谱抽取 / 翻译等用到 LLM 处）跟随当前激活预设。"""
+def _embed_signature(settings) -> tuple[object, ...]:
+    return (
+        settings.EMBED_PROVIDER,
+        settings.EMBED_CONNECTION_MODE,
+        settings.EMBED_BASE_URL,
+        settings.EMBED_API_KEY,
+        settings.EMBED_MODEL,
+        settings.EMBED_MAX_CONCURRENCY,
+        settings.RAG_CONTEXTUAL_CHUNKS,
+        settings.QDRANT_COLLECTION,
+        settings.QDRANT_URL,
+    )
+
+
+async def _refresh_runtime_providers() -> None:
+    """worker 是独立进程，每个 job 开始前刷新共享 .env 与激活 LLM。
+
+    新 job 应看到 API 侧最新 embedding 配置；已经运行的向量化 job 持有自己的 provider/
+    collection 快照，不受刷新影响。
+    """
+    before = get_settings()
+    before_embed = _embed_signature(before)
+    after = reload_settings()
+    if _embed_signature(after) != before_embed:
+        from app.providers.registry import get_embed_provider
+
+        get_embed_provider.cache_clear()
+        logger.info("[worker] 已刷新 embedding 配置缓存")
+
     try:
         from app.providers.active_llm import load_active_llm_from_db
 
@@ -111,11 +137,11 @@ async def _refresh_active_llm() -> None:
 
 
 async def on_startup(ctx) -> None:
-    await _refresh_active_llm()
+    await _refresh_runtime_providers()
 
 
 async def on_job_start(ctx) -> None:
-    await _refresh_active_llm()
+    await _refresh_runtime_providers()
 
 
 class WorkerSettings:

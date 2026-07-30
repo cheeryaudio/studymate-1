@@ -16,11 +16,20 @@ import type {
 } from '../types';
 
 let streamAbortController: AbortController | null = null;
+let nextConversationLoadId = 0;
+let nextConversationListLoadId = 0;
+let nextNavigationId = 0;
+let nextSendStartId = 0;
+let nextStreamRunId = 0;
 
 interface ChatState {
   conversations: Conversation[];
   currentConversationId: string | null;
   messages: Message[];
+  activeConversationLoad: { conversationId: string; requestId: number } | null;
+  activeStream: { conversationId: string; runId: number } | null;
+  isStartingStream: boolean;
+  deletingConversationId: string | null;
   isStreaming: boolean;
   streamingContent: string;
   streamingSources: SearchResult[] | null;
@@ -39,7 +48,7 @@ interface ChatState {
 
   loadConversations: () => Promise<void>;
   selectConversation: (id: string) => Promise<void>;
-  createConversation: () => Promise<string>;
+  createConversation: (options?: { preservePendingSend?: boolean }) => Promise<string>;
   updateConversationTitle: (id: string, title: string) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
   sendMessage: (
@@ -89,6 +98,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   conversations: [],
   currentConversationId: null,
   messages: [],
+  activeConversationLoad: null,
+  activeStream: null,
+  isStartingStream: false,
+  deletingConversationId: null,
   isStreaming: false,
   streamingContent: '',
   streamingSources: null,
@@ -98,26 +111,69 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamingCandidateBatch: null,
   streamingAgentPlan: null,
   streamingAgentEvents: [],
-      streamingThoughts: [],
+  streamingThoughts: [],
   lastSources: [],
   currentMode: 'ask',
   chatIntent: null,
 
   loadConversations: async () => {
-    const list = await chatApi.getConversations();
-    set({ conversations: list });
+    const requestId = ++nextConversationListLoadId;
+    const conversations = await chatApi.getConversations();
+    if (requestId === nextConversationListLoadId) set({ conversations });
   },
 
   selectConversation: async (id: string) => {
-    set({ currentConversationId: id });
-    const msgs = await chatApi.getMessages(id);
-    set({ messages: msgs });
+    const state = get();
+    if (state.deletingConversationId === id) return;
+    nextNavigationId += 1;
+    nextSendStartId += 1;
+    if (state.isStartingStream) set({ isStartingStream: false });
+    if (state.isStreaming) {
+      if (state.activeStream?.conversationId === id) return;
+      state.abortStream();
+    }
+    const requestId = ++nextConversationLoadId;
+    set({
+      currentConversationId: id,
+      messages: [],
+      activeConversationLoad: { conversationId: id, requestId },
+    });
+    try {
+      const messages = await chatApi.getMessages(id);
+      const current = get();
+      if (
+        current.currentConversationId === id &&
+        current.activeConversationLoad?.conversationId === id &&
+        current.activeConversationLoad.requestId === requestId
+      ) {
+        set({ messages, activeConversationLoad: null });
+      }
+    } catch (error) {
+      const current = get();
+      if (current.activeConversationLoad?.requestId === requestId) {
+        set({ activeConversationLoad: null });
+      }
+      throw error;
+    }
   },
 
-  createConversation: async () => {
+  createConversation: async (options) => {
+    if (!options?.preservePendingSend) {
+      nextSendStartId += 1;
+      set({ isStartingStream: false });
+    }
+    if (get().isStreaming) get().abortStream();
+    const navigationId = ++nextNavigationId;
     const { conversation_id } = await chatApi.createConversation();
+    if (navigationId === nextNavigationId) {
+      nextConversationLoadId += 1;
+      set({
+        currentConversationId: conversation_id,
+        messages: [],
+        activeConversationLoad: null,
+      });
+    }
     await get().loadConversations();
-    set({ currentConversationId: conversation_id, messages: [] });
     return conversation_id;
   },
 
@@ -127,22 +183,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   deleteConversation: async (id: string) => {
-    if (get().currentConversationId === id && get().isStreaming) {
-      get().abortStream();
-    }
-    await chatApi.deleteConversation(id);
-    const wasCurrent = get().currentConversationId === id;
-    await get().loadConversations();
-    if (wasCurrent) {
-      set({ currentConversationId: null, messages: [] });
+    const state = get();
+    nextNavigationId += 1;
+    nextSendStartId += 1;
+    if (state.activeStream?.conversationId === id) state.abortStream();
+    const wasCurrent = state.currentConversationId === id;
+    nextConversationLoadId += 1;
+    set({
+      deletingConversationId: id,
+      isStartingStream: false,
+      ...(wasCurrent
+        ? { currentConversationId: null, messages: [], activeConversationLoad: null }
+        : {}),
+    });
+    try {
+      await chatApi.deleteConversation(id);
+      await get().loadConversations();
+    } finally {
+      if (get().deletingConversationId === id) set({ deletingConversationId: null });
     }
   },
 
   setMode: (mode) => {
-    if (get().isStreaming) {
-      get().abortStream();
-    }
-    set({ currentMode: mode });
+    nextSendStartId += 1;
+    if (get().isStreaming) get().abortStream();
+    set({ currentMode: mode, isStartingStream: false });
   },
 
   setChatIntent: (message, mode = 'ask') => {
@@ -157,9 +222,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   abortStream: () => {
+    nextSendStartId += 1;
+    nextStreamRunId += 1;
     streamAbortController?.abort();
     streamAbortController = null;
     set({
+      activeStream: null,
+      isStartingStream: false,
       isStreaming: false,
       streamingContent: '',
       streamingSources: null,
@@ -169,7 +238,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingCandidateBatch: null,
       streamingAgentPlan: null,
       streamingAgentEvents: [],
-      streamingThoughts: [],
+  streamingThoughts: [],
     });
   },
 
@@ -181,30 +250,40 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const images = (options?.images ?? []).filter(
       (s) => typeof s === 'string' && s.startsWith('data:image/'),
     );
-    const modeNow = get().currentMode;
-    console.log('[StudyMate chat] sendMessage called, mode:', modeNow);
+    const initialState = get();
+    const modeNow = initialState.currentMode;
 
-    if (!trimmed && images.length === 0) {
-      console.log('[StudyMate chat] sendMessage bail: empty content and no images');
-      return;
-    }
-    if (get().isStreaming) {
-      console.log('[StudyMate chat] sendMessage bail: already isStreaming');
-      return;
-    }
+    if (!trimmed && images.length === 0) return;
+    if (initialState.isStreaming || initialState.isStartingStream) return;
 
-    let convId = get().currentConversationId;
-    if (!convId) {
-      console.log('[StudyMate chat] sendMessage: no conversation_id, creating...');
-      const newId = await get().createConversation();
-      convId = newId || get().currentConversationId;
+    const sendStartId = ++nextSendStartId;
+    set({ isStartingStream: true });
+
+    let convId = initialState.currentConversationId;
+    try {
       if (!convId) {
-        console.error('[StudyMate chat] sendMessage: createConversation finished but conversation_id missing');
+        const newId = await get().createConversation({ preservePendingSend: true });
+        if (
+          nextSendStartId !== sendStartId ||
+          get().currentConversationId !== newId
+        ) {
+          if (nextSendStartId === sendStartId) set({ isStartingStream: false });
+          return;
+        }
+        convId = newId;
+      }
+      if (
+        nextSendStartId !== sendStartId ||
+        !convId ||
+        get().deletingConversationId === convId ||
+        get().currentConversationId !== convId
+      ) {
+        if (nextSendStartId === sendStartId) set({ isStartingStream: false });
         return;
       }
-      console.log('[StudyMate chat] sendMessage: created conversation_id:', convId);
-    } else {
-      console.log('[StudyMate chat] sendMessage: using existing conversation_id:', convId);
+    } catch (error) {
+      if (nextSendStartId === sendStartId) set({ isStartingStream: false });
+      throw error;
     }
 
     // 乐观更新时把图临时拼到 content 末尾，让本地立刻能看到（用 data URL；
@@ -219,8 +298,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
       content: optimisticContent,
       created_at: new Date().toISOString(),
     };
+    const runId = ++nextStreamRunId;
+    nextConversationLoadId += 1;
+    const isActiveRun = () => {
+      const current = get();
+      return (
+        current.activeStream?.runId === runId &&
+        current.activeStream.conversationId === convId
+      );
+    };
     set((s) => ({
       messages: [...s.messages, optimistic],
+      activeConversationLoad: null,
+      activeStream: { conversationId: convId, runId },
+      isStartingStream: false,
       isStreaming: true,
       streamingContent: '',
       streamingSources: null,
@@ -230,7 +321,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingCandidateBatch: null,
       streamingAgentPlan: null,
       streamingAgentEvents: [],
-      streamingThoughts: [],
+  streamingThoughts: [],
     }));
 
     const streamMode = modeNow;
@@ -244,130 +335,154 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (images.length) {
       streamPayload.images = images;
     }
-    console.log('[StudyMate chat] calling streamChat...', {
-      conversation_id: convId,
-      mode: streamMode,
-    });
     const startStream = chatApi.streamChat(streamPayload);
 
     const ac = startStream({
       onConversationTitle: (title) => {
-        const id = convId;
-        if (!id) return;
-        set((s) => ({
-          conversations: s.conversations.map((c) =>
-            c.id === id ? { ...c, title } : c,
+        if (!isActiveRun()) return;
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === convId ? { ...conversation, title } : conversation,
           ),
         }));
       },
-      onToken: (chunk) =>
-        set((s) => ({
-          streamingContent: s.streamingContent + chunk,
-        })),
-      onSources: (items) => set({ streamingSources: items }),
-      onRagMeta: (meta) => set({ streamingRagMeta: meta }),
-      onToolRoute: (info) => set({ streamingToolRoute: info }),
-      onSkillMatch: (info) => set({ streamingSkillMatch: info }),
-      onPaperCandidates: (batch) => set({ streamingCandidateBatch: batch }),
-      onAgentPlan: (plan) => set({ streamingAgentPlan: plan }),
-      onAgentEvent: (event) =>
-        set((s) => ({ streamingAgentEvents: [...s.streamingAgentEvents, event] })),
-      onThinking: (thought) =>
-        set((s) => ({ streamingThoughts: [...s.streamingThoughts, thought] })),
+      onToken: (chunk) => {
+        if (!isActiveRun()) return;
+        set((state) => ({ streamingContent: state.streamingContent + chunk }));
+      },
+      onSources: (items) => {
+        if (isActiveRun()) set({ streamingSources: items });
+      },
+      onRagMeta: (meta) => {
+        if (isActiveRun()) set({ streamingRagMeta: meta });
+      },
+      onToolRoute: (info) => {
+        if (isActiveRun()) set({ streamingToolRoute: info });
+      },
+      onSkillMatch: (info) => {
+        if (isActiveRun()) set({ streamingSkillMatch: info });
+      },
+      onPaperCandidates: (batch) => {
+        if (isActiveRun()) set({ streamingCandidateBatch: batch });
+      },
+      onAgentPlan: (plan) => {
+        if (isActiveRun()) set({ streamingAgentPlan: plan });
+      },
+      onAgentEvent: (event) => {
+        if (!isActiveRun()) return;
+        set((state) => ({ streamingAgentEvents: [...state.streamingAgentEvents, event] }));
+      },
+      onThinking: (thought) => {
+        if (!isActiveRun()) return;
+        set((state) => ({ streamingThoughts: [...state.streamingThoughts, thought] }));
+      },
       onDone: async () => {
+        if (!isActiveRun()) return;
         streamAbortController = null;
-        const snap = get().streamingSources ?? [];
-        const candidateSnap = get().streamingCandidateBatch;
-        const planSnap = get().streamingAgentPlan;
-        const eventSnap = get().streamingAgentEvents;
+        const snapshot = get();
+        const sources = snapshot.streamingSources ?? [];
+        const candidate = snapshot.streamingCandidateBatch;
+        const plan = snapshot.streamingAgentPlan;
+        const events = snapshot.streamingAgentEvents;
         try {
-          const msgs = await chatApi.getMessages(convId!);
-          let merged: Message[] = msgs;
-          if (snap.length > 0 && msgs.length > 0) {
-            const lastIdx = msgs.length - 1;
-            const last = msgs[lastIdx];
+          const messages = await chatApi.getMessages(convId);
+          if (!isActiveRun()) return;
+          if (get().currentConversationId !== convId) {
+            get().abortStream();
+            return;
+          }
+          let merged = messages;
+          if (sources.length > 0 && messages.length > 0) {
+            const lastIndex = messages.length - 1;
+            const last = messages[lastIndex];
             if (last.role === 'assistant') {
-              merged = [...msgs.slice(0, lastIdx), { ...last, sources: snap }];
+              merged = [...messages.slice(0, lastIndex), { ...last, sources }];
             }
           }
-          if (candidateSnap) {
-            merged = mergeCandidateBatch(merged, candidateSnap);
-          }
-          if (planSnap) {
-            merged = mergeAgentPlan(merged, planSnap);
-          }
-          if (eventSnap.length && merged.length > 0) {
-            const lastAssistant = [...merged].reverse().find((m) => m.role === 'assistant');
-            if (lastAssistant) {
-              merged = mergeAgentEvents(merged, lastAssistant.id, eventSnap);
-            }
+          if (candidate) merged = mergeCandidateBatch(merged, candidate);
+          if (plan) merged = mergeAgentPlan(merged, plan);
+          if (events.length && merged.length > 0) {
+            const lastAssistant = [...merged].reverse().find((message) => message.role === 'assistant');
+            if (lastAssistant) merged = mergeAgentEvents(merged, lastAssistant.id, events);
           }
           set({
             messages: merged,
+            activeStream: null,
             streamingContent: '',
             isStreaming: false,
             streamingSources: null,
             streamingRagMeta: null,
             streamingToolRoute: null,
-  streamingSkillMatch: null,
+            streamingSkillMatch: null,
             streamingCandidateBatch: null,
             streamingAgentPlan: null,
             streamingAgentEvents: [],
-      streamingThoughts: [],
-            lastSources: snap,
+            streamingThoughts: [],
+            lastSources: sources,
           });
-          await get().loadConversations();
+          void get().loadConversations();
         } catch {
+          if (!isActiveRun()) return;
           set({
+            activeStream: null,
             streamingContent: '',
             isStreaming: false,
             streamingSources: null,
             streamingRagMeta: null,
             streamingToolRoute: null,
-  streamingSkillMatch: null,
+            streamingSkillMatch: null,
             streamingCandidateBatch: null,
             streamingAgentPlan: null,
             streamingAgentEvents: [],
-      streamingThoughts: [],
-            lastSources: snap,
+            streamingThoughts: [],
+            lastSources: sources,
           });
         }
       },
-      onError: async (err) => {
+      onError: async (error) => {
+        if (!isActiveRun()) return;
         streamAbortController = null;
-        const snap = get().streamingSources ?? [];
+        const sources = get().streamingSources ?? [];
         try {
-          const msgs = await chatApi.getMessages(convId!);
+          const messages = await chatApi.getMessages(convId);
+          if (!isActiveRun()) return;
+          if (get().currentConversationId !== convId) {
+            get().abortStream();
+            return;
+          }
           set({
-            messages: msgs,
+            messages,
+            activeStream: null,
             streamingContent: '',
             isStreaming: false,
             streamingSources: null,
             streamingRagMeta: null,
             streamingToolRoute: null,
-  streamingSkillMatch: null,
+            streamingSkillMatch: null,
             streamingCandidateBatch: null,
             streamingAgentPlan: null,
             streamingAgentEvents: [],
-      streamingThoughts: [],
-            lastSources: snap.length > 0 ? snap : get().lastSources,
+            streamingThoughts: [],
+            lastSources: sources.length > 0 ? sources : get().lastSources,
           });
         } catch {
-          set((s) => ({
-            messages: s.messages.filter((m) => m.id !== optimistic.id),
+          if (!isActiveRun()) return;
+          set((state) => ({
+            messages: state.messages.filter((message) => message.id !== optimistic.id),
+            activeStream: null,
             streamingContent: '',
             isStreaming: false,
             streamingSources: null,
             streamingRagMeta: null,
             streamingToolRoute: null,
-  streamingSkillMatch: null,
+            streamingSkillMatch: null,
             streamingCandidateBatch: null,
             streamingAgentPlan: null,
             streamingAgentEvents: [],
-      streamingThoughts: [],
+            streamingThoughts: [],
           }));
         }
-        console.error('[chat]', err);
+        console.error('[chat]', error);
       },
     });
     streamAbortController = ac;

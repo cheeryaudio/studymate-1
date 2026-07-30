@@ -9,6 +9,12 @@ from app.models.paper import Paper, PaperStatus
 
 
 class _FakeVectorStore:
+    collections: list[str | None] = []
+
+    def __init__(self, collection: str | None = None) -> None:
+        self.collection = collection
+        self.collections.append(collection)
+
     async def delete_by_paper_id(self, paper_id: str) -> None:
         return None
 
@@ -40,7 +46,15 @@ async def test_delete_paper_requires_confirmation(db_session) -> None:
 
 @pytest.mark.asyncio
 async def test_delete_paper_removes_record(db_session, monkeypatch) -> None:
-    paper = Paper(id="paper-del-2", title="Gone", status=PaperStatus.vectorized)
+    _FakeVectorStore.collections.clear()
+    paper = Paper(
+        id="paper-del-2",
+        title="Gone",
+        status=PaperStatus.vectorized,
+        embed_provider="old-provider",
+        embed_model="old-model",
+        embed_collection="custom-base_old-provider_old-model_ctx",
+    )
     db_session.add(paper)
     await db_session.commit()
 
@@ -62,3 +76,4 @@ async def test_delete_paper_removes_record(db_session, monkeypatch) -> None:
 
     gone = await db_session.get(Paper, "paper-del-2")
     assert gone is None
+    assert _FakeVectorStore.collections == ["custom-base_old-provider_old-model_ctx"]

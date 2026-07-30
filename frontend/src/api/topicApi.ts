@@ -1,5 +1,5 @@
 // 主题（领域）管理 REST 客户端。
-import { axiosInstance } from './client';
+import { axiosInstance } from './transport';
 
 export interface Topic {
   id: string;

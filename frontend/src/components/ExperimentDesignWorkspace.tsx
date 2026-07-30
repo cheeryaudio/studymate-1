@@ -1,8 +1,9 @@
 // 实验设计工作台：结构化字段 + 每个字段单点 Allen 协助填写 + 一键导出到写作区。
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { documentsApi, experimentsApi } from '../api/client';
 import { toast } from '../stores/toastStore';
+import { createDebouncedPatchQueue, type DebouncedPatchQueue } from '../utils/debouncedPatchQueue';
 import type { DockContext } from './WorkspaceChatDock';
 import { C } from '../theme/colors';
 import type {
@@ -94,6 +95,39 @@ const FIELDS: { key: ExperimentPlanField; label: string; hint: string }[] = [
 
 const DEBOUNCE_MS = 800;
 
+type ExperimentPlanPatch = Partial<
+  Omit<ExperimentPlan, 'id' | 'workspace_id' | 'updated_at'>
+>;
+type SaveListener = (updated: ExperimentPlan, pendingPatch: ExperimentPlanPatch) => void;
+
+interface ExperimentSaveEntry {
+  queue: DebouncedPatchQueue<ExperimentPlanPatch>;
+  listeners: Set<SaveListener>;
+}
+
+// 工作区标签切换会卸载组件；按 plan ID 保留唯一队列，避免卸载时失败草稿丢失，
+// 也避免快速离开再返回后两个队列并发 PATCH 同一计划。
+const experimentSaveRegistry = new Map<string, ExperimentSaveEntry>();
+
+function getExperimentSaveEntry(planId: string): ExperimentSaveEntry {
+  const existing = experimentSaveRegistry.get(planId);
+  if (existing) return existing;
+
+  const listeners = new Set<SaveListener>();
+  const entry: ExperimentSaveEntry = {
+    listeners,
+    queue: createDebouncedPatchQueue<ExperimentPlanPatch, ExperimentPlan>({
+      delayMs: DEBOUNCE_MS,
+      send: (patch) => experimentsApi.update(planId, patch),
+      onCommitted: (updated, pendingPatch) => {
+        for (const listener of listeners) listener(updated, pendingPatch);
+      },
+    }),
+  };
+  experimentSaveRegistry.set(planId, entry);
+  return entry;
+}
+
 interface ExperimentDesignWorkspaceProps {
   workspaceId: string;
   onContextChange?: (ctx: DockContext) => void;
@@ -107,41 +141,121 @@ export function ExperimentDesignWorkspace({
   const [loading, setLoading] = useState(true);
   const [aiBusyField, setAiBusyField] = useState<ExperimentPlanField | null>(null);
   const [pending, setPending] = useState<{
+    planId: string;
     field: ExperimentPlanField;
     suggestion: string;
   } | null>(null);
+  const [pendingQueued, setPendingQueued] = useState(false);
+  const [acceptingPending, setAcceptingPending] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
   const [exportMode, setExportMode] = useState<'new' | 'existing'>('new');
   const [targetDocId, setTargetDocId] = useState<string>('');
   const [exportTitle, setExportTitle] = useState('实验设计计划');
   const [showExport, setShowExport] = useState(false);
-  const debounceRef = useRef<number | null>(null);
+  const saveQueueRef = useRef<DebouncedPatchQueue<ExperimentPlanPatch> | null>(null);
+  const workspaceIdRef = useRef(workspaceId);
+  const currentPlanIdRef = useRef<string | null>(null);
+  const refreshRequestRef = useRef(0);
+  const aiRequestRef = useRef(0);
+  const acceptingPendingRef = useRef(false);
+  workspaceIdRef.current = workspaceId;
+  currentPlanIdRef.current = plan?.id ?? null;
 
   const refresh = useCallback(async () => {
-    const p = await experimentsApi.get(workspaceId);
-    setPlan(p);
+    const requestedWorkspaceId = workspaceId;
+    const requestId = ++refreshRequestRef.current;
+    const queueAtStart = saveQueueRef.current;
+    await queueAtStart?.flush();
+    const revisionAtStart = queueAtStart?.revision() ?? 0;
+    const p = await experimentsApi.get(requestedWorkspaceId);
+
+    // 丢弃旧 workspace / 旧请求 / GET 期间发生本地 mutation 的响应。
+    if (
+      workspaceIdRef.current !== requestedWorkspaceId ||
+      refreshRequestRef.current !== requestId ||
+      saveQueueRef.current !== queueAtStart ||
+      (queueAtStart?.revision() ?? 0) !== revisionAtStart
+    ) {
+      return p;
+    }
+    setPlan({ ...p, ...(queueAtStart?.pending() ?? {}) });
     return p;
   }, [workspaceId]);
 
+  useLayoutEffect(() => {
+    refreshRequestRef.current += 1;
+    aiRequestRef.current += 1;
+    setPlan(null);
+    setPending(null);
+    setPendingQueued(false);
+    setAcceptingPending(false);
+    setDocs([]);
+    setTargetDocId('');
+    setShowExport(false);
+  }, [workspaceId]);
+
   useEffect(() => {
+    let active = true;
     (async () => {
       setLoading(true);
       try {
         await refresh();
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     })();
+    return () => {
+      active = false;
+    };
   }, [refresh]);
+
+  useLayoutEffect(() => {
+    const planId = plan?.id;
+    if (!planId) return;
+
+    const entry = getExperimentSaveEntry(planId);
+    const listener: SaveListener = (updated, pendingPatch) => {
+      setPlan((current) => {
+        if (!current || current.id !== updated.id) return current;
+        // 请求期间的新输入优先于服务端返回的旧快照，避免字段在 UI 中回退。
+        return { ...updated, ...pendingPatch };
+      });
+    };
+    entry.listeners.add(listener);
+    saveQueueRef.current = entry.queue;
+    // 上次卸载/断网留下的失败 patch 在重新打开计划时继续重试。
+    if (Object.keys(entry.queue.pending()).length > 0) {
+      void entry.queue.retry().catch(() => {
+        /* 请求层已提示；patch 继续保留。 */
+      });
+    }
+
+    return () => {
+      entry.listeners.delete(listener);
+      if (saveQueueRef.current === entry.queue) saveQueueRef.current = null;
+      // 队列留在 plan-ID registry 中；卸载只冲刷，不销毁失败草稿。
+      void entry.queue.flush().catch(() => {
+        /* 请求层已提示；patch 留待下次 mount/编辑重试。 */
+      });
+    };
+  }, [plan?.id]);
 
   useEffect(() => {
     if (!showExport) return;
-    void documentsApi.list(workspaceId).then((list) => {
+    let active = true;
+    const requestedWorkspaceId = workspaceId;
+    void documentsApi.list(requestedWorkspaceId).then((list) => {
+      if (!active || workspaceIdRef.current !== requestedWorkspaceId) return;
       setDocs(list);
-      if (list.length > 0 && !targetDocId) setTargetDocId(list[0].id);
+      setTargetDocId((current) =>
+        list.some((doc) => doc.id === current) ? current : (list[0]?.id ?? ''),
+      );
     });
-  }, [showExport, workspaceId, targetDocId]);
+    return () => {
+      active = false;
+    };
+  }, [showExport, workspaceId]);
 
   // 推送当前实验计划状态给共享 Allen 对话框
   useEffect(() => {
@@ -171,49 +285,85 @@ export function ExperimentDesignWorkspace({
 
   const onChangeField = (field: ExperimentPlanField, value: string) => {
     if (!plan) return;
-    setPlan({ ...plan, [field]: value });
-    if (debounceRef.current) window.clearTimeout(debounceRef.current);
-    debounceRef.current = window.setTimeout(() => {
-      void experimentsApi
-        .update(plan.id, { [field]: value })
-        .then((updated) => setPlan(updated))
-        .catch(() => {
-          /* 拦截器已提示 */
-        });
-    }, DEBOUNCE_MS);
+    setPlan((current) =>
+      current?.id === plan.id ? { ...current, [field]: value } : current,
+    );
+    saveQueueRef.current?.enqueue({ [field]: value });
   };
 
   const onAiFill = async (field: ExperimentPlanField) => {
     if (!plan) return;
+    const planId = plan.id;
+    const requestId = ++aiRequestRef.current;
     setAiBusyField(field);
     setPending(null);
+    setPendingQueued(false);
     try {
-      const res = await experimentsApi.aiFill(plan.id, field);
-      setPending({ field: res.field, suggestion: res.suggestion });
+      // AI 读取服务端计划，先提交本地草稿，避免它基于过期字段生成建议。
+      await saveQueueRef.current?.flush();
+      const res = await experimentsApi.aiFill(planId, field);
+      if (currentPlanIdRef.current !== planId || aiRequestRef.current !== requestId) return;
+      setPending({ planId, field: res.field, suggestion: res.suggestion });
     } catch {
       /* 拦截器已提示 */
     } finally {
-      setAiBusyField(null);
+      if (aiRequestRef.current === requestId) setAiBusyField(null);
     }
   };
 
   const acceptPending = async (mode: 'replace' | 'append') => {
-    if (!plan || !pending) return;
-    const current = (plan[pending.field] as string) || '';
-    const next =
-      mode === 'replace' || !current.trim()
-        ? pending.suggestion
-        : `${current.trim()}\n\n${pending.suggestion}`;
-    const updated = await experimentsApi.update(plan.id, { [pending.field]: next });
-    setPlan(updated);
-    setPending(null);
-    toast.success('已采纳 Allen 的建议');
+    if (
+      !plan ||
+      !pending ||
+      pending.planId !== plan.id ||
+      acceptingPendingRef.current
+    ) {
+      return;
+    }
+    acceptingPendingRef.current = true;
+    setAcceptingPending(true);
+    try {
+      const queue = saveQueueRef.current;
+      if (pendingQueued && queue) {
+        // 上次失败时 patch 已被队列保留；直接重试，不能再次计算 append 导致重复追加。
+        await queue.retry();
+      } else {
+        const current = (plan[pending.field] as string) || '';
+        const next =
+          mode === 'replace' || !current.trim()
+            ? pending.suggestion
+            : `${current.trim()}\n\n${pending.suggestion}`;
+        setPlan((currentPlan) =>
+          currentPlan?.id === plan.id
+            ? { ...currentPlan, [pending.field]: next }
+            : currentPlan,
+        );
+        if (queue) {
+          queue.enqueue({ [pending.field]: next });
+          setPendingQueued(true);
+          await queue.flush();
+        } else {
+          const updated = await experimentsApi.update(plan.id, { [pending.field]: next });
+          setPlan(updated);
+        }
+      }
+      setPending(null);
+      setPendingQueued(false);
+      toast.success('已采纳 Allen 的建议');
+    } catch {
+      /* 拦截器已提示；队列保留 patch，按钮再次点击会重试而非重复追加。 */
+    } finally {
+      acceptingPendingRef.current = false;
+      setAcceptingPending(false);
+    }
   };
 
   const onExport = async () => {
     if (!plan) return;
     setExporting(true);
     try {
+      // 导出读取服务端计划，必须先冲刷自动保存队列。
+      await saveQueueRef.current?.flush();
       const res = await experimentsApi.exportToDocument(plan.id, {
         title: exportMode === 'new' ? exportTitle.trim() || '实验设计计划' : undefined,
         target_doc_id: exportMode === 'existing' ? targetDocId : undefined,
@@ -361,18 +511,29 @@ export function ExperimentDesignWorkspace({
                 marginTop: 12,
               }}
             >
-              <button type="button" style={BTN_GHOST} onClick={() => setPending(null)}>
+              <button
+                type="button"
+                style={BTN_GHOST}
+                onClick={() => setPending(null)}
+                disabled={acceptingPending}
+              >
                 忽略
               </button>
               <button
                 type="button"
                 style={BTN_GHOST}
                 onClick={() => void acceptPending('append')}
+                disabled={acceptingPending}
               >
-                追加到末尾
+                {acceptingPending ? '保存中…' : '追加到末尾'}
               </button>
-              <button type="button" style={BTN_PRIMARY} onClick={() => void acceptPending('replace')}>
-                替换当前内容
+              <button
+                type="button"
+                style={BTN_PRIMARY}
+                onClick={() => void acceptPending('replace')}
+                disabled={acceptingPending}
+              >
+                {acceptingPending ? '保存中…' : '替换当前内容'}
               </button>
             </div>
           </div>

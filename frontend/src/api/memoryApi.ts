@@ -1,5 +1,5 @@
 // 长期记忆 REST 客户端。
-import { axiosInstance } from './client';
+import { axiosInstance } from './transport';
 
 export type MemoryKind = 'fact' | 'preference' | 'goal' | 'note';
 

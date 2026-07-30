@@ -81,6 +81,9 @@ class Paper(Base):
     # 该篇向量化时使用的 embed provider/model。切换模型后老向量留在旧集合里。
     embed_provider: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     embed_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # 精确记录实际写入的 Qdrant collection（包含 base/contextual 后缀）。
+    # 仅 provider/model 不足以在设置变更后重建原集合名。
+    embed_collection: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

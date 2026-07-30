@@ -1,21 +1,39 @@
 // 应用级登录状态：token 存 localStorage，全站请求自动带上（见 api/client）。
 import { create } from 'zustand';
 
+import { apiUrl } from '../api/baseUrl';
+
 const TOKEN_KEY = 'studymate.token';
 const USER_KEY = 'studymate.username';
+let pendingCookieLogout: Promise<void> | null = null;
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
 
+export function waitForPendingCookieLogout(): Promise<void> {
+  return pendingCookieLogout ?? Promise.resolve();
+}
+
 export function clearAuth(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
-  // 让后端清除 HttpOnly 鉴权 cookie（PDF/媒体 GET 用）。fire-and-forget，同源带 cookie。
-  try {
-    void fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
-  } catch {
-    /* 忽略：登出清 cookie 失败不应阻断前端登出 */
+  // 去重为 single-flight；下一次登录必须等待旧 Set-Cookie 删除响应完成，避免旧 logout
+  // 晚于新 login 返回、把新写入的 sm_auth cookie 再次清掉。
+  if (!pendingCookieLogout) {
+    try {
+      pendingCookieLogout = fetch(apiUrl('/api/auth/logout'), {
+        method: 'POST',
+        credentials: 'include',
+      })
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          pendingCookieLogout = null;
+        });
+    } catch {
+      pendingCookieLogout = null;
+    }
   }
 }
 

@@ -3920,6 +3920,7 @@ async def _tool_revectorize_stale_papers(ctx: AgentContext, args: dict) -> ToolR
     from sqlalchemy import or_ as _or
     from app.api.papers import _run_preprocess_and_vectorize
     from app.config import get_settings as _gs
+    from app.rag.collection_names import current_chunks_collection
 
     try:
         limit = max(1, min(int(args.get("limit") or 20), 200))
@@ -3929,6 +3930,7 @@ async def _tool_revectorize_stale_papers(ctx: AgentContext, args: dict) -> ToolR
     cfg = _gs()
     cur_p = (cfg.EMBED_PROVIDER or "").strip().lower() or None
     cur_m = (cfg.EMBED_MODEL or "").strip() or None
+    cur_collection = current_chunks_collection()
     if not cur_p or not cur_m:
         return ToolResult(
             False,
@@ -3944,6 +3946,8 @@ async def _tool_revectorize_stale_papers(ctx: AgentContext, args: dict) -> ToolR
                 Paper.embed_provider == None,  # noqa: E711
                 Paper.embed_provider != cur_p,
                 Paper.embed_model != cur_m,
+                Paper.embed_collection == None,  # noqa: E711
+                Paper.embed_collection != cur_collection,
             )
         )
         .order_by(Paper.updated_at.asc())
@@ -4041,19 +4045,21 @@ async def _tool_cleanup_orphan_collections(ctx: AgentContext, args: dict) -> Too
     current_chunks = current_chunks_collection()
     current_memory = current_memory_collection()
 
-    # 从 SQLite 拉所有 (embed_provider, embed_model) 组合，派生出仍被引用的 chunks 集合名
+    # 新数据直接使用实际写入的 collection；旧行才按 provider/model 回推。
     rs = await ctx.session.execute(
-        select(Paper.embed_provider, Paper.embed_model)
+        select(Paper.embed_collection, Paper.embed_provider, Paper.embed_model)
         .where(Paper.status == PaperStatus.vectorized)
         .distinct()
     )
     referenced_chunks: set[str] = {current_chunks}
-    for prov, mdl in rs.all():
-        if not prov or not mdl:
+    for exact_collection, prov, mdl in rs.all():
+        if exact_collection:
+            referenced_chunks.add(exact_collection)
+        elif prov and mdl:
+            referenced_chunks.add(chunks_collection_for(prov, mdl))
+        else:
             # legacy 行（没记录 embed）默认指向 base 名（vector_store 老行为）
             referenced_chunks.add(chunks_base)
-            continue
-        referenced_chunks.add(chunks_collection_for(prov, mdl))
 
     client = AsyncQdrantClient(url=cfg.QDRANT_URL)
     try:

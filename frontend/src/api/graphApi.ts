@@ -1,4 +1,4 @@
-import { axiosInstance } from './client';
+import { axiosInstance } from './transport';
 import type { EntityDetail, GraphData, GraphLink, GraphNode, TaskCreateResponse } from '../types';
 
 export const graphApi = {

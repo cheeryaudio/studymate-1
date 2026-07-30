@@ -1,5 +1,5 @@
 // Skill 管理 REST 客户端。
-import { axiosInstance } from './client';
+import { axiosInstance } from './transport';
 
 export type SkillSource = 'builtin' | 'user';
 export type FinishFrom = 'last_tool' | 'compose' | 'template' | 'llm_once';

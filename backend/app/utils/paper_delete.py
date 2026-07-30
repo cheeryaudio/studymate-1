@@ -54,6 +54,7 @@ async def hard_delete_paper(session: AsyncSession, paper_id: str) -> dict[str, A
     # 在删除 ORM 行之前读出 embed 元数据，用于定位向量所在集合
     embed_provider = paper.embed_provider
     embed_model = paper.embed_model
+    embed_collection = paper.embed_collection
 
     await session.execute(
         update(AgentTask)
@@ -71,12 +72,13 @@ async def hard_delete_paper(session: AsyncSession, paper_id: str) -> dict[str, A
     if to_vectorize_dir.exists():
         shutil.rmtree(to_vectorize_dir, ignore_errors=True)
 
-    # 该篇向量保存在它当初向量化时的集合里；删除时定向到该集合，避免误漏。
-    # 老数据（没记录 embed_provider/model）退回当前 settings 派生的集合名。
+    # 优先使用向量化时持久化的精确集合名；旧数据再按 provider/model 或当前设置回退。
     from app.rag.collection_names import chunks_collection_for, current_chunks_collection
 
     targets: list[str] = []
-    if embed_provider and embed_model:
+    if embed_collection:
+        targets.append(embed_collection)
+    elif embed_provider and embed_model:
         targets.append(chunks_collection_for(embed_provider, embed_model))
     else:
         targets.append(current_chunks_collection())

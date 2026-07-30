@@ -1,8 +1,9 @@
 // Axios 实例与各模块 API（含 fetch SSE 流式对话）。
-import axios, { type AxiosError } from 'axios';
+import { createJsonSsePostStream, type JsonSseEvent } from './sseTransport';
+import { axiosInstance } from './transport';
 
-import { toast } from '../stores/toastStore';
-import { useAuthStore } from '../stores/authStore';
+export { getApiBaseUrl, getPaperPdfUrl } from './baseUrl';
+export { axiosInstance } from './transport';
 import type {
   AgentEvent,
   AgentPlan,
@@ -63,116 +64,6 @@ import type {
   ExperimentPlan,
   ExperimentPlanField,
 } from '../types';
-
-function trimTrailingSlashes(s: string): string {
-  return s.replace(/\/+$/, '');
-}
-
-/**
- * Axios baseURL 与 SSE fetch 的根地址。
- * - 完整 `http(s)://...`：跨域或独立 API 域名。
- * - 未设置：开发环境默认 `http://localhost:8000`；生产为空字符串，请求仍使用以 `/api` 开头的绝对路径，由同源或 nginx 反代。
- * - 相对路径（如 `/api`）会与现有 `/api/...` 拼成 `/api/api/...`，故生产忽略为空，开发回退到 localhost。
- */
-export function getApiBaseUrl(): string {
-  const raw = import.meta.env.VITE_API_URL;
-  const v = typeof raw === 'string' ? raw.trim() : '';
-  if (!v) {
-    return import.meta.env.DEV ? 'http://localhost:8000' : '';
-  }
-  if (/^https?:\/\//i.test(v)) {
-    return trimTrailingSlashes(v);
-  }
-  if (import.meta.env.DEV) {
-    console.warn(
-      '[StudyMate] VITE_API_URL 为相对路径时无效，已使用 http://localhost:8000。生产构建请留空（同源）或设为完整后端 URL。',
-    );
-    return 'http://localhost:8000';
-  }
-  return '';
-}
-
-/** 同源或完整 API 根下，已下载文献 PDF 预览地址（供 fetch / iframe） */
-export function getPaperPdfUrl(paperId: string): string {
-  const base = trimTrailingSlashes(getApiBaseUrl());
-  const path = `/api/papers/${encodeURIComponent(paperId)}/pdf`;
-  return base ? `${base}${path}` : path;
-}
-
-const API_BASE_URL = getApiBaseUrl();
-
-export const axiosInstance = axios.create({
-  baseURL: API_BASE_URL,
-  timeout: 10_000,
-  headers: { 'Content-Type': 'application/json' },
-});
-
-// 每个请求自动带上登录 token。用专用头 X-Auth-Token，避开与 nginx Basic Auth
-// 的 Authorization 头冲突（否则会被边界 Basic Auth 当成无效凭据挡掉 → 401）。
-axiosInstance.interceptors.request.use((config) => {
-  const t = localStorage.getItem('studymate.token');
-  if (t) {
-    config.headers = config.headers ?? {};
-    (config.headers as Record<string, string>)['X-Auth-Token'] = t;
-  }
-  return config;
-});
-
-function extractApiErrorDetail(data: { detail?: unknown } | undefined): string | null {
-  const d = data?.detail;
-  if (typeof d === 'string' && d.trim()) return d.trim();
-  if (Array.isArray(d)) {
-    const parts = d
-      .map((x) => {
-        if (typeof x === 'string') return x;
-        if (x && typeof x === 'object' && 'msg' in x) return String((x as { msg?: unknown }).msg);
-        return '';
-      })
-      .filter(Boolean);
-    if (parts.length) return parts.join('；');
-  }
-  return null;
-}
-
-axiosInstance.interceptors.response.use(
-  (res) => res,
-  (err: AxiosError<{ detail?: unknown }>) => {
-    if (!err.response) {
-      const m = err.message || '';
-      const net =
-        /network error/i.test(m) ||
-        /fetch failed/i.test(m) ||
-        /ERR_NETWORK/i.test(m) ||
-        /Failed to fetch/i.test(m);
-      toast.error(
-        net ? '无法连接到后端，请确认服务已启动' : m || '请求失败',
-      );
-      return Promise.reject(err);
-    }
-    const s = err.response.status;
-    const url = err.config?.url || '';
-    // 登录态失效（非登录接口本身的 401）→ 软登出：清 token + 更新 store，
-    // 让 React 路由守卫渲染登录页（Layout 卸载、轮询停止）。**不要**用
-    // window.location 硬重载——并发轮询的 401 会把它变成无限刷新、连密码都输不进去。
-    if (s === 401 && !url.includes('/api/auth/')) {
-      const had = !!localStorage.getItem('studymate.token');
-      useAuthStore.getState().logout();
-      if (had) toast.error('登录已过期，请重新登录');
-      return Promise.reject(err);
-    }
-    const detail = extractApiErrorDetail(err.response.data);
-    if (detail) {
-      toast.error(detail);
-    } else if (s === 401) {
-      toast.error('API Key 无效，请检查配置');
-    } else if (s === 429) {
-      toast.error('请求频率超限，请稍后重试');
-    } else if (s >= 500) {
-      toast.error('服务器错误，请检查后端日志');
-    }
-    return Promise.reject(err);
-  },
-);
 
 /** 后端 authors 可能是 JSON 字符串或逗号分隔，统一为 string[] */
 export function parseAuthors(raw: string | string[] | null | undefined): string[] {
@@ -420,152 +311,113 @@ export type StreamHandlers = {
   onConversationTitle?: (title: string) => void;
 };
 
-function createSsePostStream(path: string, body: unknown, handlers: StreamHandlers): AbortController {
-  const abortController = new AbortController();
-  void (async () => {
-    try {
-      const _t = localStorage.getItem('studymate.token');
-      const response = await fetch(`${API_BASE_URL}${path}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(_t ? { 'X-Auth-Token': _t } : {}),
-        },
-        body: JSON.stringify(body),
-        signal: abortController.signal,
+function dispatchStreamEvent(data: JsonSseEvent, handlers: StreamHandlers): boolean {
+  if (data.type === 'token' && typeof data.content === 'string') {
+    handlers.onToken(data.content);
+  } else if (data.type === 'sources' && Array.isArray(data.content)) {
+    const items = data.content
+      .map((source) => parseSearchResult(source))
+      .filter((item): item is SearchResult => item != null);
+    handlers.onSources?.(items);
+  } else if (data.type === 'rag_meta') {
+    const meta = parseRagMeta(data.content);
+    if (meta) handlers.onRagMeta?.(meta);
+  } else if (data.type === 'skill_match' && data.content && typeof data.content === 'object') {
+    const content = data.content as Record<string, unknown>;
+    handlers.onSkillMatch?.({
+      skill_id: String(content.skill_id ?? ''),
+      name: String(content.name ?? ''),
+      description: content.description != null ? String(content.description) : undefined,
+      mode: String(content.mode ?? 'playbook'),
+      matched_triggers: Array.isArray(content.matched_triggers)
+        ? content.matched_triggers.map(String)
+        : undefined,
+      steps: Array.isArray(content.steps) ? content.steps.map(String) : undefined,
+    });
+  } else if (data.type === 'tool_route' && data.content && typeof data.content === 'object') {
+    const content = data.content as Record<string, unknown>;
+    const method = String(content.method ?? 'keyword');
+    if (method === 'llm' || method === 'keyword' || method === 'keyword_fallback') {
+      handlers.onToolRoute?.({
+        tool: String(content.tool ?? ''),
+        method,
+        reason: content.reason != null ? String(content.reason) : undefined,
+        confidence: typeof content.confidence === 'number' ? content.confidence : undefined,
       });
-      if (!response.ok) {
-        const t = await response.text().catch(() => response.statusText);
-        handlers.onError(t || `HTTP ${response.status}`);
-        return;
-      }
-      const reader = response.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let sawDone = false;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const rawLine of lines) {
-          const line = rawLine.replace(/\r$/, '');
-          if (!line.startsWith('data: ')) continue;
-          const payload = line.slice(6).trim();
-          if (!payload) continue;
-          let data: { type?: string; content?: unknown };
-          try {
-            data = JSON.parse(payload) as { type?: string; content?: unknown };
-          } catch {
-            continue;
-          }
-          if (data.type === 'token' && typeof data.content === 'string') {
-            handlers.onToken(data.content);
-          } else if (data.type === 'sources' && Array.isArray(data.content)) {
-            const items = data.content
-              .map((s) => parseSearchResult(s))
-              .filter((x): x is SearchResult => x != null);
-            handlers.onSources?.(items);
-          } else if (data.type === 'rag_meta') {
-            const meta = parseRagMeta(data.content);
-            if (meta) handlers.onRagMeta?.(meta);
-          } else if (data.type === 'skill_match' && data.content && typeof data.content === 'object') {
-            const o = data.content as Record<string, unknown>;
-            handlers.onSkillMatch?.({
-              skill_id: String(o.skill_id ?? ''),
-              name: String(o.name ?? ''),
-              description: o.description != null ? String(o.description) : undefined,
-              mode: String(o.mode ?? 'playbook'),
-              matched_triggers: Array.isArray(o.matched_triggers)
-                ? o.matched_triggers.map((t) => String(t))
-                : undefined,
-              steps: Array.isArray(o.steps) ? o.steps.map((t) => String(t)) : undefined,
-            });
-          } else if (data.type === 'tool_route' && data.content && typeof data.content === 'object') {
-            const o = data.content as Record<string, unknown>;
-            const method = String(o.method ?? 'keyword');
-            if (
-              method === 'llm' ||
-              method === 'keyword' ||
-              method === 'keyword_fallback'
-            ) {
-              handlers.onToolRoute?.({
-                tool: String(o.tool ?? ''),
-                method,
-                reason: o.reason != null ? String(o.reason) : undefined,
-                confidence: typeof o.confidence === 'number' ? o.confidence : undefined,
-              });
-            }
-          } else if (data.type === 'paper_candidates') {
-            const batch = normalizePaperCandidateBatch(data.content);
-            if (batch) handlers.onPaperCandidates?.(batch);
-          } else if (data.type === 'agent_plan' || data.type === 'todo_update') {
-            const plan = normalizeAgentPlan(data.content);
-            if (plan) handlers.onAgentPlan?.(plan);
-          } else if (
-            data.type === 'tool_call' ||
-            data.type === 'tool_result' ||
-            data.type === 'confirmation_required'
-          ) {
-            const event = normalizeAgentEvent(data.content);
-            if (event) handlers.onAgentEvent?.(event);
-          } else if (data.type === 'retry' && data.content && typeof data.content === 'object') {
-            // 工具内外部调用正在退避重试——复用 thinking 解释行实时展示，避免误以为卡死。
-            const o = data.content as Record<string, unknown>;
-            const p = (o.payload && typeof o.payload === 'object'
-              ? (o.payload as Record<string, unknown>)
-              : {}) as Record<string, unknown>;
-            const tool = String(p.tool_name ?? o.title ?? '外部调用');
-            const attempt = typeof p.attempt === 'number' ? p.attempt : 0;
-            const maxA = typeof p.max_attempts === 'number' ? p.max_attempts : 0;
-            const delay = typeof p.delay === 'number' ? p.delay : 0;
-            const reason = typeof p.reason === 'string' ? p.reason : '';
-            const text =
-              `🔄 ${tool} 限流/超时，正在重试（第 ${attempt}/${Math.max(0, maxA - 1)} 次` +
-              `${delay ? `，约 ${Math.round(delay)}s 后` : ''}）` +
-              `${reason ? `：${reason.slice(0, 80)}` : ''}`;
-            handlers.onThinking?.({
-              id: `retry-${String(p.tool_call_id ?? tool)}-${attempt}`,
-              step: typeof p.step === 'number' ? p.step : 0,
-              text,
-            });
-          } else if (
-            data.type === 'thinking' &&
-            data.content &&
-            typeof data.content === 'object'
-          ) {
-            const o = data.content as Record<string, unknown>;
-            const text = typeof o.text === 'string' ? o.text.trim() : '';
-            if (text) {
-              handlers.onThinking?.({
-                id: String(o.id ?? ''),
-                step: typeof o.step === 'number' ? o.step : 0,
-                text,
-              });
-            }
-          } else if (
-            data.type === 'conversation_title' &&
-            typeof data.content === 'string'
-          ) {
-            const t = data.content.trim();
-            if (t) handlers.onConversationTitle?.(t);
-          } else if (data.type === 'done') {
-            sawDone = true;
-            handlers.onDone();
-          } else if (data.type === 'error') {
-            handlers.onError(String(data.content ?? '未知错误'));
-            return;
-          }
-        }
-      }
-      if (!sawDone) handlers.onDone();
-    } catch (e: unknown) {
-      if (e instanceof DOMException && e.name === 'AbortError') return;
-      handlers.onError(e instanceof Error ? e.message : String(e));
     }
-  })();
-  return abortController;
+  } else if (data.type === 'paper_candidates') {
+    const batch = normalizePaperCandidateBatch(data.content);
+    if (batch) handlers.onPaperCandidates?.(batch);
+  } else if (data.type === 'agent_plan' || data.type === 'todo_update') {
+    const plan = normalizeAgentPlan(data.content);
+    if (plan) handlers.onAgentPlan?.(plan);
+  } else if (
+    data.type === 'tool_call' ||
+    data.type === 'tool_result' ||
+    data.type === 'confirmation_required'
+  ) {
+    const event = normalizeAgentEvent(data.content);
+    if (event) handlers.onAgentEvent?.(event);
+  } else if (data.type === 'retry' && data.content && typeof data.content === 'object') {
+    const content = data.content as Record<string, unknown>;
+    const payload = (
+      content.payload && typeof content.payload === 'object' ? content.payload : {}
+    ) as Record<string, unknown>;
+    const tool = String(payload.tool_name ?? content.title ?? '外部调用');
+    const attempt = typeof payload.attempt === 'number' ? payload.attempt : 0;
+    const maxAttempts = typeof payload.max_attempts === 'number' ? payload.max_attempts : 0;
+    const delay = typeof payload.delay === 'number' ? payload.delay : 0;
+    const reason = typeof payload.reason === 'string' ? payload.reason : '';
+    handlers.onThinking?.({
+      id: `retry-${String(payload.tool_call_id ?? tool)}-${attempt}`,
+      step: typeof payload.step === 'number' ? payload.step : 0,
+      text:
+        `🔄 ${tool} 限流/超时，正在重试（第 ${attempt}/${Math.max(0, maxAttempts - 1)} 次` +
+        `${delay ? `，约 ${Math.round(delay)}s 后` : ''}）` +
+        `${reason ? `：${reason.slice(0, 80)}` : ''}`,
+    });
+  } else if (data.type === 'thinking' && data.content && typeof data.content === 'object') {
+    const content = data.content as Record<string, unknown>;
+    const text = typeof content.text === 'string' ? content.text.trim() : '';
+    if (text) {
+      handlers.onThinking?.({
+        id: String(content.id ?? ''),
+        step: typeof content.step === 'number' ? content.step : 0,
+        text,
+      });
+    }
+  } else if (data.type === 'conversation_title' && typeof data.content === 'string') {
+    const title = data.content.trim();
+    if (title) handlers.onConversationTitle?.(title);
+  } else if (data.type === 'done') {
+    handlers.onDone();
+    return true;
+  } else if (data.type === 'error') {
+    handlers.onError(String(data.content ?? '未知错误'));
+    return true;
+  }
+  return false;
+}
+
+function createSsePostStream(path: string, body: unknown, handlers: StreamHandlers): AbortController {
+  let terminal = false;
+  return createJsonSsePostStream(path, body, {
+    onEvent: (event) => {
+      if (!terminal) terminal = dispatchStreamEvent(event, handlers);
+    },
+    onClose: () => {
+      if (!terminal) {
+        terminal = true;
+        handlers.onError('响应流意外中断');
+      }
+    },
+    onError: (message) => {
+      if (!terminal) {
+        terminal = true;
+        handlers.onError(message);
+      }
+    },
+  });
 }
 
 function normalizeConversation(raw: Record<string, unknown>): Conversation {
