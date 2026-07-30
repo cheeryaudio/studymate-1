@@ -23,6 +23,11 @@
   vertical-align: top;
 }
 
+/* 视口外未渲染页：保留真实高度撑住滚动条，视觉上是一张待渲染的白页 */
+.pdf-js-viewer__page--placeholder {
+  background: #f4f4f5;
+}
+
 .pdf-js-viewer .textLayer {
   position: absolute;
   inset: 0;

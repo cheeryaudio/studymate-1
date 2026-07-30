@@ -1,14 +1,25 @@
 // 研究工作区详情：四 tab（阅读 / 写作 / 实验 / 多媒体）骨架 + 右侧 Allen 入口。
 // 模块 1 只搭骨架与选项卡导航；阅读 tab 直接列出工作区论文，其它三个 tab 占位等后续模块填充。
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { papersApi, workspacesApi } from '../api/client';
 import { useLayoutShell } from '../components/Layout';
-import { ExperimentDesignWorkspace } from '../components/ExperimentDesignWorkspace';
-import { MultimediaWorkspace } from '../components/MultimediaWorkspace';
+import { LazyBoundary } from '../components/LazyBoundary';
 import { WorkspaceChatDock, type DockContext } from '../components/WorkspaceChatDock';
-import { WritingWorkspace } from '../components/WritingWorkspace';
+
+// 写作/实验/多媒体分别带 Tiptap、KaTeX 等重依赖；只打开「阅读」tab 时不应加载。
+const ExperimentDesignWorkspace = lazy(() =>
+  import('../components/ExperimentDesignWorkspace').then((m) => ({
+    default: m.ExperimentDesignWorkspace,
+  })),
+);
+const MultimediaWorkspace = lazy(() =>
+  import('../components/MultimediaWorkspace').then((m) => ({ default: m.MultimediaWorkspace })),
+);
+const WritingWorkspace = lazy(() =>
+  import('../components/WritingWorkspace').then((m) => ({ default: m.WritingWorkspace })),
+);
 import { SegmentedTabs } from '../components/ui/SegmentedTabs';
 import { useChatStore } from '../stores/chatStore';
 import { toast } from '../stores/toastStore';
@@ -287,16 +298,19 @@ export function WorkspaceDetailPage() {
           />
         )}
         {tab === 'writing' && (
-          <WritingWorkspace workspaceId={ws.id} onContextChange={setDockContext} />
+          <LazyBoundary label="写作区">
+            <WritingWorkspace workspaceId={ws.id} onContextChange={setDockContext} />
+          </LazyBoundary>
         )}
         {tab === 'experiment' && (
-          <ExperimentDesignWorkspace
-            workspaceId={ws.id}
-            onContextChange={setDockContext}
-          />
+          <LazyBoundary label="实验设计">
+            <ExperimentDesignWorkspace workspaceId={ws.id} onContextChange={setDockContext} />
+          </LazyBoundary>
         )}
         {tab === 'media' && (
-          <MultimediaWorkspace workspaceId={ws.id} onContextChange={setDockContext} />
+          <LazyBoundary label="多媒体区">
+            <MultimediaWorkspace workspaceId={ws.id} onContextChange={setDockContext} />
+          </LazyBoundary>
         )}
       </div>
 

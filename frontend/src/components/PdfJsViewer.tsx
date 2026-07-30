@@ -1,5 +1,5 @@
 // pdf.js 渲染 PDF 原文 + 文本层（支持划词选中）+ 标注高亮叠加层
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getDocument,
   GlobalWorkerOptions,
@@ -10,6 +10,7 @@ import {
 } from 'pdfjs-dist';
 
 import '../styles/pdf-viewer.css';
+import { buildPageLayout, computeVisibleRange, type PageSize } from './pdfVirtualization';
 import { C } from '../theme/colors';
 import type { Annotation, AnnotationColor } from '../types';
 
@@ -17,6 +18,15 @@ import type { Annotation, AnnotationColor } from '../types';
 GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdf.worker.min.mjs`;
 
 export type PdfJsViewerPhase = 'loading' | 'ready' | 'error';
+
+/** 视口外预渲染的页数。给滚动留缓冲，避免快速滚动时出现空白页。 */
+const OVERSCAN_PAGES = 2;
+/** 页间距，与 pdf-viewer.css 的 .pdf-js-viewer__pages gap 保持一致。 */
+const PAGE_GAP = 16;
+/** .pdf-js-viewer__pages 的上内边距；offsets 从 0 起算，跳页时需补回。 */
+const PAGES_PADDING_TOP = 16;
+/** 未知尺寸页的兜底比例（A4 纵向），仅用于首屏占位，取到真实尺寸后覆盖。 */
+const FALLBACK_ASPECT = 1.414;
 
 export interface PdfSelectionInfo {
   page: number;
@@ -157,6 +167,8 @@ function PdfPageView({
   annotations,
   onAnnotationClick,
   highlightText,
+  initialSize,
+  onSizeMeasured,
 }: {
   pdf: PDFDocumentProxy;
   pageNumber: number;
@@ -164,24 +176,37 @@ function PdfPageView({
   annotations: Annotation[];
   onAnnotationClick?: (a: Annotation) => void;
   highlightText?: string | null;
+  /** 渲染完成前先按占位尺寸撑开，避免滚动位置跳动。 */
+  initialSize: PageSize;
+  onSizeMeasured?: (pageNumber: number, size: PageSize) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const annotLayerRef = useRef<HTMLDivElement>(null);
   const hoverLayerRef = useRef<HTMLDivElement>(null);
-  const [textLayerReady, setTextLayerReady] = useState(0);
+  // 记录「当前 textLayer 是按哪个 scale 渲染的」。key 不含 scale 后组件会被复用，
+  // 缩放期间叠加层必须等新文本层就绪，否则会用旧 span 位置减新页框尺寸 → 高亮错位。
+  const [renderedScale, setRenderedScale] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
     let textLayer: TextLayer | null = null;
 
+    // 重绘开始即作废旧文本层标记，避免叠加层在新层就绪前按旧 scale 绘制。
+    setRenderedScale(null);
+
     void (async () => {
       const page: PDFPageProxy = await pdf.getPage(pageNumber);
       if (cancelled) return;
 
       const viewport = page.getViewport({ scale });
+      // 上报未缩放尺寸，供未渲染页计算占位高度。
+      onSizeMeasured?.(pageNumber, {
+        width: viewport.width / scale,
+        height: viewport.height / scale,
+      });
       const canvas = canvasRef.current;
       const textDiv = textRef.current;
       const wrap = wrapRef.current;
@@ -217,9 +242,9 @@ function PdfPageView({
       });
       await textLayer.render();
       if (cancelled) return;
-      setTextLayerReady((v) => v + 1);
+      setRenderedScale(scale);
     })().catch(() => {
-      /* 单页失败时忽略 */
+      /* 单页失败时忽略；占位尺寸仍在，不影响其余页滚动 */
     });
 
     return () => {
@@ -227,7 +252,7 @@ function PdfPageView({
       renderTask?.cancel();
       textLayer?.cancel();
     };
-  }, [pdf, pageNumber, scale]);
+  }, [pdf, pageNumber, scale, onSizeMeasured]);
 
   // 重绘高亮叠加层
   useEffect(() => {
@@ -237,7 +262,7 @@ function PdfPageView({
     if (!textEl || !annotEl || !wrap) return;
     annotEl.innerHTML = '';
     if (!annotations.length) return;
-    if (!textLayerReady) return;
+    if (renderedScale !== scale) return;
 
     const layout = buildPageText(textEl);
     const wrapRect = wrap.getBoundingClientRect();
@@ -266,7 +291,7 @@ function PdfPageView({
         annotEl.appendChild(el);
       }
     }
-  }, [annotations, textLayerReady, scale, onAnnotationClick]);
+  }, [annotations, renderedScale, scale, onAnnotationClick]);
 
   // 译文段落悬停联动：按行合并成描边方框，用页面百分比定位（PDF 等比缩放不重排，
   // 百分比天然随缩放自适应；再按行合并多 span 子矩形，消除重叠）。
@@ -276,7 +301,7 @@ function PdfPageView({
     const wrap = wrapRef.current;
     if (!textEl || !hoverEl || !wrap) return;
     hoverEl.innerHTML = '';
-    if (!highlightText || !textLayerReady) return;
+    if (!highlightText || renderedScale !== scale) return;
 
     const layout = buildPageText(textEl);
     const range = locateRangeNormalized(layout, highlightText);
@@ -329,15 +354,39 @@ function PdfPageView({
       el.style.height = `${(height / H) * 100}%`;
       hoverEl.appendChild(el);
     }
-  }, [highlightText, textLayerReady, scale]);
+  }, [highlightText, renderedScale, scale]);
 
   return (
-    <div className="pdf-js-viewer__page" ref={wrapRef} data-page={pageNumber}>
+    <div
+      className="pdf-js-viewer__page"
+      ref={wrapRef}
+      data-page={pageNumber}
+      style={{ width: initialSize.width * scale, height: initialSize.height * scale }}
+    >
       <canvas ref={canvasRef} />
       <div className="textLayer" ref={textRef} />
       <div className="pdf-annot-layer" ref={annotLayerRef} />
       <div className="pdf-hover-layer" ref={hoverLayerRef} />
     </div>
+  );
+}
+
+/** 未渲染页的占位：保留 data-page 与真实高度，使滚动条长度和跳页定位保持正确。 */
+function PdfPagePlaceholder({
+  pageNumber,
+  size,
+  scale,
+}: {
+  pageNumber: number;
+  size: PageSize;
+  scale: number;
+}) {
+  return (
+    <div
+      className="pdf-js-viewer__page pdf-js-viewer__page--placeholder"
+      data-page={pageNumber}
+      style={{ width: size.width * scale, height: size.height * scale }}
+    />
   );
 }
 
@@ -359,6 +408,19 @@ export function PdfJsViewer({
   const [numPages, setNumPages] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const scrollElRef = useRef<HTMLDivElement | null>(null);
+  /** 每页未缩放尺寸；先用首页尺寸兜底，各页渲染后回填真实值。 */
+  const [pageSizes, setPageSizes] = useState<Record<number, PageSize>>({});
+  const [visibleRange, setVisibleRange] = useState({ start: 1, end: 1 });
+
+  const handleSizeMeasured = useCallback((pageNumber: number, size: PageSize) => {
+    setPageSizes((current) => {
+      const known = current[pageNumber];
+      if (known && Math.abs(known.height - size.height) < 0.5 && Math.abs(known.width - size.width) < 0.5) {
+        return current;
+      }
+      return { ...current, [pageNumber]: size };
+    });
+  }, []);
 
   const setPhaseSafe = (p: PdfJsViewerPhase) => {
     setPhase(p);
@@ -374,6 +436,8 @@ export function PdfJsViewer({
     setPdfDoc(null);
     setNumPages(0);
     setErrorMsg(null);
+    setPageSizes({});
+    setVisibleRange({ start: 1, end: 1 });
 
     void (async () => {
       const res = await fetch(url, {
@@ -389,6 +453,15 @@ export function PdfJsViewer({
       if (cancelled) {
         void doc.destroy();
         return;
+      }
+      // 先量首页尺寸做全局占位基准，避免首屏用错误比例撑开滚动条。
+      try {
+        const firstPage = await doc.getPage(1);
+        if (cancelled) return;
+        const base = firstPage.getViewport({ scale: 1 });
+        setPageSizes({ 1: { width: base.width, height: base.height } });
+      } catch {
+        /* 量不到就用 A4 兜底 */
       }
       setPdfDoc(doc);
       setNumPages(doc.numPages);
@@ -413,14 +486,71 @@ export function PdfJsViewer({
     if (contentRef) contentRef.current = el;
   };
 
-  // 悬停译文段落时，把对应原文所在页滚动到可视区中部
+  /** 各页未缩放尺寸（缺失的用首页/A4 兜底），以及每页在容器内的累计顶部偏移。 */
+  const layoutMetrics = useMemo(() => {
+    const fallbackWidth = pageSizes[1]?.width ?? 800;
+    const fallback: PageSize = pageSizes[1] ?? {
+      width: fallbackWidth,
+      height: fallbackWidth * FALLBACK_ASPECT,
+    };
+    return buildPageLayout(numPages, pageSizes, scale, PAGE_GAP, fallback);
+  }, [pageSizes, numPages, scale]);
+
+  /** 由滚动位置推导应渲染的页范围；未渲染页用等高占位，滚动条长度保持真实。 */
+  const recomputeVisibleRange = useCallback(() => {
+    const container = scrollElRef.current;
+    if (!container || numPages === 0) return;
+    const next = computeVisibleRange(
+      layoutMetrics,
+      scale,
+      container.scrollTop,
+      container.clientHeight,
+      numPages,
+      OVERSCAN_PAGES,
+    );
+    setVisibleRange((current) =>
+      current.start === next.start && current.end === next.end ? current : next,
+    );
+  }, [layoutMetrics, numPages, scale]);
+
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const container = scrollElRef.current;
+    if (!container) return;
+
+    recomputeVisibleRange();
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        recomputeVisibleRange();
+      });
+    };
+    container.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      container.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [phase, recomputeVisibleRange]);
+
+  // 悬停译文段落 / 引用溯源时，把对应原文所在页滚到可视区中部。
+  // 用布局模型直接定位而非 scrollIntoView({behavior:'smooth'})：平滑滚动会逐帧穿过
+  // 沿途每一页，虚拟化据此把它们逐个挂载又取消（长文档可达上千次 getPage/render），
+  // 且中途测得的真实页高会改写 offsets，把动画目标挪走导致落点偏移。
   useEffect(() => {
     if (!highlight) return;
     const container = scrollElRef.current;
     if (!container) return;
-    const pageEl = container.querySelector<HTMLElement>(`[data-page="${highlight.page}"]`);
-    pageEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const index = highlight.page - 1;
+    const offset = layoutMetrics.offsets[index];
+    if (offset == null) return;
+    const pageHeight = layoutMetrics.sizes[index].height * scale;
+    const target = offset + PAGES_PADDING_TOP - Math.max(0, (container.clientHeight - pageHeight) / 2);
+    container.scrollTop = Math.max(0, target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- nonce 变化即重定位
   }, [highlight?.page, highlight?.nonce]);
 
   /** mouseup: 解析当前 Selection → 计算页号 + 该页文本中第几次出现 */
@@ -524,17 +654,40 @@ export function PdfJsViewer({
       onMouseUp={handleMouseUp}
     >
       <div className="pdf-js-viewer__pages">
-        {Array.from({ length: numPages }, (_, i) => (
-          <PdfPageView
-            key={`${url}-p${i + 1}-s${scale}`}
-            pdf={pdfDoc}
-            pageNumber={i + 1}
-            scale={scale}
-            annotations={annotationsByPage[i + 1] || []}
-            onAnnotationClick={onAnnotationClick}
-            highlightText={highlight && highlight.page === i + 1 ? highlight.text : null}
-          />
-        ))}
+        {Array.from({ length: numPages }, (_, i) => {
+          const pageNumber = i + 1;
+          const size = layoutMetrics.sizes[i];
+          // 溯源/译文联动的目标页始终渲染，避免滚动到位前拿不到文本层。
+          const isHighlightTarget = highlight?.page === pageNumber;
+          const shouldRender =
+            isHighlightTarget ||
+            (pageNumber >= visibleRange.start && pageNumber <= visibleRange.end);
+
+          if (!shouldRender) {
+            return (
+              <PdfPagePlaceholder
+                key={`${url}-p${pageNumber}`}
+                pageNumber={pageNumber}
+                size={size}
+                scale={scale}
+              />
+            );
+          }
+          // key 不含 scale：缩放时复用同一实例重绘当前页，不再整本卸载重建。
+          return (
+            <PdfPageView
+              key={`${url}-p${pageNumber}`}
+              pdf={pdfDoc}
+              pageNumber={pageNumber}
+              scale={scale}
+              initialSize={size}
+              onSizeMeasured={handleSizeMeasured}
+              annotations={annotationsByPage[pageNumber] || []}
+              onAnnotationClick={onAnnotationClick}
+              highlightText={isHighlightTarget ? highlight.text : null}
+            />
+          );
+        })}
       </div>
     </div>
   );

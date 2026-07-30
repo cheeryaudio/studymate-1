@@ -56,3 +56,4 @@ docker-compose.override.yaml
 # MCP server config (may contain API keys for GitHub/Slack/etc MCP servers).
 # Commit only the example.
 backend/mcp.json
+.gstack/
