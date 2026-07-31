@@ -795,3 +795,15 @@ export interface ExtractionTable {
 }
 
 
+
+
+/** 研究任务摘要：一次对话攒下来的论文 / 草稿 / 素材计数。 */
+export interface ResearchTaskSummary {
+  id: string;
+  name: string;
+  research_question: string;
+  paper_count: number;
+  document_count: number;
+  media_count: number;
+  updated_at: string | null;
+}

@@ -57,7 +57,9 @@ async def get_citation_graph(
     cite_limit: int = Query(25, ge=1, le=50),
     rel_limit: int = Query(10, ge=0, le=50),
     similarity_top_k: int = Query(4, ge=0, le=10),
-    seed_openalex_id: str | None = Query(None, description="手动指定种子（标题匹配不准时）"),
+    seed_openalex_id: str | None = Query(
+        None, description="手动指定种子（标题匹配不准时）"
+    ),
     expand: list[str] = Query(default=[], description="额外展开的 OpenAlex ID，可重复"),
     session: AsyncSession = Depends(get_db),
 ):
@@ -76,7 +78,7 @@ async def get_citation_graph(
             rel_limit=rel_limit,
             similarity_top_k=similarity_top_k,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("[citation_graph] OpenAlex 拉取失败 paper=%s: %s", paper_id, e)
         raise HTTPException(status_code=502, detail=f"OpenAlex 拉取失败：{e}") from e
 
@@ -135,7 +137,9 @@ async def _add_one(session: AsyncSession, body: AddCitationBody) -> tuple[str, s
     await session.flush()
 
     try:
-        task_id = await queue_download_task(session, paper)  # 含库内去重检查（可能 409）
+        task_id = await queue_download_task(
+            session, paper
+        )  # 含库内去重检查（可能 409）
     except HTTPException:
         await session.rollback()
         raise
@@ -169,24 +173,32 @@ async def add_citations_batch(
             paper_id, task_id = await _add_one(session, item)
             results.append(
                 BatchAddResult(
-                    openalex_id=item.openalex_id, title=item.title, ok=True,
-                    paper_id=paper_id, task_id=task_id,
+                    openalex_id=item.openalex_id,
+                    title=item.title,
+                    ok=True,
+                    paper_id=paper_id,
+                    task_id=task_id,
                 )
             )
         except HTTPException as e:
             await session.rollback()
             results.append(
                 BatchAddResult(
-                    openalex_id=item.openalex_id, title=item.title, ok=False,
+                    openalex_id=item.openalex_id,
+                    title=item.title,
+                    ok=False,
                     error=str(e.detail),
                 )
             )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             await session.rollback()
             logger.warning("[citation_graph] 批量入库失败 %s: %s", item.title[:60], e)
             results.append(
                 BatchAddResult(
-                    openalex_id=item.openalex_id, title=item.title, ok=False, error=str(e),
+                    openalex_id=item.openalex_id,
+                    title=item.title,
+                    ok=False,
+                    error=str(e),
                 )
             )
 

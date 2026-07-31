@@ -61,7 +61,9 @@ async def login(
     response: Response,
     session: AsyncSession = Depends(get_db),
 ) -> TokenOut:
-    row = await session.execute(select(User).where(User.username == body.username.strip()))
+    row = await session.execute(
+        select(User).where(User.username == body.username.strip())
+    )
     user = row.scalar_one_or_none()
     if user is None or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="账号或密码错误")

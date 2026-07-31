@@ -2,6 +2,7 @@
 
 Best-effort：任何网络/解析错误都不抛到调用方，主对话流不应被通知失败拖累。
 """
+
 from __future__ import annotations
 
 import httpx
@@ -29,9 +30,7 @@ def _is_long_task(
         return True
     if tool_call_count >= int(getattr(s, "NOTIFY_LONG_TASK_MIN_TOOLS", 5)):
         return True
-    if elapsed_seconds >= float(getattr(s, "NOTIFY_LONG_TASK_MIN_SECONDS", 30.0)):
-        return True
-    return False
+    return elapsed_seconds >= float(getattr(s, "NOTIFY_LONG_TASK_MIN_SECONDS", 30.0))
 
 
 def _truncate(s: str, n: int) -> str:
@@ -127,7 +126,10 @@ async def maybe_notify_long_task(
                 return
         logger.info(
             "[notify] Discord 推送成功 conv=%s tools=%d elapsed=%.1fs plan=%s",
-            conversation_id, tool_call_count, elapsed_seconds, had_plan,
+            conversation_id,
+            tool_call_count,
+            elapsed_seconds,
+            had_plan,
         )
     except Exception as e:
         logger.warning("[notify] 推送失败（已吞）: %s", e)

@@ -6,11 +6,11 @@
 注意 TOOL_SPECS 是**运行时可变**的同一个 list 对象：main.py 启动时会把 MCP server
 暴露的工具 extend 进来（见 app/agents/mcp_client.py），所以别在别处重新构造它。
 """
+
 from __future__ import annotations
 
 import json
 from typing import Any
-
 
 TOOL_SPECS: list[dict[str, Any]] = [
     {
@@ -285,7 +285,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "url_or_id": {"type": "string", "description": "完整链接、arxiv_id 或 DOI"},
+                "url_or_id": {
+                    "type": "string",
+                    "description": "完整链接、arxiv_id 或 DOI",
+                },
             },
             "required": ["url_or_id"],
         },
@@ -318,8 +321,14 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "paper_id": {"type": "string"},
-                "new_arxiv_id": {"type": "string", "description": "arXiv id，如 2401.04088（与 new_url 二选一）"},
-                "new_url": {"type": "string", "description": "完整 PDF 直链（与 new_arxiv_id 二选一）"},
+                "new_arxiv_id": {
+                    "type": "string",
+                    "description": "arXiv id，如 2401.04088（与 new_url 二选一）",
+                },
+                "new_url": {
+                    "type": "string",
+                    "description": "完整 PDF 直链（与 new_arxiv_id 二选一）",
+                },
             },
             "required": ["paper_id"],
         },
@@ -336,7 +345,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "paper_id": {"type": "string"},
-                "timeout_seconds": {"type": "integer", "description": "最长等候秒数 1-120，默认 30"},
+                "timeout_seconds": {
+                    "type": "integer",
+                    "description": "最长等候秒数 1-120，默认 30",
+                },
                 "poll_interval_seconds": {
                     "type": "integer",
                     "description": "轮询间隔，默认 2，最小 1",
@@ -396,8 +408,14 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "paper_id": {"type": "string", "description": "单篇；与 all_vectorized 二选一"},
-                "all_vectorized": {"type": "boolean", "description": "是否处理全部已向量化文献"},
+                "paper_id": {
+                    "type": "string",
+                    "description": "单篇；与 all_vectorized 二选一",
+                },
+                "all_vectorized": {
+                    "type": "boolean",
+                    "description": "是否处理全部已向量化文献",
+                },
             },
         },
     },
@@ -442,7 +460,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "description": "列出所有历史会话（id、标题、消息条数、更新时间）",
         "parameters": {
             "type": "object",
-            "properties": {"limit": {"type": "integer", "description": "最多返回数量，默认 30"}},
+            "properties": {
+                "limit": {"type": "integer", "description": "最多返回数量，默认 30"}
+            },
         },
     },
     {
@@ -462,7 +482,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "description": "列出处于 pending_review 状态的待审核文献（按相关性降序）",
         "parameters": {
             "type": "object",
-            "properties": {"limit": {"type": "integer", "description": "最多条数，默认 20"}},
+            "properties": {
+                "limit": {"type": "integer", "description": "最多条数，默认 20"}
+            },
         },
     },
     {
@@ -471,7 +493,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "paper_id": {"type": "string", "description": "可选，只看某篇文献相关的子图"},
+                "paper_id": {
+                    "type": "string",
+                    "description": "可选，只看某篇文献相关的子图",
+                },
                 "min_importance": {"type": "number", "description": "0-1，默认 0.6"},
                 "entity_types": {
                     "type": "string",
@@ -499,9 +524,18 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "text": {"type": "string", "description": "要翻译的源文本"},
-                "target_lang": {"type": "string", "description": "目标语言代码，如 zh/en，默认 zh"},
-                "source_lang": {"type": "string", "description": "源语言代码，默认 auto"},
-                "mode": {"type": "string", "description": "free | ai，默认 free（用配置的免费引擎）"},
+                "target_lang": {
+                    "type": "string",
+                    "description": "目标语言代码，如 zh/en，默认 zh",
+                },
+                "source_lang": {
+                    "type": "string",
+                    "description": "源语言代码，默认 auto",
+                },
+                "mode": {
+                    "type": "string",
+                    "description": "free | ai，默认 free（用配置的免费引擎）",
+                },
             },
             "required": ["text"],
         },
@@ -589,7 +623,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "description": "openai | deepseek | anthropic | gemini | ollama | azure | custom 等（详见 provider_table）",
                 },
                 "model": {"type": "string"},
-                "api_key": {"type": "string", "description": "新 API Key；留空保留旧值"},
+                "api_key": {
+                    "type": "string",
+                    "description": "新 API Key；留空保留旧值",
+                },
                 "base_url": {
                     "type": "string",
                     "description": "自定义网关 / Ollama 必填",
@@ -629,7 +666,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "top_k": {"type": "integer", "description": "1-30；不传则不改"},
-                "use_rerank": {"type": "boolean", "description": "true/false；不传则不改"},
+                "use_rerank": {
+                    "type": "boolean",
+                    "description": "true/false；不传则不改",
+                },
                 "confirmed": {"type": "boolean"},
             },
             "required": ["confirmed"],
@@ -641,7 +681,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "provider": {"type": "string", "description": "google | bing | baidu | libretranslate"},
+                "provider": {
+                    "type": "string",
+                    "description": "google | bing | baidu | libretranslate",
+                },
                 "libretranslate_base_url": {"type": "string"},
                 "libretranslate_api_key": {"type": "string"},
                 "baidu_app_id": {"type": "string"},
@@ -693,8 +736,14 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "window_minutes": {"type": "integer", "description": "时间窗，分钟；默认 60，最大 1440"},
-                "limit": {"type": "integer", "description": "每类返回上限，默认 20，最大 100"},
+                "window_minutes": {
+                    "type": "integer",
+                    "description": "时间窗，分钟；默认 60，最大 1440",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "每类返回上限，默认 20，最大 100",
+                },
             },
         },
     },
@@ -704,9 +753,15 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "conversation_id": {"type": "string", "description": "可选，仅查某会话"},
+                "conversation_id": {
+                    "type": "string",
+                    "description": "可选，仅查某会话",
+                },
                 "limit": {"type": "integer", "description": "默认 20，最大 100"},
-                "status": {"type": "string", "description": "可选过滤：success | failed | pending | info"},
+                "status": {
+                    "type": "string",
+                    "description": "可选过滤：success | failed | pending | info",
+                },
             },
         },
     },
@@ -767,7 +822,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "limit": {"type": "integer", "description": "最多处理多少篇，默认 20，最大 200"},
+                "limit": {
+                    "type": "integer",
+                    "description": "最多处理多少篇，默认 20，最大 200",
+                },
                 "confirmed": {"type": "boolean"},
             },
         },
@@ -900,8 +958,14 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "code": {"type": "string", "description": "Python 源代码（多行）"},
-                "timeout_seconds": {"type": "integer", "description": "CPU 时间上限，默认 10，最大 60"},
-                "memory_mb": {"type": "integer", "description": "内存上限 MB，默认 512，最大 2048"},
+                "timeout_seconds": {
+                    "type": "integer",
+                    "description": "CPU 时间上限，默认 10，最大 60",
+                },
+                "memory_mb": {
+                    "type": "integer",
+                    "description": "内存上限 MB，默认 512，最大 2048",
+                },
             },
             "required": ["code"],
         },
@@ -921,7 +985,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "给子 agent 的任务描述（请明确成果形式，如「写到 workspace/X.md」或「返回前 5 个候选」）",
                 },
-                "max_steps": {"type": "integer", "description": "子 agent 工具调用上限，默认 12，最大 20"},
+                "max_steps": {
+                    "type": "integer",
+                    "description": "子 agent 工具调用上限，默认 12，最大 20",
+                },
             },
             "required": ["prompt"],
         },
@@ -957,7 +1024,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "url": {"type": "string"},
-                "max_chars": {"type": "integer", "description": "返回正文字符上限；默认 20000"},
+                "max_chars": {
+                    "type": "integer",
+                    "description": "返回正文字符上限；默认 20000",
+                },
                 "extract": {
                     "type": "string",
                     "description": "auto（默认；HTML 抽正文）| text（原文不抽）| html（保留 HTML）",
@@ -975,7 +1045,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "可选，相对子目录；默认根目录"},
+                "path": {
+                    "type": "string",
+                    "description": "可选，相对子目录；默认根目录",
+                },
             },
         },
     },
@@ -986,7 +1059,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "相对路径"},
-                "max_chars": {"type": "integer", "description": "返回字符上限，默认 50000"},
+                "max_chars": {
+                    "type": "integer",
+                    "description": "返回字符上限，默认 50000",
+                },
             },
             "required": ["path"],
         },
@@ -1000,7 +1076,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "相对路径（如 draft.md / notes/2026-05.md）"},
+                "path": {
+                    "type": "string",
+                    "description": "相对路径（如 draft.md / notes/2026-05.md）",
+                },
                 "content": {"type": "string"},
                 "append": {"type": "boolean"},
             },
@@ -1154,7 +1233,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "properties": {
                 "doc_id": {"type": "string"},
                 "section_id": {"type": "string"},
-                "content": {"type": "string", "description": "新的章节正文（Markdown）"},
+                "content": {
+                    "type": "string",
+                    "description": "新的章节正文（Markdown）",
+                },
             },
             "required": ["doc_id", "section_id", "content"],
         },

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -51,7 +51,7 @@ class PreprocessAgent(BaseAgent):
         out_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
         paper.status = PaperStatus.pending_vectorize
-        paper.updated_at = datetime.now(timezone.utc)
+        paper.updated_at = datetime.now(UTC)
         await self.db.commit()
 
         return {"paper_id": paper_id, "chunks": len(all_chunks)}

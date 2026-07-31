@@ -3,13 +3,12 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pypdf import PdfReader
 
 from app.utils.file_manager import get_paper_path
-
 
 REF_HEADING_RE = re.compile(
     r"(?im)^\s*(references|bibliography|reference\s+list|参考文献|参考资料)\s*$"
@@ -94,7 +93,9 @@ def translation_chunks(text: str, chunk_size: int = 1800) -> list[str]:
     return [c for c in chunks if c.strip()]
 
 
-def _truncate_pages_before_references(pages: list[PageText]) -> tuple[list[PageText], bool]:
+def _truncate_pages_before_references(
+    pages: list[PageText],
+) -> tuple[list[PageText], bool]:
     if not pages:
         return [], False
 
@@ -188,9 +189,9 @@ def build_translation_segments(
         page_text = (pg.text or "").strip()
         if not page_text:
             continue
-        raw_paras = [p.strip() for p in re.split(r"\n{2,}", page_text) if p.strip()] or [
-            page_text
-        ]
+        raw_paras = [
+            p.strip() for p in re.split(r"\n{2,}", page_text) if p.strip()
+        ] or [page_text]
         blocks: list[str] = []
         for para in raw_paras:
             if len(para) <= block_size:
@@ -212,7 +213,9 @@ def write_translation_segments(
     )
 
 
-def read_translation_segments(paper_id: str, target_lang: str = "zh") -> list[dict] | None:
+def read_translation_segments(
+    paper_id: str, target_lang: str = "zh"
+) -> list[dict] | None:
     p = translation_segments_path(paper_id, target_lang)
     if not p.is_file():
         return None
@@ -232,7 +235,7 @@ def write_body_cache(paper_id: str, extracted: ExtractedPaperText) -> None:
         "char_count": extracted.char_count,
         "has_references_truncated": extracted.has_references_truncated,
         "pages": [{"page": p.page, "char_count": len(p.text)} for p in extracted.pages],
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
     }
     paper_body_meta_path(paper_id).write_text(
         json.dumps(meta, ensure_ascii=False, indent=2),
@@ -277,4 +280,3 @@ def read_body_cache(paper_id: str) -> ExtractedPaperText | None:
         char_count=len(content),
         has_references_truncated=truncated,
     )
-

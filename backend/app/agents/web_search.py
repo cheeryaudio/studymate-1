@@ -41,6 +41,7 @@ async def _search_searxng(query: str, max_results: int) -> list[WebSearchHit]:
         "safesearch": "0",
         "language": "auto",
     }
+
     async def _call():
         async with httpx.AsyncClient(timeout=20.0) as client:
             r = await client.get(f"{base}/search", params=params)
@@ -48,7 +49,9 @@ async def _search_searxng(query: str, max_results: int) -> list[WebSearchHit]:
             return r.json()
 
     # 有 DDG 兜底，故只做一次短退避重试，避免拖慢；瞬时 5xx/限速时仍给一次机会。
-    data = await retry_async(_call, attempts=2, base_delay=0.5, max_delay=4.0, label="searxng")
+    data = await retry_async(
+        _call, attempts=2, base_delay=0.5, max_delay=4.0, label="searxng"
+    )
     out: list[WebSearchHit] = []
     for item in (data.get("results") or [])[:max_results]:
         title = str(item.get("title") or "").strip()
@@ -56,7 +59,9 @@ async def _search_searxng(query: str, max_results: int) -> list[WebSearchHit]:
         snippet = str(item.get("content") or "").strip()
         if not url:
             continue
-        out.append(WebSearchHit(title=title, url=url, snippet=snippet, source="searxng"))
+        out.append(
+            WebSearchHit(title=title, url=url, snippet=snippet, source="searxng")
+        )
     return out
 
 
@@ -95,7 +100,11 @@ async def web_search(
     settings = get_settings()
     resolved = backend
     if resolved == "auto":
-        resolved = settings.WEB_SEARCH_PROVIDER.strip().lower() if settings.WEB_SEARCH_PROVIDER else "auto"
+        resolved = (
+            settings.WEB_SEARCH_PROVIDER.strip().lower()
+            if settings.WEB_SEARCH_PROVIDER
+            else "auto"
+        )
     if resolved == "auto":
         resolved = "searxng" if (settings.SEARXNG_URL or "").strip() else "ddg"
 

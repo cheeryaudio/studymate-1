@@ -39,7 +39,11 @@ async def test_vectorize_freezes_provider_collection_and_metadata(
         "app.agents.vectorize_agent.get_to_vectorize_path", lambda _paper_id: tmp_path
     )
 
-    current = {"settings": _settings(provider="old-provider", model="old-model", contextual=False)}
+    current = {
+        "settings": _settings(
+            provider="old-provider", model="old-model", contextual=False
+        )
+    }
     monkeypatch.setattr(
         "app.agents.vectorize_agent.get_settings", lambda: current["settings"]
     )

@@ -42,9 +42,26 @@ def _parse_retry_after(value: str | None, default: float) -> float:
             pass
     return default
 
+
 _PUBMED_STOPWORDS = {
-    "the", "a", "an", "of", "and", "or", "for", "in", "on", "to",
-    "with", "by", "as", "is", "are", "be", "from", "at",
+    "the",
+    "a",
+    "an",
+    "of",
+    "and",
+    "or",
+    "for",
+    "in",
+    "on",
+    "to",
+    "with",
+    "by",
+    "as",
+    "is",
+    "are",
+    "be",
+    "from",
+    "at",
 }
 
 
@@ -75,7 +92,8 @@ def _build_pubmed_query(raw: str) -> str:
     no_year = re.sub(r"\b(19[9]\d|20\d{2})\b", " ", raw)
     no_year = re.sub(r"[,;|/\\]+", " ", no_year)
     tokens = [
-        t for t in re.split(r"\s+", no_year)
+        t
+        for t in re.split(r"\s+", no_year)
         if t and len(t) >= 2 and t.lower() not in _PUBMED_STOPWORDS
     ]
     if not tokens:
@@ -124,7 +142,9 @@ async def _get_with_retry(
     s = get_settings()
 
     async def _call() -> httpx.Response:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects) as client:
+        async with httpx.AsyncClient(
+            timeout=timeout, follow_redirects=follow_redirects
+        ) as client:
             r = await client.get(url, params=params, headers=headers)
             r.raise_for_status()
             return r
@@ -214,11 +234,15 @@ class SearchAgent(BaseAgent):
         if "arxiv" in sources:
             jobs.append(asyncio.create_task(self._search_arxiv(query, max_results)))
         if "semantic_scholar" in sources:
-            jobs.append(asyncio.create_task(self._search_semantic_scholar(query, max_results)))
+            jobs.append(
+                asyncio.create_task(self._search_semantic_scholar(query, max_results))
+            )
         if "pubmed" in sources:
             jobs.append(asyncio.create_task(self._search_pubmed(query, max_results)))
         if "google_scholar" in sources:
-            jobs.append(asyncio.create_task(self._search_google_scholar(query, max_results)))
+            jobs.append(
+                asyncio.create_task(self._search_google_scholar(query, max_results))
+            )
 
         # 各源结果保持独立列表（按 jobs 顺序），用于后续轮询交错合并。
         source_lists: list[list[dict[str, Any]]] = []
@@ -306,10 +330,14 @@ class SearchAgent(BaseAgent):
         else:
             q = quote(f"all:{query}")
         settings = get_settings()
-        base = (settings.ARXIV_API_BASE or "http://export.arxiv.org/api/query").rstrip("?")
+        base = (settings.ARXIV_API_BASE or "http://export.arxiv.org/api/query").rstrip(
+            "?"
+        )
         url = f"{base}?search_query={q}&start=0&max_results={limit}&sortBy=relevance"
         proxy = (settings.ARXIV_PROXY or "").strip() or None
-        min_interval = float(getattr(settings, "ARXIV_MIN_INTERVAL_SECONDS", 3.0) or 0.0)
+        min_interval = float(
+            getattr(settings, "ARXIV_MIN_INTERVAL_SECONDS", 3.0) or 0.0
+        )
         out: list[dict[str, Any]] = []
         # arXiv 瞬时 429/5xx 较常见（官方建议请求间隔 ≥3s）。礼貌限速 + 重试（尊重
         # Retry-After），并可经 ARXIV_PROXY 走能绕开 IP 限速的出口。
@@ -341,7 +369,9 @@ class SearchAgent(BaseAgent):
                     r.raise_for_status()
                     break
             if text is None:
-                self.log("arXiv 检索失败：重试后仍未拿到结果（可配 ARXIV_PROXY/ARXIV_API_BASE 绕开 IP 限速）")
+                self.log(
+                    "arXiv 检索失败：重试后仍未拿到结果（可配 ARXIV_PROXY/ARXIV_API_BASE 绕开 IP 限速）"
+                )
                 return out
             root = ET.fromstring(text)
         except Exception as e:
@@ -353,7 +383,11 @@ class SearchAgent(BaseAgent):
             summary_el = entry.find(f"{_ATOM}summary")
             id_el = entry.find(f"{_ATOM}id")
             title = (title_el.text or "").strip().replace("\n", " ")
-            abstract = (summary_el.text or "").strip().replace("\n", " ") if summary_el is not None else ""
+            abstract = (
+                (summary_el.text or "").strip().replace("\n", " ")
+                if summary_el is not None
+                else ""
+            )
             raw_id = (id_el.text or "").strip() if id_el is not None else ""
             m = re.search(r"arxiv\.org/abs/([^/]+)", raw_id)
             arxiv_id = m.group(1) if m else raw_id.rsplit("/", 1)[-1]
@@ -363,9 +397,9 @@ class SearchAgent(BaseAgent):
                 if name_el is not None and name_el.text:
                     authors.append(name_el.text.strip())
             doi = None
-            for l in entry.findall(f"{_ATOM}link"):
-                if l.get("title") == "doi":
-                    href = l.get("href") or ""
+            for link_el in entry.findall(f"{_ATOM}link"):
+                if link_el.get("title") == "doi":
+                    href = link_el.get("href") or ""
                     if "doi.org/" in href:
                         doi = href.rsplit("doi.org/", 1)[-1]
             out.append(
@@ -382,7 +416,9 @@ class SearchAgent(BaseAgent):
         self.log(f"arXiv 命中 {len(out)} 条")
         return out
 
-    async def _search_semantic_scholar(self, query: str, limit: int) -> list[dict[str, Any]]:
+    async def _search_semantic_scholar(
+        self, query: str, limit: int
+    ) -> list[dict[str, Any]]:
         url = "https://api.semanticscholar.org/graph/v1/paper/search"
         params = {
             "query": query,
@@ -397,7 +433,11 @@ class SearchAgent(BaseAgent):
             headers["x-api-key"] = api_key
         try:
             r = await _get_with_retry(
-                url, params=params, headers=headers, timeout=15.0, label="semantic_scholar"
+                url,
+                params=params,
+                headers=headers,
+                timeout=15.0,
+                label="semantic_scholar",
             )
             data = r.json()
         except Exception as e:
@@ -466,7 +506,9 @@ class SearchAgent(BaseAgent):
                     if name:
                         authors.append(str(name))
             doi = item.get("doi")  # OpenAlex 返回形如 https://doi.org/10.xxxx
-            abstract = _reconstruct_openalex_abstract(item.get("abstract_inverted_index"))
+            abstract = _reconstruct_openalex_abstract(
+                item.get("abstract_inverted_index")
+            )
 
             oa = item.get("open_access") or {}
             best = item.get("best_oa_location") or {}
@@ -495,14 +537,19 @@ class SearchAgent(BaseAgent):
                     # —— OA 信号（供下游 download_risk 直接复用，省一次 Unpaywall 往返）——
                     "oa_status": "open" if is_oa else ("closed" if oa else "unknown"),
                     "oa_url": oa_pdf if is_oa else None,
-                    "oa_host_type": ("repository" if oa_host_type == "repository"
-                                     else "publisher" if oa_host_type else None),
+                    "oa_host_type": (
+                        "repository"
+                        if oa_host_type == "repository"
+                        else "publisher" if oa_host_type else None
+                    ),
                 }
             )
         self.log(f"OpenAlex 命中 {len(out)} 条")
         return out
 
-    async def _search_google_scholar(self, query: str, limit: int) -> list[dict[str, Any]]:
+    async def _search_google_scholar(
+        self, query: str, limit: int
+    ) -> list[dict[str, Any]]:
         """Google Scholar 经 SerpApi 转售接口检索（用户自带 key，按查询计费）。
         Scholar 无官方 API，此处依赖 SerpApi 承担抓取；未配置 key 时静默跳过。"""
         settings = get_settings()
@@ -520,7 +567,9 @@ class SearchAgent(BaseAgent):
         out: list[dict[str, Any]] = []
         try:
             # 401(key 无效) 等 4xx 不会重试；429/5xx 退避重试。
-            r = await _get_with_retry(url, params=params, timeout=30.0, label="google_scholar")
+            r = await _get_with_retry(
+                url, params=params, timeout=30.0, label="google_scholar"
+            )
             data = r.json()
         except Exception as e:
             self.log(f"Google Scholar 失败: {e}")
@@ -539,10 +588,13 @@ class SearchAgent(BaseAgent):
             # OA PDF：resources 里 file_format == PDF 的直链
             oa_url = None
             for res in item.get("resources") or []:
-                if isinstance(res, dict) and (res.get("file_format") or "").upper() == "PDF":
-                    if res.get("link"):
-                        oa_url = str(res["link"])
-                        break
+                if (
+                    isinstance(res, dict)
+                    and (res.get("file_format") or "").upper() == "PDF"
+                    and res.get("link")
+                ):
+                    oa_url = str(res["link"])
+                    break
             out.append(
                 {
                     "title": str(item.get("title") or ""),
@@ -572,7 +624,12 @@ class SearchAgent(BaseAgent):
         try:
             es = await _get_with_retry(
                 f"{base}/esearch.fcgi",
-                params={"db": "pubmed", "term": term, "retmax": limit, "retmode": "json"},
+                params={
+                    "db": "pubmed",
+                    "term": term,
+                    "retmax": limit,
+                    "retmode": "json",
+                },
                 timeout=40.0,
                 label="pubmed_esearch",
             )
@@ -606,7 +663,9 @@ class SearchAgent(BaseAgent):
                 fn = al.find("ForeName")
                 ln = al.find("LastName")
                 if ln is not None and ln.text:
-                    name = (fn.text + " " if fn is not None and fn.text else "") + ln.text
+                    name = (
+                        fn.text + " " if fn is not None and fn.text else ""
+                    ) + ln.text
                     authors.append(name.strip())
             doi = None
             for aid in article.findall(".//ArticleId"):

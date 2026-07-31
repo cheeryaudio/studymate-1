@@ -7,7 +7,7 @@ import io
 import json
 import re
 import wave
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -59,7 +59,9 @@ def _tts() -> TTSProvider:
 def _voices() -> tuple[str, str]:
     s = get_settings()
     a = (s.TTS_VOICE or "alloy").strip()
-    b = (getattr(s, "PODCAST_VOICE_B", "") or "").strip() or ("echo" if a != "echo" else "alloy")
+    b = (getattr(s, "PODCAST_VOICE_B", "") or "").strip() or (
+        "echo" if a != "echo" else "alloy"
+    )
     return a, b
 
 
@@ -84,7 +86,9 @@ def _parse_script(raw: str) -> list[dict]:
         txt = str(it.get("text") or "").strip()
         if not txt:
             continue
-        speaker = _HOST_B if (_HOST_B in spk or "研究" in spk or "专家" in spk) else _HOST_A
+        speaker = (
+            _HOST_B if (_HOST_B in spk or "研究" in spk or "专家" in spk) else _HOST_A
+        )
         out.append({"speaker": speaker, "text": txt[:_MAX_TURN_CHARS]})
     return out
 
@@ -95,7 +99,7 @@ def _concat_wav(segments: list[bytes]) -> bytes:
     frames: list[bytes] = []
     for seg in segments:
         try:
-            w = wave.open(io.BytesIO(seg))
+            w = wave.open(io.BytesIO(seg))  # noqa: SIM115  下一行就 `with w:` 接管了
         except Exception:
             continue
         with w:
@@ -107,7 +111,7 @@ def _concat_wav(segments: list[bytes]) -> bytes:
     if params is None or not frames:
         raise ProviderError("没有可用的音频片段")
     buf = io.BytesIO()
-    out = wave.open(buf, "wb")
+    out = wave.open(buf, "wb")  # noqa: SIM115  下面手动 close，改 with 会打乱写入顺序
     out.setnchannels(params[0])
     out.setsampwidth(params[1])
     out.setframerate(params[2])
@@ -128,7 +132,7 @@ async def perform_podcast(paper_id: str) -> None:
         if not llm_is_ready(get_settings()):
             row.status = PodcastStatus.failed
             row.error_message = "LLM 未就绪，无法生成脚本"
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             await session.commit()
             return
 
@@ -137,13 +141,13 @@ async def perform_podcast(paper_id: str) -> None:
         if not body.strip():
             row.status = PodcastStatus.failed
             row.error_message = "无正文（请先下载并预处理该文献）"
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             await session.commit()
             return
 
         row.status = PodcastStatus.running
         row.error_message = None
-        row.updated_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(UTC)
         await session.commit()
 
         try:
@@ -151,7 +155,10 @@ async def perform_podcast(paper_id: str) -> None:
             title = (paper.title or "").strip()
             user = f"论文标题：{title}\n\n正文（节选）：\n{body[:_BODY_CHARS]}"
             raw = await llm.chat(
-                [{"role": "system", "content": _SCRIPT_SYS}, {"role": "user", "content": user}],
+                [
+                    {"role": "system", "content": _SCRIPT_SYS},
+                    {"role": "user", "content": user},
+                ],
                 temperature=0.6,
             )
             script = _parse_script(raw)
@@ -167,7 +174,9 @@ async def perform_podcast(paper_id: str) -> None:
                     seg = await tts.synthesize(turn["text"], voice=voice, format="wav")
                 except ProviderError:
                     # 第二声音不被支持等情况 → 回退主声音，保证不整体失败
-                    seg = await tts.synthesize(turn["text"], voice=voice_a, format="wav")
+                    seg = await tts.synthesize(
+                        turn["text"], voice=voice_a, format="wav"
+                    )
                 segments.append(seg)
 
             audio = _concat_wav(segments)
@@ -178,20 +187,27 @@ async def perform_podcast(paper_id: str) -> None:
             row.audio_path = str(out_path.resolve())
             row.status = PodcastStatus.done
             row.error_message = None
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             await session.commit()
-            logger.info("[podcast] paper=%s 完成（%d 轮，%d 字节）", paper_id, len(script), len(audio))
-        except Exception as e:  # noqa: BLE001
+            logger.info(
+                "[podcast] paper=%s 完成（%d 轮，%d 字节）",
+                paper_id,
+                len(script),
+                len(audio),
+            )
+        except Exception as e:
             row.status = PodcastStatus.failed
             row.error_message = str(e)
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             await session.commit()
             logger.warning("[podcast] paper=%s 失败：%s", paper_id, e)
 
 
 async def _get_or_create(session: AsyncSession, paper_id: str) -> PaperPodcast:
     row = (
-        await session.execute(select(PaperPodcast).where(PaperPodcast.paper_id == paper_id))
+        await session.execute(
+            select(PaperPodcast).where(PaperPodcast.paper_id == paper_id)
+        )
     ).scalar_one_or_none()
     if row is None:
         row = PaperPodcast(paper_id=paper_id, status=PodcastStatus.pending)
@@ -214,7 +230,9 @@ def _out(row: PaperPodcast) -> PodcastOut:
 @router.get("/papers/{paper_id}", response_model=PodcastOut)
 async def get_podcast(paper_id: str, session: AsyncSession = Depends(get_db)):
     row = (
-        await session.execute(select(PaperPodcast).where(PaperPodcast.paper_id == paper_id))
+        await session.execute(
+            select(PaperPodcast).where(PaperPodcast.paper_id == paper_id)
+        )
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="尚未生成播客")
@@ -233,7 +251,7 @@ async def create_podcast(
         return _out(row)
     row.status = PodcastStatus.running
     row.error_message = None
-    row.updated_at = datetime.now(timezone.utc)
+    row.updated_at = datetime.now(UTC)
     await session.commit()
 
     from app.queue import enqueue_podcast
@@ -245,8 +263,12 @@ async def create_podcast(
 @router.get("/papers/{paper_id}/audio")
 async def get_podcast_audio(paper_id: str, session: AsyncSession = Depends(get_db)):
     row = (
-        await session.execute(select(PaperPodcast).where(PaperPodcast.paper_id == paper_id))
+        await session.execute(
+            select(PaperPodcast).where(PaperPodcast.paper_id == paper_id)
+        )
     ).scalar_one_or_none()
     if row is None or not row.audio_path or not Path(row.audio_path).is_file():
         raise HTTPException(status_code=404, detail="音频不存在")
-    return FileResponse(row.audio_path, media_type="audio/wav", filename=f"podcast_{paper_id}.wav")
+    return FileResponse(
+        row.audio_path, media_type="audio/wav", filename=f"podcast_{paper_id}.wav"
+    )

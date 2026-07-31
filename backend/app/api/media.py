@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
-from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -65,7 +64,7 @@ class MediaVersionOut(BaseModel):
     prompt: str = ""
     analysis_text: str = ""
     model_id: str = ""
-    created_at: Optional[str] = None
+    created_at: str | None = None
 
 
 class MediaAssetOut(BaseModel):
@@ -76,8 +75,8 @@ class MediaAssetOut(BaseModel):
     prompt: str
     latest_version_index: int = 0
     version_count: int = 0
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 class MediaAssetDetail(MediaAssetOut):
@@ -92,19 +91,17 @@ class MediaListResponse(BaseModel):
 class GenerateImageBody(BaseModel):
     workspace_id: str
     prompt: str
-    asset_id: Optional[str] = Field(
+    asset_id: str | None = Field(
         default=None,
         description="若提供，则作为已有 asset 的新版本（编辑/重生成）",
     )
-    title: Optional[str] = None
+    title: str | None = None
     size: str = "1024x1024"
 
 
 class AnalyzeImageBody(BaseModel):
     asset_id: str
-    version_index: Optional[int] = Field(
-        default=None, description="默认分析最新版本"
-    )
+    version_index: int | None = Field(default=None, description="默认分析最新版本")
     prompt: str
 
 
@@ -256,7 +253,7 @@ async def delete_asset(
             pass
     await session.delete(asset)
     await session.commit()
-    return None
+    return
 
 
 @router.get("/assets/{asset_id}/versions/{version_index}/file")
@@ -332,11 +329,7 @@ async def generate_image(
         # 上游返 HTML（nginx 404 / 反爬页面）时不把 HTML 暴露给用户：截短 + 加提示。
         # 常见症状：mimo 不支持 /v1/images/generations 接口 → 网关 404 → HTML
         is_html_or_404 = "<html" in msg.lower() or "404 not found" in msg.lower()
-        friendly = (
-            "当前 provider 不支持图像生成接口"
-            if is_html_or_404
-            else None
-        )
+        friendly = "当前 provider 不支持图像生成接口" if is_html_or_404 else None
         if used_fallback or friendly:
             raise HTTPException(
                 status_code=502,
@@ -425,7 +418,9 @@ async def analyze_image(
             ),
         )
     try:
-        text = await provider.analyze_image(img_bytes, prompt, mime_type=target.mime_type)
+        text = await provider.analyze_image(
+            img_bytes, prompt, mime_type=target.mime_type
+        )
     except ProviderError as e:
         if used_fallback:
             raise HTTPException(

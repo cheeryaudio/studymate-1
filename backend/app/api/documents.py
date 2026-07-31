@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -39,7 +38,7 @@ class SectionOut(BaseModel):
     title: str
     order_index: int
     content: str
-    updated_at: Optional[str] = None
+    updated_at: str | None = None
 
 
 class CitationOut(BaseModel):
@@ -48,9 +47,9 @@ class CitationOut(BaseModel):
     number: int
     title: str = ""
     authors: list[str] = Field(default_factory=list)
-    year: Optional[int] = None
-    arxiv_id: Optional[str] = None
-    doi: Optional[str] = None
+    year: int | None = None
+    arxiv_id: str | None = None
+    doi: str | None = None
 
 
 class DocumentOut(BaseModel):
@@ -59,8 +58,8 @@ class DocumentOut(BaseModel):
     title: str
     sections: list[SectionOut] = Field(default_factory=list)
     citations: list[CitationOut] = Field(default_factory=list)
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 class DocumentSummary(BaseModel):
@@ -69,7 +68,7 @@ class DocumentSummary(BaseModel):
     title: str
     section_count: int = 0
     citation_count: int = 0
-    updated_at: Optional[str] = None
+    updated_at: str | None = None
 
 
 class DocumentListResponse(BaseModel):
@@ -84,20 +83,20 @@ class DocumentCreateBody(BaseModel):
 
 
 class DocumentUpdateBody(BaseModel):
-    title: Optional[str] = None
+    title: str | None = None
 
 
 class SectionCreateBody(BaseModel):
     kind: str = "custom"
     title: str = ""
     content: str = ""
-    order_index: Optional[int] = None
+    order_index: int | None = None
 
 
 class SectionUpdateBody(BaseModel):
-    title: Optional[str] = None
-    content: Optional[str] = None
-    order_index: Optional[int] = None
+    title: str | None = None
+    content: str | None = None
+    order_index: int | None = None
 
 
 class SuggestCitationsBody(BaseModel):
@@ -113,9 +112,9 @@ class CitationCandidate(BaseModel):
     score: float
     title: str
     authors: list[str] = Field(default_factory=list)
-    year: Optional[int] = None
-    arxiv_id: Optional[str] = None
-    doi: Optional[str] = None
+    year: int | None = None
+    arxiv_id: str | None = None
+    doi: str | None = None
     matched_text: str = ""
     in_workspace: bool = False
 
@@ -130,7 +129,7 @@ class CitationAddBody(BaseModel):
 
 class PolishBody(BaseModel):
     selection_text: str
-    instruction: Optional[str] = None
+    instruction: str | None = None
 
 
 class PolishResponse(BaseModel):
@@ -237,7 +236,9 @@ async def list_documents(
             select(func.count(DocumentSection.id)).where(DocumentSection.doc_id == d.id)
         )
         cit_count = await session.scalar(
-            select(func.count(DocumentCitation.id)).where(DocumentCitation.doc_id == d.id)
+            select(func.count(DocumentCitation.id)).where(
+                DocumentCitation.doc_id == d.id
+            )
         )
         items.append(
             DocumentSummary(
@@ -484,7 +485,7 @@ def _sanitize_html(html: str) -> str:
     body = _HTML_DANGEROUS_TAGS.sub("", body)
     body = _HTML_VOID_DANGEROUS.sub("", body)
     body = _HTML_EVENT_ATTRS.sub("", body)
-    body = _HTML_JS_HREF.sub("href=\"#\"", body)
+    body = _HTML_JS_HREF.sub('href="#"', body)
     return body.strip()
 
 
@@ -528,7 +529,7 @@ async def delete_document(
         raise HTTPException(status_code=404, detail="文档不存在")
     await session.delete(doc)
     await session.commit()
-    return None
+    return
 
 
 @router.post("/{doc_id}/sections", response_model=DocumentOut, status_code=201)

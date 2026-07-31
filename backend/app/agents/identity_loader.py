@@ -37,9 +37,7 @@ def get_agent_display_name() -> str:
 @lru_cache
 def _load_identity_markdown() -> str:
     if not _IDENTITY_FILE.is_file():
-        return (
-            f"你是 {get_agent_display_name()}，StudyMate 的科研工作者与图书管理员型 AI 助手。"
-        )
+        return f"你是 {get_agent_display_name()}，StudyMate 的科研工作者与图书管理员型 AI 助手。"
     return _IDENTITY_FILE.read_text(encoding="utf-8").strip()
 
 

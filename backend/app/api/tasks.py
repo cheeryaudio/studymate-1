@@ -3,23 +3,20 @@
 from __future__ import annotations
 
 import uuid
-from typing import Optional
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from datetime import datetime, timezone
-
 from app.agents.analyze_agent import AnalyzeAgent
-from app.queue import enqueue_download, enqueue_graph_task, enqueue_vectorize_task
 from app.agents.download_agent import DownloadAgent
 from app.agents.orchestrator import Orchestrator
 from app.agents.preprocess_agent import PreprocessAgent
 from app.database import AsyncSessionLocal, get_db
 from app.models.paper import Paper, PaperStatus
 from app.models.task import AgentTask, TaskStatus, TaskType
-from app.rag.paper_identity import find_existing_paper
+from app.queue import enqueue_download, enqueue_graph_task, enqueue_vectorize_task
 from app.schemas.tasks import (
     DeleteTaskResponse,
     PaperIdTaskBody,
@@ -111,46 +108,9 @@ async def _background_download(task_id: str) -> None:
             logger.warning("[tasks] download task %s failed: %s", task_id, e)
 
 
-async def queue_download_task(session: AsyncSession, paper: Paper) -> str:
-    """创建单篇下载任务；调用方负责提交事务并调度后台执行。"""
-    existing = await find_existing_paper(
-        session,
-        {"doi": paper.doi, "arxiv_id": paper.arxiv_id, "title": paper.title},
-        exclude_paper_id=paper.id,
-    )
-    if existing is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=f"库内已存在该文献：{existing.title or existing.id}（paper_id={existing.id}），不重复下载",
-        )
-    if paper.status == PaperStatus.downloading:
-        raise HTTPException(status_code=409, detail="该文献已在下载中")
-    if paper.status not in (PaperStatus.found, PaperStatus.rejected):
-        raise HTTPException(
-            status_code=400,
-            detail=f"当前状态 {paper.status.value} 不可发起下载（需为 found 或 rejected）",
-        )
-
-    task_id = str(uuid.uuid4())
-    task = AgentTask(
-        id=task_id,
-        task_type=TaskType.download,
-        status=TaskStatus.pending,
-        input_data={
-            "paper_id": paper.id,
-            "arxiv_id": paper.arxiv_id,
-            "url": paper.url,
-            "doi": paper.doi,
-            "source": paper.source.value if paper.source else "arxiv",
-        },
-        output_data=None,
-        related_paper_id=paper.id,
-    )
-    session.add(task)
-    # flush 保证 INSERT 落库，否则 caller 用 task_id 去 UPDATE chat_paper_candidates.task_id
-    # 时（外键引用 agent_tasks.id）SQLAlchemy 可能把 UPDATE 排在 INSERT 前 → FK 失败
-    await session.flush()
-    return task_id
+# queue_download_task 已迁到 app/services/downloads.py（领域逻辑不属于 HTTP 层）；
+# 这里保留 re-export，既有 import 点无需一次性全改。
+from app.services.downloads import queue_download_task
 
 
 async def _background_analyze(task_id: str) -> None:
@@ -165,7 +125,7 @@ async def _background_analyze(task_id: str) -> None:
         if paper is None:
             return
         paper.status = PaperStatus.analyzing
-        paper.updated_at = datetime.now(timezone.utc)
+        paper.updated_at = datetime.now(UTC)
         await session.commit()
 
         aa = AnalyzeAgent(session)
@@ -180,7 +140,7 @@ async def _background_analyze(task_id: str) -> None:
                 paper3.status = (
                     PaperStatus.pending_review if score >= 0.6 else PaperStatus.rejected
                 )
-                paper3.updated_at = datetime.now(timezone.utc)
+                paper3.updated_at = datetime.now(UTC)
                 await session.commit()
 
             # 分析通过的论文：让 agent 自动归类到一个 topic（找不到合适的就建新）。
@@ -206,7 +166,7 @@ async def _background_analyze(task_id: str) -> None:
             paper4 = await session.get(Paper, pid)
             if paper4:
                 paper4.status = PaperStatus.rejected
-                paper4.updated_at = datetime.now(timezone.utc)
+                paper4.updated_at = datetime.now(UTC)
                 await session.commit()
 
 
@@ -229,15 +189,15 @@ async def _background_preprocess(task_id: str) -> None:
             paper = await session.get(Paper, pid)
             if paper:
                 paper.status = PaperStatus.downloaded
-                paper.updated_at = datetime.now(timezone.utc)
+                paper.updated_at = datetime.now(UTC)
                 await session.commit()
 
 
 @router.get("", response_model=TaskListResponse)
 async def list_tasks(
     session: AsyncSession = Depends(get_db),
-    task_type: Optional[TaskType] = Query(None),
-    status: Optional[TaskStatus] = Query(None),
+    task_type: TaskType | None = Query(None),
+    status: TaskStatus | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
 ) -> TaskListResponse:
     """任务列表，支持按类型与状态过滤，按创建时间降序。"""
@@ -285,7 +245,9 @@ async def create_download_task(
     session: AsyncSession = Depends(get_db),
 ) -> PaperTaskQueuedResponse:
     """单篇下载 PDF 任务（DownloadAgent）。"""
-    result = await session.execute(select(Paper).where(Paper.id == body.paper_id.strip()))
+    result = await session.execute(
+        select(Paper).where(Paper.id == body.paper_id.strip())
+    )
     paper = result.scalar_one_or_none()
     if paper is None:
         raise HTTPException(status_code=404, detail="文献不存在")
@@ -302,7 +264,9 @@ async def create_analyze_task(
     session: AsyncSession = Depends(get_db),
 ) -> PaperTaskQueuedResponse:
     """单篇分析任务（AnalyzeAgent）；完成后按 relevance_score 更新为 pending_review 或 rejected。"""
-    result = await session.execute(select(Paper).where(Paper.id == body.paper_id.strip()))
+    result = await session.execute(
+        select(Paper).where(Paper.id == body.paper_id.strip())
+    )
     paper = result.scalar_one_or_none()
     if paper is None:
         raise HTTPException(status_code=404, detail="文献不存在")
@@ -356,7 +320,9 @@ async def create_preprocess_task(
     session: AsyncSession = Depends(get_db),
 ) -> PaperTaskQueuedResponse:
     """手动触发单篇预处理任务（用于 preprocessing 卡住重试）。"""
-    result = await session.execute(select(Paper).where(Paper.id == body.paper_id.strip()))
+    result = await session.execute(
+        select(Paper).where(Paper.id == body.paper_id.strip())
+    )
     paper = result.scalar_one_or_none()
     if paper is None:
         raise HTTPException(status_code=404, detail="文献不存在")
@@ -372,7 +338,7 @@ async def create_preprocess_task(
 
     if paper.status != PaperStatus.preprocessing:
         paper.status = PaperStatus.preprocessing
-        paper.updated_at = datetime.now(timezone.utc)
+        paper.updated_at = datetime.now(UTC)
 
     task_id = str(uuid.uuid4())
     task = AgentTask(
@@ -427,7 +393,6 @@ async def retry_task(
             raise HTTPException(status_code=400, detail="向量化任务缺少 paper_id")
         await enqueue_vectorize_task(task.id, pid)
     elif task.task_type == TaskType.graph:
-        from app.api.graph import _run_graph_task
 
         pid = str(inp.get("paper_id") or task.related_paper_id or "")
         if not pid:

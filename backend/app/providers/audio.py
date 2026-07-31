@@ -6,14 +6,12 @@
 from __future__ import annotations
 
 import base64
-from typing import Optional
 
 import httpx
 from openai import APIError, AsyncOpenAI, OpenAIError
 
 from app.providers.base import ProviderError
 from app.utils.retry import retry_async
-
 
 _DEFAULT_TIMEOUT = httpx.Timeout(120.0, connect=20.0)
 
@@ -23,8 +21,8 @@ class TTSProvider:
         self,
         *,
         provider: str,
-        base_url: Optional[str],
-        api_key: Optional[str],
+        base_url: str | None,
+        api_key: str | None,
         model: str,
         voice: str,
     ) -> None:
@@ -49,7 +47,7 @@ class TTSProvider:
         self,
         text: str,
         *,
-        voice: Optional[str] = None,
+        voice: str | None = None,
         format: str = "mp3",
     ) -> bytes:
         """合成音频；返回 bytes。openai_compat 路径目前固定 WAV（xiaomimimo 协议）。"""
@@ -97,6 +95,7 @@ class TTSProvider:
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
+
         async def _call():
             async with httpx.AsyncClient(timeout=_DEFAULT_TIMEOUT) as client:
                 r = await client.post(url, json=payload, headers=headers)
@@ -104,7 +103,9 @@ class TTSProvider:
                 return r.json()
 
         try:
-            data = await retry_async(_call, attempts=3, base_delay=1.0, max_delay=8.0, label="tts")
+            data = await retry_async(
+                _call, attempts=3, base_delay=1.0, max_delay=8.0, label="tts"
+            )
         except httpx.HTTPError as e:
             raise ProviderError(f"TTS 网络错误：{e}") from e
 

@@ -6,16 +6,17 @@ import json
 import re
 import time
 import uuid
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
-from typing import Any, AsyncGenerator
+from typing import Any
 
 from fastapi import BackgroundTasks
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.agent_executor import (
-    AgentContext,
     TOOL_SPECS,
+    AgentContext,
     ToolResult,
     execute_tool,
 )
@@ -24,7 +25,6 @@ from app.agents.identity_loader import (
     agent_loop_operational_rules,
 )
 from app.agents.loop_events import AgentLoopEvent
-from app.utils.retry import RetryEvent, reset_retry_reporter, set_retry_reporter
 from app.agents.skill_loader import (
     resolve_skill,
     resolve_skills_top_k,
@@ -32,12 +32,21 @@ from app.agents.skill_loader import (
     skill_playbook_enabled,
 )
 from app.agents.skill_runner import run_skill_playbook
+from app.agents.tool_groups import (
+    LOAD_TOOLSET_NAME,
+    build_tools_schema,
+    group_of,
+    group_summary_line,
+    preload_groups,
+    resolve_requested_groups,
+)
 from app.config import get_settings, llm_is_ready
 from app.models.conversation import Message
 from app.providers import get_llm_provider
 from app.providers.base import ToolCall
 from app.rag.library_helpers import get_library_stats
 from app.utils.logger import get_logger
+from app.utils.retry import RetryEvent, reset_retry_reporter, set_retry_reporter
 
 logger = get_logger(__name__)
 
@@ -55,6 +64,12 @@ _AGENT_SYSTEM = """{operational_rules}
 
 你通过调用提供的工具（OpenAI function calling）操作系统，不要凭印象编造结果；
 工具列表与 schema 已通过 tools 参数下发。在不需要工具时直接给用户最终回复。
+
+【工具按需加载】你默认只看到高频基础工具（查库/RAG/外搜/看某篇/抓网页/建清单）。
+其余能力（下载流水线、翻译、图谱、主题、写作工作区、任务管理、系统配置、跑代码等）
+按组收纳，需要时先调 load_toolset(groups=[...]) 把对应组加载进来，下一步即可直接调用，
+本轮内一直有效。可加载的组见 load_toolset 的描述。一次可以加载多个组，
+但只加载真正要用的——别一上来就全加载。
 支持一次返回多个 tool_calls 并行执行——若多个工具彼此无依赖（如查文献库统计 + 列出最近论文），
 请合并到同一轮一次性发出，不要拆成多步。
 
@@ -146,7 +161,9 @@ class AgentLoopResult:
     events: list[dict[str, Any]] = field(default_factory=list)
 
 
-def _trim_tool_obs_data(tool_name: str, data: dict[str, Any], summary: str) -> dict[str, Any]:
+def _trim_tool_obs_data(
+    tool_name: str, data: dict[str, Any], summary: str
+) -> dict[str, Any]:
     """裁掉工具结果里"agent 不需要看到的大段重复内容"，省 observation token。
 
     - query_library_rag / suggest_research_angles / summarize_library 等 RAG 类:
@@ -180,34 +197,32 @@ def _trim_tool_obs_data(tool_name: str, data: dict[str, Any], summary: str) -> d
         for key in ("text", "content"):
             v = out.get(key)
             if isinstance(v, str) and len(v) > 1500:
-                out[key] = v[:1500] + f"…(全文共 {len(v)} 字，已截断给 agent；用户/UI 看到的是完整版)"
+                out[key] = (
+                    v[:1500]
+                    + f"…(全文共 {len(v)} 字，已截断给 agent；用户/UI 看到的是完整版)"
+                )
         return out
 
     return data
 
 
-def _build_openai_tools_schema() -> list[dict[str, Any]]:
+def _build_openai_tools_schema(
+    active_groups: set[str] | None = None, *, progressive: bool = True
+) -> list[dict[str, Any]]:
     """把 agent_executor.TOOL_SPECS 包装成 OpenAI function calling 的 tools 数组。
 
     OpenAI 协议要求 [{"type":"function","function":{name, description, parameters}}, ...]。
     parameters 字段直接复用，已经是 JSON Schema 形态。
+
+    progressive=True（默认）时只下发「基础工具 + 已加载组 + load_toolset 元工具」，
+    详见 app/agents/tool_groups.py。progressive=False 恢复全量下发。
     """
-    out: list[dict[str, Any]] = []
-    for spec in TOOL_SPECS:
-        out.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": spec["name"],
-                    "description": spec.get("description", ""),
-                    "parameters": spec.get("parameters", {"type": "object", "properties": {}}),
-                },
-            }
-        )
-    return out
+    return build_tools_schema(
+        TOOL_SPECS, active_groups or set(), progressive=progressive
+    )
 
 
-def _build_tool_observation(tool_name: str, result: "ToolResult") -> str:
+def _build_tool_observation(tool_name: str, result: ToolResult) -> str:
     """组装回灌给 agent_loop LLM 的 tool observation 字符串（紧凑、去重、定长）。"""
     summary = (result.summary or "").strip()
     if len(summary) > 600:
@@ -230,7 +245,9 @@ def _strip_image_markdown(text: str) -> str:
     return _IMG_MD_RE.sub("", text or "")
 
 
-async def _load_history(session: AsyncSession, conversation_id: str, limit: int = 10) -> list[dict[str, str]]:
+async def _load_history(
+    session: AsyncSession, conversation_id: str, limit: int = 10
+) -> list[dict[str, str]]:
     stmt = (
         select(Message)
         .where(Message.conversation_id == conversation_id)
@@ -305,9 +322,10 @@ async def run_agent_loop(
     def _fire_long_task_notify() -> None:
         """所有 finish 路径调用一次；如果不够"长"，notify 内部会自行 short-circuit。"""
         try:
+            from app.utils.background import spawn
             from app.utils.notify import maybe_notify_long_task
 
-            asyncio.create_task(
+            spawn(
                 maybe_notify_long_task(
                     conversation_id=conversation_id,
                     user_message=user_message,
@@ -394,14 +412,13 @@ async def run_agent_loop(
     history = await _load_history(session, conversation_id)
     # 本轮用户消息：如有附图，按 OpenAI vision content parts 格式包装。
     if image_data_urls:
-        content_parts: list[dict[str, Any]] = [
-            {"type": "text", "text": user_message}
-        ]
+        content_parts: list[dict[str, Any]] = [{"type": "text", "text": user_message}]
         for data_url in image_data_urls:
-            content_parts.append(
-                {"type": "image_url", "image_url": {"url": data_url}}
-            )
-        current_user_message: dict[str, Any] = {"role": "user", "content": content_parts}
+            content_parts.append({"type": "image_url", "image_url": {"url": data_url}})
+        current_user_message: dict[str, Any] = {
+            "role": "user",
+            "content": content_parts,
+        }
     else:
         current_user_message = {"role": "user", "content": user_message}
 
@@ -418,7 +435,9 @@ async def run_agent_loop(
             last_text = str(last.get("content") or "")
             # 剥掉 `![image](url)` markdown 后跟当前消息开头匹配，认为是同一条
             last_stripped = _strip_image_markdown(last_text).strip()
-            if last_stripped.startswith(user_message.strip()[:80]) or user_message.strip().startswith(last_stripped[:80]):
+            if last_stripped.startswith(
+                user_message.strip()[:80]
+            ) or user_message.strip().startswith(last_stripped[:80]):
                 history = history[:-1]
 
     # base_messages：本轮整轮不变（system + 对话历史 + 用户当前消息）
@@ -456,7 +475,22 @@ async def run_agent_loop(
             )
             yield AgentLoopEvent("done", "")
             return
-    tools_schema = _build_openai_tools_schema()
+    # ---- 工具渐进披露：只下发基础工具 + 已加载组，模型用 load_toolset 自取其余 ----
+    progressive_tools = (
+        str(
+            getattr(settings, "CHAT_AGENT_TOOL_DISCLOSURE", "progressive")
+            or "progressive"
+        ).lower()
+        != "full"
+    )
+    active_groups: set[str] = (
+        preload_groups(user_message) if progressive_tools else set()
+    )
+    if progressive_tools:
+        logger.info(
+            "[agent_loop] 工具披露=progressive 预加载=%s",
+            group_summary_line(active_groups),
+        )
 
     # 追踪本轮所有 (tool_name, args_signature)，做跨 step 去重
     completed_calls: dict[tuple[str, str], dict[str, Any]] = {}
@@ -483,7 +517,9 @@ async def run_agent_loop(
         plan = ctx.task_plan
         if plan is None or not plan.items:
             return ""
-        lines = ["[📋 当前任务清单（你自己建的，每完成一项要 update_task_plan 标记 completed）]"]
+        lines = [
+            "[📋 当前任务清单（你自己建的，每完成一项要 update_task_plan 标记 completed）]"
+        ]
         status_marker = {
             "pending": "☐",
             "in_progress": "▶",
@@ -544,22 +580,32 @@ async def run_agent_loop(
 
     for step in range(max_steps):
         decision_messages = _build_decision_messages()
+        # 每步重建：上一步 load_toolset 激活的组要在这一步生效
+        tools_schema = _build_openai_tools_schema(
+            active_groups, progressive=progressive_tools
+        )
 
         result_obj = None
         last_err: Exception | None = None
-        streamed_answer = ""  # 本步已作为 token 流式发出的正式答案（情形 A 不再重复整段）
+        streamed_answer = (
+            ""  # 本步已作为 token 流式发出的正式答案（情形 A 不再重复整段）
+        )
 
         # 优先流式（带 tools）：答案增量实时 yield token、推理增量实时 yield thinking，
         # 让用户在推理型模型长思考期间也有可见反馈，不再干等几十秒（也避免被 Cloudflare 判超时）。
         # 工具步通常 content 为空、只发 tool_calls；答案步 content 非空、无 tool_calls。
         try:
             content_seen: list[str] = []
-            suppress_content = False  # 检测到文本格式 <function=…> 后停止把 content 当答案吐
+            suppress_content = (
+                False  # 检测到文本格式 <function=…> 后停止把 content 当答案吐
+            )
             reason_buf: list[str] = []
 
+            # B023: 闭包确实引用了循环内变量，但它只在同一次迭代内被调用完毕
+            # （每步重建 reason_buf 与 _flush_reason），不存在延迟求值拿到旧值的问题。
             def _flush_reason() -> str:
-                t = "".join(reason_buf).strip()
-                reason_buf.clear()
+                t = "".join(reason_buf).strip()  # noqa: B023
+                reason_buf.clear()  # noqa: B023
                 return t
 
             async for kind, val in llm.chat_with_tools_stream(
@@ -572,16 +618,34 @@ async def run_agent_loop(
             ):
                 if kind == "reasoning":
                     reason_buf.append(val)
-                    if sum(len(x) for x in reason_buf) >= 120:  # 节流：攒够一截再发，避免刷屏
+                    if (
+                        sum(len(x) for x in reason_buf) >= 120
+                    ):  # 节流：攒够一截再发，避免刷屏
                         t = _flush_reason()
                         if t:
-                            yield AgentLoopEvent("thinking", {"id": str(uuid.uuid4()), "step": step + 1, "text": t[:400]})
+                            yield AgentLoopEvent(
+                                "thinking",
+                                {
+                                    "id": str(uuid.uuid4()),
+                                    "step": step + 1,
+                                    "text": t[:400],
+                                },
+                            )
                 elif kind == "content":
                     t = _flush_reason()  # 进入正式答案，收尾残留推理
                     if t:
-                        yield AgentLoopEvent("thinking", {"id": str(uuid.uuid4()), "step": step + 1, "text": t[:400]})
+                        yield AgentLoopEvent(
+                            "thinking",
+                            {
+                                "id": str(uuid.uuid4()),
+                                "step": step + 1,
+                                "text": t[:400],
+                            },
+                        )
                     content_seen.append(val)
-                    if not suppress_content and "<function" not in "".join(content_seen):
+                    if not suppress_content and "<function" not in "".join(
+                        content_seen
+                    ):
                         streamed_answer += val
                         yield AgentLoopEvent("token", val)
                     else:
@@ -590,7 +654,9 @@ async def run_agent_loop(
                     result_obj = val
         except Exception as e:
             last_err = e
-            logger.warning("[agent_loop] chat_with_tools_stream failed step=%s: %s", step, e)
+            logger.warning(
+                "[agent_loop] chat_with_tools_stream failed step=%s: %s", step, e
+            )
             if streamed_answer:
                 # 已流出部分答案，无法干净重试，避免重复输出
                 yield AgentLoopEvent("error", f"流式生成中断：{e}")
@@ -611,12 +677,16 @@ async def run_agent_loop(
                     last_err = e2
                     logger.warning(
                         "[agent_loop] chat_with_tools fallback failed step=%s attempt=%s: %s",
-                        step, attempt + 1, e2,
+                        step,
+                        attempt + 1,
+                        e2,
                     )
                     if attempt == 0:
                         await asyncio.sleep(1.5)
         if last_err is not None or result_obj is None:
-            yield AgentLoopEvent("error", str(last_err) if last_err else "LLM 调用返回空")
+            yield AgentLoopEvent(
+                "error", str(last_err) if last_err else "LLM 调用返回空"
+            )
             return
 
         # ---- 情形 A：LLM 不再调工具，直接给用户答复 ----
@@ -678,20 +748,84 @@ async def run_agent_loop(
         runnable: list[ToolCall] = []
         # skipped: (tc, dup_info_or_None, reason)
         skipped: list[tuple[ToolCall, dict[str, Any] | None, str]] = []
+        # meta_messages: load_toolset 这类"循环控制工具"的结果，不进 executor
+        meta_messages: list[dict[str, Any]] = []
         seen_in_batch: set[tuple[str, str]] = set()
         for tc in result_obj.tool_calls:
+            # ---- 元工具：加载工具组。由循环自己处理，不下发给 executor ----
+            if tc.name == LOAD_TOOLSET_NAME:
+                wanted, bad = resolve_requested_groups(
+                    (tc.arguments or {}).get("groups"), TOOL_SPECS
+                )
+                newly = wanted - active_groups
+                active_groups |= wanted
+                parts: list[str] = []
+                if newly:
+                    parts.append(
+                        f"已加载工具组：{'、'.join(sorted(newly))}。组内工具现在可以直接调用。"
+                    )
+                already = wanted & (active_groups - newly)
+                if already:
+                    parts.append(f"（{'、'.join(sorted(already))} 之前已加载）")
+                if bad:
+                    parts.append(f"忽略了无效组名：{'、'.join(bad)}。")
+                if not wanted:
+                    parts.append(
+                        "没有识别到有效的组名，请从工具描述里列出的组 id 中选择。"
+                    )
+                meta_messages.append(
+                    {"role": "tool", "tool_call_id": tc.id, "content": " ".join(parts)}
+                )
+                yield AgentLoopEvent(
+                    "tool_call",
+                    {
+                        "id": str(uuid.uuid4()),
+                        "event_type": "tool_call",
+                        "title": LOAD_TOOLSET_NAME,
+                        "status": "success",
+                        "payload": {
+                            "tool_name": LOAD_TOOLSET_NAME,
+                            "arguments": tc.arguments,
+                            "step": step + 1,
+                            "tool_call_id": tc.id,
+                            "loaded": sorted(newly),
+                        },
+                    },
+                )
+                logger.info(
+                    "[agent_loop] load_toolset → %s", group_summary_line(active_groups)
+                )
+                continue
+
+            # ---- 兜底：模型凭记忆调了尚未暴露的工具 → 自动激活其组照常执行 ----
+            if progressive_tools:
+                gid = group_of(tc.name)
+                if gid is not None and gid not in active_groups:
+                    active_groups.add(gid)
+                    logger.info(
+                        "[agent_loop] 自动激活工具组 %s（模型直接调用了 %s）",
+                        gid,
+                        tc.name,
+                    )
+
             sig = _args_signature(tc.arguments)
             key = (tc.name, sig)
             dup_hist = completed_calls.get(key)
             if dup_hist is not None and dup_hist.get("ok"):
                 logger.info(
                     "[agent_loop] dedup-cross-step: %s identical args done at step %s",
-                    tc.name, dup_hist.get("step"),
+                    tc.name,
+                    dup_hist.get("step"),
                 )
-                skipped.append((tc, dup_hist, f"duplicate_of_step_{dup_hist.get('step')}"))
+                skipped.append(
+                    (tc, dup_hist, f"duplicate_of_step_{dup_hist.get('step')}")
+                )
                 continue
             if key in seen_in_batch:
-                logger.info("[agent_loop] dedup-within-batch: %s duplicated in same batch", tc.name)
+                logger.info(
+                    "[agent_loop] dedup-within-batch: %s duplicated in same batch",
+                    tc.name,
+                )
                 skipped.append((tc, None, "duplicate_within_batch"))
                 continue
             seen_in_batch.add(key)
@@ -742,7 +876,9 @@ async def run_agent_loop(
                 r = await execute_tool(ctx, tc.name, tc.arguments)
             except Exception as e:
                 logger.exception("[agent_loop] tool %s raised", tc.name)
-                r = ToolResult(False, f"工具 {tc.name} 执行抛异常：{e}", {"error": str(e)})
+                r = ToolResult(
+                    False, f"工具 {tc.name} 执行抛异常：{e}", {"error": str(e)}
+                )
             return tc, r
 
         exec_results: list[tuple[ToolCall, ToolResult]] = []
@@ -752,8 +888,9 @@ async def run_agent_loop(
             # 避免长退避期间前端看起来像卡死。
             retry_q: asyncio.Queue = asyncio.Queue()
 
+            # B023 同上：reporter 在本次迭代的 finally 里就被 reset，不会跨迭代存活。
             def _push_retry(ev: RetryEvent) -> None:
-                retry_q.put_nowait(ev)
+                retry_q.put_nowait(ev)  # noqa: B023
 
             rtoken = set_retry_reporter(_push_retry)
             try:
@@ -761,8 +898,10 @@ async def run_agent_loop(
                     fut = asyncio.ensure_future(_run_one(tc))
                     while not fut.done():
                         try:
-                            ev: RetryEvent = await asyncio.wait_for(retry_q.get(), timeout=0.3)
-                        except asyncio.TimeoutError:
+                            ev: RetryEvent = await asyncio.wait_for(
+                                retry_q.get(), timeout=0.3
+                            )
+                        except TimeoutError:
                             continue
                         yield AgentLoopEvent(
                             "retry",
@@ -829,7 +968,8 @@ async def run_agent_loop(
                 for tc in result_obj.tool_calls
             ],
         }
-        tool_messages: list[dict[str, Any]] = []
+        # 先放 load_toolset 这类元工具的回执，保证每个 tool_call id 都有配对的 tool message
+        tool_messages: list[dict[str, Any]] = list(meta_messages)
 
         # 发出 tool_result 事件，同时回灌 observation
         for tc, tool_result in exec_results:
@@ -857,11 +997,13 @@ async def run_agent_loop(
                 },
             )
             obs = _build_tool_observation(tc.name, tool_result)
-            tool_messages.append({"role": "tool", "tool_call_id": tc.id, "content": obs})
+            tool_messages.append(
+                {"role": "tool", "tool_call_id": tc.id, "content": obs}
+            )
 
         # 跳过的 tool_calls 也需要对应的 tool message，否则下一轮 LLM 拒绝接受
         # （OpenAI 协议要求每个 assistant.tool_calls[i] 都有匹配的 tool message）
-        for tc, dup_hist, reason in skipped:
+        for tc, dup_hist, _reason in skipped:
             if dup_hist and dup_hist.get("ok"):
                 prev_summary = (dup_hist.get("summary") or "")[:300]
                 obs_text = (
@@ -874,7 +1016,9 @@ async def run_agent_loop(
                     f"[此次调用被去重，跳过执行] 你在同一批 tool_calls 里对 {tc.name} "
                     "发了两次完全相同参数的调用；保留了第一次，请基于其结果继续。"
                 )
-            tool_messages.append({"role": "tool", "tool_call_id": tc.id, "content": obs_text})
+            tool_messages.append(
+                {"role": "tool", "tool_call_id": tc.id, "content": obs_text}
+            )
 
         steps_log.append({"assistant": assistant_msg, "tools": tool_messages})
 
@@ -887,8 +1031,12 @@ async def run_agent_loop(
                 "content": "[系统] 已达最大步数；请基于以上工具结果直接给出最终中文回复，不要再调任何工具。",
             }
         )
-        finish_message = await llm.chat(final_messages, temperature=0.2, max_tokens=8192)
-        finish_message = (finish_message or "").strip() or "已完成部分操作，但达到步数上限。请查看上方工具执行结果。"
+        finish_message = await llm.chat(
+            final_messages, temperature=0.2, max_tokens=8192
+        )
+        finish_message = (
+            finish_message or ""
+        ).strip() or "已完成部分操作，但达到步数上限。请查看上方工具执行结果。"
     except Exception as e:
         finish_message = f"Agent 循环结束（步数上限），且汇总失败：{e}"
 

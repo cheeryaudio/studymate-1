@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """StudyMate 冒烟测试：经 nginx(80) 或直连后端(8000) 验证核心 API。"""
+
 from __future__ import annotations
 
 import json
@@ -85,16 +86,24 @@ def main() -> int:
         pid = items[0]["id"]
         lp = (items[0].get("local_path") or "").strip()
         check(f"paper detail {pid[:8]}…", lambda: get(f"/api/papers/{pid}"))
-        check(f"paper tasks {pid[:8]}…", lambda: get(f"/api/papers/{pid}/tasks?limit=3"))
-        check(f"paper translation {pid[:8]}…", lambda: get(f"/api/papers/{pid}/translation"))
+        check(
+            f"paper tasks {pid[:8]}…", lambda: get(f"/api/papers/{pid}/tasks?limit=3")
+        )
+        check(
+            f"paper translation {pid[:8]}…",
+            lambda: get(f"/api/papers/{pid}/translation"),
+        )
         if lp:
+
             def pdf_ok() -> None:
                 url = f"{BASE.rstrip('/')}/api/papers/{pid}/pdf"
                 with urllib.request.urlopen(url, timeout=30) as resp:
                     if resp.status != 200:
                         raise AssertionError(f"pdf status {resp.status}")
                     if resp.headers.get("Content-Type", "").find("pdf") < 0:
-                        raise AssertionError(f"pdf content-type: {resp.headers.get('Content-Type')}")
+                        raise AssertionError(
+                            f"pdf content-type: {resp.headers.get('Content-Type')}"
+                        )
 
             check(f"paper pdf {pid[:8]}…", pdf_ok)
         else:

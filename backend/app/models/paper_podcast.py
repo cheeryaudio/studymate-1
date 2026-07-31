@@ -23,9 +23,7 @@ class PaperPodcast(Base):
     """论文播客讲解（NotebookLM 式音频概览）：双人对话脚本 + 合成音频。"""
 
     __tablename__ = "paper_podcasts"
-    __table_args__ = (
-        UniqueConstraint("paper_id", name="uq_paper_podcast"),
-    )
+    __table_args__ = (UniqueConstraint("paper_id", name="uq_paper_podcast"),)
 
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=lambda: str(uuid.uuid4())
@@ -37,9 +35,9 @@ class PaperPodcast(Base):
         Enum(PodcastStatus, native_enum=False), default=PodcastStatus.pending
     )
     # 双人对话脚本：list[{speaker, text}]
-    script: Mapped[Optional[list]] = mapped_column(JSONColumn, nullable=True)
-    audio_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    script: Mapped[list | None] = mapped_column(JSONColumn, nullable=True)
+    audio_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

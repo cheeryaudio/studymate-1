@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import List, Tuple
-
 import httpx
 
 from app.providers.base import BaseRerankProvider, ProviderError
@@ -30,8 +28,8 @@ class OllamaRerankProvider(BaseRerankProvider):
             raise ValueError("Ollama rerank 需要模型名")
 
     async def rerank(
-        self, query: str, documents: List[str], top_n: int
-    ) -> List[Tuple[int, float]]:
+        self, query: str, documents: list[str], top_n: int
+    ) -> list[tuple[int, float]]:
         if not documents:
             return []
         n = min(top_n, len(documents))
@@ -42,6 +40,7 @@ class OllamaRerankProvider(BaseRerankProvider):
             "documents": documents,
             "top_n": n,
         }
+
         async def _call():
             async with httpx.AsyncClient(timeout=120.0) as client:
                 r = await client.post(url, json=payload)
@@ -49,7 +48,9 @@ class OllamaRerankProvider(BaseRerankProvider):
                 return r.json()
 
         try:
-            body = await retry_async(_call, attempts=2, base_delay=0.5, max_delay=4.0, label="rerank:ollama")
+            body = await retry_async(
+                _call, attempts=2, base_delay=0.5, max_delay=4.0, label="rerank:ollama"
+            )
         except httpx.HTTPError as e:
             raise ProviderError(f"Ollama Rerank HTTP 错误: {e}") from e
         except Exception as e:
@@ -57,7 +58,7 @@ class OllamaRerankProvider(BaseRerankProvider):
         if not isinstance(body, dict):
             raise ProviderError("Ollama Rerank 响应不是 JSON 对象")
         raw_results = body.get("results") or []
-        pairs: List[Tuple[int, float]] = []
+        pairs: list[tuple[int, float]] = []
         for item in raw_results:
             if not isinstance(item, dict):
                 continue

@@ -24,12 +24,13 @@ logger = get_logger(__name__)
 
 # ---------- 数据采集 ----------
 
+
 @dataclass
 class PaperEntityIndex:
-    paper_to_entities: dict[str, set[str]]   # paper_id -> entity_id set
-    entity_to_papers: dict[str, set[str]]    # entity_id -> paper_id set
-    entity_names: dict[str, str]             # entity_id -> 显示名
-    paper_titles: dict[str, str]             # paper_id -> 标题
+    paper_to_entities: dict[str, set[str]]  # paper_id -> entity_id set
+    entity_to_papers: dict[str, set[str]]  # entity_id -> paper_id set
+    entity_names: dict[str, str]  # entity_id -> 显示名
+    paper_titles: dict[str, str]  # paper_id -> 标题
 
 
 def _safe_paper_id_list(raw: Any) -> list[str]:
@@ -83,10 +84,11 @@ async def build_entity_index(session: AsyncSession) -> PaperEntityIndex:
 
 # ---------- 聚类（基于共享实体的连通分量）----------
 
+
 @dataclass
 class Cluster:
     paper_ids: list[str]
-    shared_entities: list[str]       # 簇内 top-N 高频实体 ids（按出现次数排序）
+    shared_entities: list[str]  # 簇内 top-N 高频实体 ids（按出现次数排序）
 
 
 class _UnionFind:
@@ -124,7 +126,7 @@ def compute_clusters(
 
     # 共现计数：entity 把它的所有 paper 互相 +1
     pair_count: dict[tuple[str, str], int] = {}
-    for entity_id, paper_set in idx.entity_to_papers.items():
+    for _entity_id, paper_set in idx.entity_to_papers.items():
         ps = sorted(paper_set)
         for i in range(len(ps)):
             for j in range(i + 1, len(ps)):
@@ -162,6 +164,7 @@ def compute_clusters(
 
 # ---------- LLM 命名 ----------
 
+
 @dataclass
 class ClusterLabel:
     name: str
@@ -182,7 +185,9 @@ async def label_cluster(
 ) -> ClusterLabel | None:
     """用 LLM 给一个簇起主题名。失败返回 None。"""
     titles = [idx.paper_titles.get(pid, pid) for pid in cluster.paper_ids[:8]]
-    entity_names = [idx.entity_names.get(eid, eid) for eid in cluster.shared_entities[:10]]
+    entity_names = [
+        idx.entity_names.get(eid, eid) for eid in cluster.shared_entities[:10]
+    ]
     prompt = f"""下面这批论文共享一组实体；请给它们起一个主题（topic）名。
 
 论文标题（前 8 篇）：
@@ -203,7 +208,11 @@ async def label_cluster(
         resp = await llm.chat([{"role": "user", "content": prompt}])
         data = _parse_json(resp)
     except Exception as e:
-        logger.warning("[topic_clustering] LLM 命名失败 cluster_size=%s: %s", len(cluster.paper_ids), e)
+        logger.warning(
+            "[topic_clustering] LLM 命名失败 cluster_size=%s: %s",
+            len(cluster.paper_ids),
+            e,
+        )
         return None
     name = str(data.get("name") or "").strip()[:60]
     description = str(data.get("description") or "").strip()[:200]
@@ -214,6 +223,7 @@ async def label_cluster(
 
 # ---------- 落库 ----------
 
+
 async def apply_clusters_as_topics(
     session: AsyncSession,
     clusters: list[Cluster],
@@ -222,7 +232,7 @@ async def apply_clusters_as_topics(
     source: str = "cluster",
 ) -> dict[str, Any]:
     """按 cluster+label 建 topic（is_auto=true）并把论文 assign 进去。返回统计。"""
-    from app.api.topics import _color_or_default, _slugify
+    from app.services.topics import color_or_default, slugify
 
     created_topics: list[dict[str, Any]] = []
     assigned_count = 0
@@ -232,7 +242,7 @@ async def apply_clusters_as_topics(
         if label is None:
             skipped_clusters += 1
             continue
-        slug = _slugify(label.name)
+        slug = slugify(label.name)
         # 同名 topic 存在则复用，否则新建
         rs = await session.execute(
             select(Topic).where((Topic.slug == slug) | (Topic.name == label.name))
@@ -246,8 +256,9 @@ async def apply_clusters_as_topics(
                 id=str(uuid.uuid4()),
                 name=label.name,
                 slug=slug,
-                description=label.description or f"按图谱实体共现自动聚类，{len(cluster.paper_ids)} 篇",
-                color=_color_or_default("6b7280"),
+                description=label.description
+                or f"按图谱实体共现自动聚类，{len(cluster.paper_ids)} 篇",
+                color=color_or_default("6b7280"),
                 is_auto=True,
             )
             session.add(topic)

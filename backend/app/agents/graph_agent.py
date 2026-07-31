@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +64,9 @@ class GraphAgent(BaseAgent):
         text = self._prepare_text(paper)
         entities_raw, relations_raw = await self._extract_graph(paper_id, text)
         entity_map = await self._merge_entities(entities_raw, paper_id)
-        merged_relations = await self._merge_relations(relations_raw, entity_map, paper_id)
+        merged_relations = await self._merge_relations(
+            relations_raw, entity_map, paper_id
+        )
 
         return {
             "paper_id": paper_id,
@@ -99,7 +101,9 @@ class GraphAgent(BaseAgent):
         final_text = "\n\n".join(c for c in chunks if c.strip())
         return final_text[:4000]
 
-    async def _extract_graph(self, paper_id: str, text: str) -> tuple[list[dict], list[dict]]:
+    async def _extract_graph(
+        self, paper_id: str, text: str
+    ) -> tuple[list[dict], list[dict]]:
         prompt = """
 你是学术知识图谱构建专家。分析以下学术文本，提取重要实体和它们之间的关系。
 
@@ -168,7 +172,9 @@ class GraphAgent(BaseAgent):
             return n.upper()
         return n[0].upper() + n[1:]
 
-    async def _merge_entities(self, entities_raw: list[dict], paper_id: str) -> dict[str, str]:
+    async def _merge_entities(
+        self, entities_raw: list[dict], paper_id: str
+    ) -> dict[str, str]:
         entity_map: dict[str, str] = {}
         for raw in entities_raw:
             name = self._normalize_name(str(raw.get("name") or ""))
@@ -183,7 +189,9 @@ class GraphAgent(BaseAgent):
             aliases_raw = raw.get("aliases", [])
             aliases = []
             if isinstance(aliases_raw, list):
-                aliases = [self._normalize_name(str(x)) for x in aliases_raw if str(x).strip()]
+                aliases = [
+                    self._normalize_name(str(x)) for x in aliases_raw if str(x).strip()
+                ]
             aliases = [a for a in aliases if a and a.lower() != name.lower()]
             description = str(raw.get("description") or "").strip() or None
             score = min(1.0, max(0.0, float(raw.get("importance_score", 0.6))))
@@ -206,10 +214,12 @@ class GraphAgent(BaseAgent):
                 old_papers = _safe_json_list(matched.paper_ids)
                 matched.aliases = _dump_list(old_aliases + aliases + [name])
                 matched.paper_ids = _dump_list(old_papers + [paper_id])
-                matched.importance_score = max(float(matched.importance_score or 0.0), score)
+                matched.importance_score = max(
+                    float(matched.importance_score or 0.0), score
+                )
                 if description and not matched.description:
                     matched.description = description
-                matched.updated_at = datetime.now(timezone.utc)
+                matched.updated_at = datetime.now(UTC)
                 entity_id = matched.id
             else:
                 e = GraphEntity(

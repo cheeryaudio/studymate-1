@@ -47,8 +47,8 @@ class PaperArtifact(Base):
     status: Mapped[ArtifactStatus] = mapped_column(
         Enum(ArtifactStatus, native_enum=False), default=ArtifactStatus.pending
     )
-    content: Mapped[Optional[object]] = mapped_column(JSONColumn, nullable=True)
-    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    content: Mapped[object | None] = mapped_column(JSONColumn, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.paper import Paper, PaperStatus
 
-
 ACTIVE_LIBRARY_STATUSES = (
     PaperStatus.found,
     PaperStatus.downloading,
@@ -126,7 +125,9 @@ async def find_existing_paper(
     keys = identity_keys(meta)
     if not keys:
         return None
-    for paper in await active_library_papers(session, exclude_paper_id=exclude_paper_id):
+    for paper in await active_library_papers(
+        session, exclude_paper_id=exclude_paper_id
+    ):
         if keys & paper_identity_keys(paper):
             return paper
     return None

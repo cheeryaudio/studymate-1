@@ -87,9 +87,8 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 def _alembic_sync_url(url: str) -> str:
     """Alembic 用同步驱动跑迁移：把 async 驱动名换成同步等价。"""
-    return (
-        url.replace("sqlite+aiosqlite", "sqlite")
-        .replace("postgresql+asyncpg", "postgresql+psycopg")
+    return url.replace("sqlite+aiosqlite", "sqlite").replace(
+        "postgresql+asyncpg", "postgresql+psycopg"
     )
 
 
@@ -100,10 +99,12 @@ def _run_migrations_sync() -> None:
       **零 DDL、零数据改动**，安全用于当前已填充的 SQLite 库。
     - 全新空库 → upgrade head：按基线建表；后续也会应用新迁移。
     """
-    from alembic import command
     from alembic.config import Config
     from alembic.runtime.migration import MigrationContext
-    from sqlalchemy import create_engine, inspect as sa_inspect
+    from sqlalchemy import create_engine
+    from sqlalchemy import inspect as sa_inspect
+
+    from alembic import command
 
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # /app
     cfg = Config(os.path.join(base_dir, "alembic.ini"))

@@ -58,7 +58,7 @@ def clean_doi(doi: str | None) -> str | None:
     d = doi.strip()
     for pre in ("https://doi.org/", "http://doi.org/", "doi:"):
         if d.lower().startswith(pre):
-            d = d[len(pre):]
+            d = d[len(pre) :]
     return d or None
 
 

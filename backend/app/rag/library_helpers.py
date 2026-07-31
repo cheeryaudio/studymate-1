@@ -11,9 +11,7 @@ from app.models.paper import Paper, PaperStatus
 
 
 async def get_library_stats(session: AsyncSession) -> dict[str, int]:
-    total = int(
-        await session.scalar(select(func.count()).select_from(Paper)) or 0
-    )
+    total = int(await session.scalar(select(func.count()).select_from(Paper)) or 0)
     vectorized = int(
         await session.scalar(
             select(func.count())
@@ -100,7 +98,9 @@ def extract_rag_search_query(message: str, *, focus_paper_id: str | None = None)
     return extract_library_search_topic(text) or text or message.strip()
 
 
-def order_rag_rows(rows: list[dict[str, Any]], focus_paper_id: str | None) -> list[dict[str, Any]]:
+def order_rag_rows(
+    rows: list[dict[str, Any]], focus_paper_id: str | None
+) -> list[dict[str, Any]]:
     """将指定 paper_id 的片段排在来源列表最前（便于前端去重后仍置顶）。"""
     if not focus_paper_id or not rows:
         return list(rows)
@@ -129,7 +129,10 @@ def _paper_metadata_row(paper: Paper) -> dict[str, Any]:
 def is_library_presence_query(message: str) -> bool:
     """是否询问库内【是否存在】某主题（非「有哪些/总结/多少篇」）。"""
     text = message.strip()
-    if any(k in text for k in ("哪些", "什么", "总结", "盘点", "列出", "多少篇", "几篇", "概况")):
+    if any(
+        k in text
+        for k in ("哪些", "什么", "总结", "盘点", "列出", "多少篇", "几篇", "概况")
+    ):
         return False
     if any(m in text for m in _PRESENCE_MARKERS):
         return True
@@ -245,9 +248,7 @@ async def load_vectorized_library_digest(
     return "\n\n".join(lines)
 
 
-async def enrich_rag_sources(
-    session: AsyncSession, rows: list[dict]
-) -> list[dict]:
+async def enrich_rag_sources(session: AsyncSession, rows: list[dict]) -> list[dict]:
     if not rows:
         return []
     ids = {str(r.get("paper_id", "")) for r in rows if r.get("paper_id")}

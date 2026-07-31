@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,13 +27,13 @@ def _make_task_retry_reporter(task_id: str):
                     return
                 t.status = TaskStatus.retrying
                 t.retry_count = ev.attempt
-                t.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=ev.delay)
+                t.next_retry_at = datetime.now(UTC) + timedelta(seconds=ev.delay)
                 t.error_message = (
                     f"重试中 ({ev.attempt}/{max(0, ev.max_attempts - 1)})"
                     f"{('·' + ev.label) if ev.label else ''}：{ev.error}"
                 )
                 await s.commit()
-        except Exception as e:  # noqa: BLE001 - 上报失败不应影响主流程
+        except Exception as e:
             logger.warning("[%s] retry reporter update failed: %s", task_id, e)
 
     return _report
@@ -51,7 +51,7 @@ class BaseAgent(ABC):
 
     async def execute(self, task: AgentTask) -> dict:
         """统一入口：由 Orchestrator 调用，负责 Task 状态机与 commit。"""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         task.status = TaskStatus.running
         task.started_at = now
         task.error_message = None
@@ -68,12 +68,12 @@ class BaseAgent(ABC):
             task.output_data = result
             task.error_message = None
             task.next_retry_at = None
-            task.finished_at = datetime.now(timezone.utc)
+            task.finished_at = datetime.now(UTC)
             return result
         except Exception as e:
             task.status = TaskStatus.failed
             task.error_message = str(e)
-            task.finished_at = datetime.now(timezone.utc)
+            task.finished_at = datetime.now(UTC)
             raise
         finally:
             reset_retry_reporter(token)

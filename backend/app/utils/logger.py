@@ -5,7 +5,6 @@ import logging
 import logging.handlers
 import sys
 from pathlib import Path
-from typing import Optional
 
 _CONFIGURED = False
 _LOG_FILE_PATH: Path | None = None
@@ -16,7 +15,7 @@ def get_log_file_path() -> Path | None:
     return _LOG_FILE_PATH
 
 
-def setup_logging(force: bool = False, level: Optional[int] = None) -> None:
+def setup_logging(force: bool = False, level: int | None = None) -> None:
     """初始化根 logger（仅一次，除非 force）。stdout + 滚动文件副本。"""
     global _CONFIGURED, _LOG_FILE_PATH
     if _CONFIGURED and not force:
@@ -28,11 +27,7 @@ def setup_logging(force: bool = False, level: Optional[int] = None) -> None:
             from app.config import get_settings
 
             settings = get_settings()
-            lvl = (
-                logging.DEBUG
-                if settings.APP_ENV == "development"
-                else logging.INFO
-            )
+            lvl = logging.DEBUG if settings.APP_ENV == "development" else logging.INFO
             storage_root = settings.STORAGE_BASE_PATH or storage_root
         except Exception:
             lvl = logging.INFO

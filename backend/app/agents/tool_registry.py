@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
-
+from typing import Any
 
 ToolHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
@@ -89,7 +89,10 @@ def _wants_external_literature_search(text: str) -> bool:
         return False
     if _wants_local_library(text):
         return False
-    if any(k in text for k in ("arxiv", "pubmed", "semantic", "网上", "联网", "新论文", "外部")):
+    if any(
+        k in text
+        for k in ("arxiv", "pubmed", "semantic", "网上", "联网", "新论文", "外部")
+    ):
         return True
     # 仅「找/搜索论文」且无本地库语境 → 默认走外部检索
     return True
@@ -98,16 +101,31 @@ def _wants_external_literature_search(text: str) -> bool:
 def route_tool(message: str, mode: str) -> str:
     text = message.lower()
     if _wants_local_library(text):
-        if any(k in text for k in ("总结文献库", "文献库总结", "summarize library", "库里有啥", "有哪些文献")):
+        if any(
+            k in text
+            for k in (
+                "总结文献库",
+                "文献库总结",
+                "summarize library",
+                "库里有啥",
+                "有哪些文献",
+            )
+        ):
             return "summarize_library"
-        if any(k in text for k in ("研究切入", "研究方向", "设计实验", "hypothesis", "experiment")):
+        if any(
+            k in text
+            for k in ("研究切入", "研究方向", "设计实验", "hypothesis", "experiment")
+        ):
             return "research_suggest_angles"
         return "ask_rag"
     if _wants_external_literature_search(text):
         return "prepare_download_candidates"
     if any(k in text for k in ("图谱", "graph", "实体", "关系")):
         return "extract_graph"
-    if any(k in text for k in ("研究切入", "研究方向", "设计实验", "hypothesis", "experiment")):
+    if any(
+        k in text
+        for k in ("研究切入", "研究方向", "设计实验", "hypothesis", "experiment")
+    ):
         return "research_suggest_angles"
     if any(k in text for k in ("总结文献库", "文献库总结", "summarize library")):
         return "summarize_library"

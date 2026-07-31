@@ -10,17 +10,18 @@ from sqlalchemy import Boolean, DateTime, Enum, Float, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models.ownership import OwnedMixin
 from app.models.types import JSONColumn
 
 
 class MemoryKind(str, enum.Enum):
-    fact = "fact"            # 关于用户或环境的稳定事实（领域、角色、机构等）
+    fact = "fact"  # 关于用户或环境的稳定事实（领域、角色、机构等）
     preference = "preference"  # 用户偏好（语言、回复风格、深度、格式）
-    goal = "goal"            # 当前/长期研究方向或项目目标
-    note = "note"            # agent 临时记下的笔记（中短期，可被替换）
+    goal = "goal"  # 当前/长期研究方向或项目目标
+    note = "note"  # agent 临时记下的笔记（中短期，可被替换）
 
 
-class AgentMemory(Base):
+class AgentMemory(Base, OwnedMixin):
     __tablename__ = "agent_memories"
 
     id: Mapped[str] = mapped_column(
@@ -33,7 +34,9 @@ class AgentMemory(Base):
     )
     content: Mapped[str] = mapped_column(Text, default="")
     tags: Mapped[list[str]] = mapped_column(JSONColumn, default=list)
-    source_conversation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    source_conversation_id: Mapped[str | None] = mapped_column(
+        String(36), nullable=True
+    )
     confidence: Mapped[float] = mapped_column(Float, default=0.8)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     # 向量是否存到 Qdrant；为空表示尚未或无法 embed（如未配置 EMBED）

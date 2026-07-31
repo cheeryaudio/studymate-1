@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, AsyncGenerator
+from collections.abc import AsyncGenerator
 
 from app.agents.agent_executor import AgentContext, ToolResult, execute_tool
 from app.agents.loop_events import AgentLoopEvent
@@ -20,7 +20,9 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-def _apply_finish_template(template: str, variables: dict[str, str], results: list[ToolResult]) -> str:
+def _apply_finish_template(
+    template: str, variables: dict[str, str], results: list[ToolResult]
+) -> str:
     last = results[-1] if results else None
     data = last.data if last else {}
     repl = {
@@ -40,7 +42,9 @@ def _apply_finish_template(template: str, variables: dict[str, str], results: li
     return out.strip()
 
 
-def _finish_from_results(skill: AgentSkill, results: list[ToolResult], variables: dict[str, str]) -> str:
+def _finish_from_results(
+    skill: AgentSkill, results: list[ToolResult], variables: dict[str, str]
+) -> str:
     if skill.finish_from == "template" and skill.finish_template:
         return _apply_finish_template(skill.finish_template, variables, results)
 
@@ -68,7 +72,9 @@ async def run_skill_playbook(
         return
 
     settings = get_settings()
-    max_steps = max(1, min(int(getattr(settings, "CHAT_SKILL_MAX_PLAYBOOK_STEPS", 8) or 8), 16))
+    max_steps = max(
+        1, min(int(getattr(settings, "CHAT_SKILL_MAX_PLAYBOOK_STEPS", 8) or 8), 16)
+    )
     variables = build_skill_variables(ctx.user_message)
     results: list[ToolResult] = []
 
@@ -137,7 +143,10 @@ async def run_skill_playbook(
         try:
             llm = get_llm_provider()
             obs = json.dumps(
-                [{"tool": s.tool, "summary": r.summary} for s, r in zip(skill.playbook, results)],
+                [
+                    {"tool": s.tool, "summary": r.summary}
+                    for s, r in zip(skill.playbook, results)
+                ],
                 ensure_ascii=False,
             )[:8000]
             raw = await llm.chat(
@@ -146,7 +155,10 @@ async def run_skill_playbook(
                         "role": "system",
                         "content": "根据工具执行结果用中文简洁回复用户，不要编造未出现的数据。",
                     },
-                    {"role": "user", "content": f"用户问题：{ctx.user_message}\n\n工具结果：\n{obs}"},
+                    {
+                        "role": "user",
+                        "content": f"用户问题：{ctx.user_message}\n\n工具结果：\n{obs}",
+                    },
                 ],
                 temperature=0.2,
                 max_tokens=3000,

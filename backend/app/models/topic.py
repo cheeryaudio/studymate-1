@@ -4,13 +4,23 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models.ownership import OwnedMixin
 
 
-class Topic(Base):
+class Topic(Base, OwnedMixin):
     __tablename__ = "topics"
 
     id: Mapped[str] = mapped_column(

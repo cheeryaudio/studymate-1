@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import re
-from typing import Optional
 
 from app.config import get_settings
 
@@ -19,7 +18,7 @@ def _slug(text: str) -> str:
     return s[:80]  # Qdrant 集合名整体保守限制
 
 
-def _suffix(provider: Optional[str], model: Optional[str]) -> str:
+def _suffix(provider: str | None, model: str | None) -> str:
     p = (provider or "").strip()
     m = (model or "").strip()
     if not p or not m:
@@ -28,8 +27,8 @@ def _suffix(provider: Optional[str], model: Optional[str]) -> str:
 
 
 def chunks_collection_for(
-    provider: Optional[str],
-    model: Optional[str],
+    provider: str | None,
+    model: str | None,
     *,
     contextual: bool | None = None,
     base: str | None = None,
@@ -53,7 +52,7 @@ def chunks_collection_for(
     return name
 
 
-def memory_collection_for(provider: Optional[str], model: Optional[str]) -> str:
+def memory_collection_for(provider: str | None, model: str | None) -> str:
     """同上，长期记忆集合名。"""
     base = get_settings().QDRANT_MEMORY_COLLECTION
     suffix = _suffix(provider, model)

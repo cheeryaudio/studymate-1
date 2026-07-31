@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -26,6 +26,7 @@ from app.schemas.translate import (
     TranslateSelectionBody,
     TranslateSelectionOut,
 )
+from app.utils.logger import get_logger
 from app.utils.pdf_text import (
     ExtractedPaperText,
     build_translation_segments,
@@ -39,7 +40,6 @@ from app.utils.pdf_text import (
     write_body_cache,
     write_translation_segments,
 )
-from app.utils.logger import get_logger
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -48,7 +48,12 @@ logger = get_logger(__name__)
 # 但语言不支持这类是用户输入问题，不该重试。
 _CHUNK_RETRY_ATTEMPTS = 3
 _CHUNK_RETRY_BACKOFF = 1.5  # 秒；第 n 次失败后 sleep n * backoff
-_NON_RETRYABLE_MARKERS = ("not valid", "is invalid", "target language", "source language")
+_NON_RETRYABLE_MARKERS = (
+    "not valid",
+    "is invalid",
+    "target language",
+    "source language",
+)
 
 
 def _is_retryable(err: Exception) -> bool:
@@ -72,7 +77,9 @@ async def _translate_chunk_with_retry(
                 raise
             logger.warning(
                 "[translate] 分块翻译失败，重试 %s/%s：%s",
-                attempt, _CHUNK_RETRY_ATTEMPTS, e,
+                attempt,
+                _CHUNK_RETRY_ATTEMPTS,
+                e,
             )
             await asyncio.sleep(attempt * _CHUNK_RETRY_BACKOFF)
     assert last is not None  # for type checkers; 上面循环必定 raise 或 return
@@ -124,7 +131,7 @@ def _save_partial(
         "done": len(chunks),
         "total": total,
         "chunks": chunks,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
     }
     tmp = p.with_suffix(p.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -226,7 +233,10 @@ async def translate_selection(body: TranslateSelectionBody) -> TranslateSelectio
     except ProviderError as e:
         msg = str(e)
         # 目标语言/源语言不被翻译服务支持是用户输入问题，应该 400
-        if any(t in msg for t in ("not valid", "is invalid", "target language", "source language")):
+        if any(
+            t in msg
+            for t in ("not valid", "is invalid", "target language", "source language")
+        ):
             raise HTTPException(status_code=400, detail=msg) from e
         raise HTTPException(status_code=502, detail=msg) from e
     except Exception as e:
@@ -264,7 +274,7 @@ async def perform_full_translation(
         except HTTPException as e:
             row.status = PaperTranslationStatus.failed
             row.error_message = str(e.detail)
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             await session.commit()
             return
 
@@ -274,7 +284,7 @@ async def perform_full_translation(
         row.status = PaperTranslationStatus.running
         row.body_text_path = str(paper_body_path(paper.id).resolve())
         row.error_message = None
-        row.updated_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(UTC)
         await session.commit()
 
         segments = build_translation_segments(extracted)
@@ -295,25 +305,40 @@ async def perform_full_translation(
         if start_index:
             logger.info(
                 "[translate] paper=%s 续翻：已完成 %s/%s 段，从第 %s 段继续",
-                paper.id, start_index, total, start_index + 1,
+                paper.id,
+                start_index,
+                total,
+                start_index + 1,
             )
 
         try:
             for idx in range(start_index, total):
                 part = await _translate_chunk_with_retry(
-                    chunks[idx], mode=mode, source_lang=source_lang, target_lang=target_lang
+                    chunks[idx],
+                    mode=mode,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
                 )
                 done_parts.append(part)
                 _save_partial(
-                    paper.id, target_lang, source_hash=source_hash, mode=mode,
-                    chunks=done_parts, total=total,
+                    paper.id,
+                    target_lang,
+                    source_hash=source_hash,
+                    mode=mode,
+                    chunks=done_parts,
+                    total=total,
                 )
 
             translated = "\n\n".join(done_parts).strip()
             out_path = translation_path(paper.id, target_lang)
             out_path.write_text(translated, encoding="utf-8")
             seg_out = [
-                {"index": s["index"], "page": s["page"], "source": s["source"], "translated": done_parts[i]}
+                {
+                    "index": s["index"],
+                    "page": s["page"],
+                    "source": s["source"],
+                    "translated": done_parts[i],
+                }
                 for i, s in enumerate(segments)
             ]
             write_translation_segments(paper.id, target_lang, seg_out)
@@ -321,15 +346,20 @@ async def perform_full_translation(
             row.char_count = len(translated)
             row.status = PaperTranslationStatus.done
             row.error_message = None
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             await session.commit()
             _clear_partial(paper.id, target_lang)
-            logger.info("[translate] paper=%s 全文翻译完成（%s 段，%s 字）", paper.id, total, len(translated))
+            logger.info(
+                "[translate] paper=%s 全文翻译完成（%s 段，%s 字）",
+                paper.id,
+                total,
+                len(translated),
+            )
         except Exception as e:  # ProviderError 或其它：标失败，进度已逐段落盘可续翻
             progress = f"（已完成 {len(done_parts)}/{total} 段，重试将从断点续翻）"
             row.status = PaperTranslationStatus.failed
             row.error_message = f"{e} {progress}"
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             await session.commit()
             logger.warning("[translate] paper=%s 全文翻译失败：%s", paper.id, e)
 
@@ -355,7 +385,7 @@ async def translate_full_text(
     row.mode = PaperTranslationMode(body.mode)
     row.status = PaperTranslationStatus.running
     row.error_message = None
-    row.updated_at = datetime.now(timezone.utc)
+    row.updated_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(row)
 
@@ -370,4 +400,3 @@ async def translate_full_text(
         force=body.force,
     )
     return _translation_out(row)
-

@@ -7,9 +7,10 @@ from sqlalchemy import DateTime, Float, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.ownership import OwnedMixin
 
 
-class GraphEntity(Base):
+class GraphEntity(Base, OwnedMixin):
     __tablename__ = "graph_entities"
 
     id: Mapped[str] = mapped_column(
@@ -28,12 +29,12 @@ class GraphEntity(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    outgoing_relations: Mapped[list["GraphRelation"]] = relationship(
+    outgoing_relations: Mapped[list[GraphRelation]] = relationship(
         "GraphRelation",
         foreign_keys="GraphRelation.source_id",
         cascade="all, delete-orphan",
     )
-    incoming_relations: Mapped[list["GraphRelation"]] = relationship(
+    incoming_relations: Mapped[list[GraphRelation]] = relationship(
         "GraphRelation",
         foreign_keys="GraphRelation.target_id",
         cascade="all, delete-orphan",

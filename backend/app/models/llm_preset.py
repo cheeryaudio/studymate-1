@@ -11,9 +11,10 @@ from sqlalchemy import DateTime, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models.ownership import OwnedMixin
 
 
-class LLMPreset(Base):
+class LLMPreset(Base, OwnedMixin):
     __tablename__ = "llm_presets"
 
     id: Mapped[str] = mapped_column(

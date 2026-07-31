@@ -36,7 +36,9 @@ async def test_delete_paper_requires_confirmation(db_session) -> None:
         literature_sources=["arxiv"],
         background_tasks=BackgroundTasks(),
     )
-    result = await execute_tool(ctx, "delete_paper", {"paper_id": "paper-del-1", "confirmed": False})
+    result = await execute_tool(
+        ctx, "delete_paper", {"paper_id": "paper-del-1", "confirmed": False}
+    )
     assert result.ok is False
     assert "确认" in result.summary
 

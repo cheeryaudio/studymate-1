@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
@@ -11,8 +11,13 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.config import get_settings
 from app.auth import AUTH_COOKIE_NAME, auth_enabled, decode_token
+from app.config import get_settings
+from app.scope import (
+    reset_current_user_id,
+    set_current_user_id,
+    user_id_for,
+)
 from app.utils.logger import get_logger
 
 _access = get_logger("http.access")
@@ -47,19 +52,33 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         # PDF/媒体文件：接受 cookie 或头（浏览器 <img>/<iframe> 只能带 cookie）。
         if self._is_file_get(request, path):
-            tok = (request.cookies.get(AUTH_COOKIE_NAME, "")
-                   or request.headers.get("X-Auth-Token", "")).strip()
+            tok = (
+                request.cookies.get(AUTH_COOKIE_NAME, "")
+                or request.headers.get("X-Auth-Token", "")
+            ).strip()
             if decode_token(tok):
                 return await call_next(request)
-            return JSONResponse(status_code=401, content={"detail": "未登录或登录已过期"})
+            return JSONResponse(
+                status_code=401, content={"detail": "未登录或登录已过期"}
+            )
 
         # 其余接口：仅认 X-Auth-Token 头。
         token = request.headers.get("X-Auth-Token", "").strip()
         username = decode_token(token)
         if not username:
-            return JSONResponse(status_code=401, content={"detail": "未登录或登录已过期"})
+            return JSONResponse(
+                status_code=401, content={"detail": "未登录或登录已过期"}
+            )
         request.state.username = username
-        return await call_next(request)
+        # 数据归属作用域：把 user_id 挂到 contextvar，供 app/scope.py 的 ORM 钩子用。
+        # 缓存里没有（比如刚重启还没人走过 get_current_user）就先留空——
+        # 此时不过滤，与改动前行为一致，随后第一个带 Depends(get_current_user)
+        # 的请求会把缓存填上。
+        token_scope = set_current_user_id(user_id_for(username))
+        try:
+            return await call_next(request)
+        finally:
+            reset_current_user_id(token_scope)
 
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):

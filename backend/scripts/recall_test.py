@@ -60,7 +60,9 @@ async def test_rag() -> None:
         pids = {str(x.get("paper_id")) for x in rows if x.get("paper_id")}
         tmap: dict[str, str] = {}
         if pids:
-            res = await session.execute(select(Paper.id, Paper.title).where(Paper.id.in_(pids)))
+            res = await session.execute(
+                select(Paper.id, Paper.title).where(Paper.id.in_(pids))
+            )
             tmap = {pid: (title or "").lower() for pid, title in res}
         # 把命中片段正文也并进来，关键词可能在正文而非标题里。
         body = " | ".join((x.get("text") or "").lower() for x in rows)
@@ -69,11 +71,19 @@ async def test_rag() -> None:
 
     async with AsyncSessionLocal() as session:
         # 1) 域内具体：应高分命中抗菌肽/溶血相关
-        rows, t = await hit_titles(session, "antimicrobial peptide hemolytic concentration prediction")
-        if rows and topscore(rows) >= 0.6 and ("peptide" in t or "antimicrobial" in t or "hemolyt" in t):
+        rows, t = await hit_titles(
+            session, "antimicrobial peptide hemolytic concentration prediction"
+        )
+        if (
+            rows
+            and topscore(rows) >= 0.6
+            and ("peptide" in t or "antimicrobial" in t or "hemolyt" in t)
+        ):
             ok(f"域内具体：{len(rows)} 片段 top={topscore(rows):.2f} 命中肽相关")
         else:
-            bad(f"域内具体召回异常：{len(rows)} 片段 top={topscore(rows):.2f} ctx=[{t[:90]}]")
+            bad(
+                f"域内具体召回异常：{len(rows)} 片段 top={topscore(rows):.2f} ctx=[{t[:90]}]"
+            )
 
         # 2) 跨语言 zh→en：中文 query 命中英文肽论文
         rows, t = await hit_titles(session, "抗菌肽活性预测")
@@ -83,7 +93,9 @@ async def test_rag() -> None:
             bad(f"跨语言召回退化：{len(rows)} 片段 ctx=[{t[:90]}]")
 
         # 3) 跨域存在：Attention Is All You Need
-        rows, t = await hit_titles(session, "transformer attention mechanism architecture")
+        rows, t = await hit_titles(
+            session, "transformer attention mechanism architecture"
+        )
         if "attention is all you need" in t:
             ok("跨域命中：Attention Is All You Need 召回到")
         else:
@@ -117,20 +129,35 @@ async def test_dedup() -> None:
 
         async def fake_a(q, n):
             return [
-                {"title": "Graph Neural Networks for Drug Discovery", "doi": "10.1/pre.v1", "source": "openalex"},
+                {
+                    "title": "Graph Neural Networks for Drug Discovery",
+                    "doi": "10.1/pre.v1",
+                    "source": "openalex",
+                },
                 {"title": "Unique A", "doi": "10.1/a", "source": "openalex"},
             ]
 
         async def fake_b(q, n):
             return [
-                {"title": "Graph Neural Networks for Drug Discovery", "doi": "10.2/final",
-                 "source": "pubmed", "oa_url": "http://x/pdf", "oa_status": "open"},
+                {
+                    "title": "Graph Neural Networks for Drug Discovery",
+                    "doi": "10.2/final",
+                    "source": "pubmed",
+                    "oa_url": "http://x/pdf",
+                    "oa_status": "open",
+                },
                 {"title": "Unique B", "doi": "10.2/b", "source": "pubmed"},
             ]
 
         a._search_openalex = fake_a  # type: ignore[assignment]
         a._search_pubmed = fake_b  # type: ignore[assignment]
-        out = await a.run({"query": "english seed", "sources": ["openalex", "pubmed"], "max_results": 10})
+        out = await a.run(
+            {
+                "query": "english seed",
+                "sources": ["openalex", "pubmed"],
+                "max_results": 10,
+            }
+        )
         rows = out["papers"]
         merged = next((r for r in rows if r["title"].startswith("Graph Neural")), {})
         if len(rows) == 3:
@@ -173,8 +200,13 @@ async def test_search() -> None:
 
         # on-topic + 0 dup（不含 arXiv，避免 IP 限速拖慢/抖动）
         try:
-            out = await a.run({"query": "CRISPR base editing efficiency",
-                               "sources": ["openalex", "pubmed"], "max_results": 6})
+            out = await a.run(
+                {
+                    "query": "CRISPR base editing efficiency",
+                    "sources": ["openalex", "pubmed"],
+                    "max_results": 6,
+                }
+            )
             rows = out["papers"]
         except Exception as e:  # noqa: BLE001
             skip(f"CRISPR 检索网络异常：{e}")
@@ -192,12 +224,19 @@ async def test_search() -> None:
                 if any("crispr" in t or "editing" in t or "cas9" in t for t in titles):
                     ok("CRISPR 检索结果 on-topic")
                 else:
-                    skip(f"CRISPR 检索 on-topic 未命中（结果漂移）：[{titles[0][:60] if titles else ''}]")
+                    skip(
+                        f"CRISPR 检索 on-topic 未命中（结果漂移）：[{titles[0][:60] if titles else ''}]"
+                    )
 
         # 垃圾串应 0 条
         try:
-            out = await a.run({"query": "asdfqwer zxcvbnm qwophyte",
-                               "sources": ["openalex", "pubmed"], "max_results": 6})
+            out = await a.run(
+                {
+                    "query": "asdfqwer zxcvbnm qwophyte",
+                    "sources": ["openalex", "pubmed"],
+                    "max_results": 6,
+                }
+            )
             if len(out["papers"]) == 0:
                 ok("垃圾串 query → 0 条")
             else:

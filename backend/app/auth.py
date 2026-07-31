@@ -1,8 +1,7 @@
 # 应用级登录：密码哈希（bcrypt）+ JWT 签发/校验 + owner 播种。
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
@@ -48,7 +47,7 @@ def create_token(username: str) -> str:
     # 鉴权禁用时也不该有人走登录发 token，硬失败而非静默签发。
     if not (s.AUTH_SECRET or "").strip():
         raise RuntimeError("AUTH_SECRET 未配置，拒绝签发 token（鉴权已禁用）")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "sub": username,
         "iat": int(now.timestamp()),
@@ -57,7 +56,7 @@ def create_token(username: str) -> str:
     return jwt.encode(payload, s.AUTH_SECRET, algorithm=_ALG)
 
 
-def decode_token(token: str) -> Optional[str]:
+def decode_token(token: str) -> str | None:
     """校验 token，返回 username；无效/过期返回 None。"""
     secret = (get_settings().AUTH_SECRET or "").strip()
     if not secret or not token:
@@ -71,7 +70,7 @@ def decode_token(token: str) -> Optional[str]:
 
 
 async def get_current_user(
-    x_auth_token: Optional[str] = Header(default=None, alias="X-Auth-Token"),
+    x_auth_token: str | None = Header(default=None, alias="X-Auth-Token"),
     session=Depends(get_db),
 ) -> User:
     """需要登录的端点依赖：从 X-Auth-Token 头解析 JWT → User。"""
@@ -82,6 +81,11 @@ async def get_current_user(
     user = row.scalar_one_or_none()
     if user is None:
         raise HTTPException(status_code=401, detail="账号不存在")
+    # 喂给 scope 的 username→id 缓存，并确保本请求后续的查询已经带上归属过滤
+    from app.scope import remember_user, set_current_user_id
+
+    remember_user(username, user.id)
+    set_current_user_id(user.id)
     return user
 
 
@@ -92,7 +96,9 @@ async def seed_owner() -> None:
     pw = s.ADMIN_PASSWORD or ""
     if not uname or not pw:
         if auth_enabled():
-            logger.warning("[auth] 已启用鉴权但未配置 ADMIN_USERNAME/PASSWORD，无法登录")
+            logger.warning(
+                "[auth] 已启用鉴权但未配置 ADMIN_USERNAME/PASSWORD，无法登录"
+            )
         return
     async with AsyncSessionLocal() as session:
         existing = await session.execute(select(User).limit(1))

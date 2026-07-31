@@ -3,11 +3,13 @@
 import asyncio
 import json
 import re
-from typing import Any, AsyncGenerator, List
+from collections.abc import AsyncGenerator
+from typing import Any
 
 import httpx
 from openai import APIError, AsyncOpenAI, OpenAIError
 
+from app.config import get_settings
 from app.providers.base import (
     BaseEmbedProvider,
     BaseLLMProvider,
@@ -15,7 +17,6 @@ from app.providers.base import (
     ProviderError,
     ToolCall,
 )
-from app.config import get_settings
 from app.utils.logger import get_logger
 from app.utils.retry import retry_async
 
@@ -111,7 +112,7 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
             max_retries=4,
         )
 
-    async def chat(self, messages: List[dict], **kwargs) -> str:
+    async def chat(self, messages: list[dict], **kwargs) -> str:
         try:
             resp = await self._client.chat.completions.create(
                 model=self._model,
@@ -130,9 +131,9 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
 
     async def chat_with_tools(
         self,
-        messages: List[dict],
+        messages: list[dict],
         *,
-        tools: List[dict],
+        tools: list[dict],
         parallel_tool_calls: bool = True,
         **kwargs,
     ) -> ChatWithToolsResult:
@@ -183,7 +184,8 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
                     # 层走错误处理而不是直接崩
                     logger.warning(
                         "[llm.tool_calls] %s.arguments not valid JSON: %r",
-                        fn_name, raw_args[:200],
+                        fn_name,
+                        raw_args[:200],
                     )
                     parsed_args = {}
                 tool_calls.append(
@@ -218,9 +220,9 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
 
     async def chat_with_tools_stream(
         self,
-        messages: List[dict],
+        messages: list[dict],
         *,
-        tools: List[dict],
+        tools: list[dict],
         parallel_tool_calls: bool = True,
         **kwargs,
     ) -> AsyncGenerator[tuple, None]:
@@ -250,7 +252,9 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
             finish_reason = ""
             async for event in stream:
                 if not event.choices:
-                    _log_cache_usage(getattr(event, "usage", None), model=self._model, stream=True)
+                    _log_cache_usage(
+                        getattr(event, "usage", None), model=self._model, stream=True
+                    )
                     continue
                 choice = event.choices[0]
                 if choice.finish_reason:
@@ -258,13 +262,15 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
                 delta = choice.delta
                 if not delta:
                     continue
-                rc = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
+                rc = getattr(delta, "reasoning_content", None) or getattr(
+                    delta, "reasoning", None
+                )
                 if rc:
                     yield ("reasoning", rc)
                 if delta.content:
                     content_parts.append(delta.content)
                     yield ("content", delta.content)
-                for tcd in (getattr(delta, "tool_calls", None) or []):
+                for tcd in getattr(delta, "tool_calls", None) or []:
                     idx = getattr(tcd, "index", 0) or 0
                     slot = tool_acc.setdefault(idx, {"id": "", "name": "", "args": ""})
                     if getattr(tcd, "id", None):
@@ -291,10 +297,13 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
                 except json.JSONDecodeError:
                     logger.warning(
                         "[llm.tool_calls.stream] %s.arguments not valid JSON: %r",
-                        name, raw[:200],
+                        name,
+                        raw[:200],
                     )
                     parsed = {}
-                tool_calls.append(ToolCall(id=slot["id"] or "", name=name, arguments=parsed))
+                tool_calls.append(
+                    ToolCall(id=slot["id"] or "", name=name, arguments=parsed)
+                )
 
             # mimo/Qwen 文本格式工具调用兜底（与非流式 chat_with_tools 一致）
             if not tool_calls and content and "<function=" in content:
@@ -317,7 +326,7 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
             raise ProviderError(f"LLM tool 流式未知错误: {e}") from e
 
     async def chat_stream(
-        self, messages: List[dict], **kwargs
+        self, messages: list[dict], **kwargs
     ) -> AsyncGenerator[str, None]:
         try:
             # stream_options.include_usage 让流式 chunks 末尾追加一个含 usage 的 chunk
@@ -333,7 +342,9 @@ class OpenAICompatLLMProvider(BaseLLMProvider):
             async for event in stream:
                 # 流末尾的 usage chunk 没有 choices，记录 cache 用量后跳过
                 if not event.choices:
-                    _log_cache_usage(getattr(event, "usage", None), model=self._model, stream=True)
+                    _log_cache_usage(
+                        getattr(event, "usage", None), model=self._model, stream=True
+                    )
                     continue
                 delta = event.choices[0].delta
                 if delta and delta.content:
@@ -366,14 +377,14 @@ class OpenAICompatEmbedProvider(BaseEmbedProvider):
         # 上游限流/拒绝。provider 是 lru_cache 单例，信号量挂在实例上即全局生效。
         # 延迟创建——asyncio.Semaphore 须绑定运行中的 event loop。
         self._max_concurrency = max(1, int(max_concurrency or 1))
-        self._sem: "asyncio.Semaphore | None" = None
+        self._sem: asyncio.Semaphore | None = None
 
     def _get_sem(self) -> "asyncio.Semaphore":
         if self._sem is None:
             self._sem = asyncio.Semaphore(self._max_concurrency)
         return self._sem
 
-    async def embed(self, texts: List[str]) -> List[List[float]]:
+    async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
         settings = get_settings()

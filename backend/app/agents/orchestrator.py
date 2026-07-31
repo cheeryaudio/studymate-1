@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -17,7 +17,7 @@ from app.agents.search_agent import SearchAgent
 from app.agents.vectorize_agent import VectorizeAgent
 from app.database import AsyncSessionLocal
 from app.models.paper import Paper, PaperStatus, paper_source_from_raw
-from app.models.task import AgentTask, TaskStatus, TaskType
+from app.models.task import AgentTask, TaskStatus
 from app.rag.paper_identity import (
     expanded_search_limit,
     filter_new_paper_metas,
@@ -55,9 +55,10 @@ class Orchestrator:
     def _log(self, msg: str) -> None:
         logger.info("[orchestrator] %s", msg)
 
-
     @staticmethod
-    async def _run_paper_pipeline(db: AsyncSession, meta: dict[str, Any]) -> dict[str, Any]:
+    async def _run_paper_pipeline(
+        db: AsyncSession, meta: dict[str, Any]
+    ) -> dict[str, Any]:
         """单篇：建 Paper → download → analyze → 按分数 pending_review / rejected。独立 session 内执行。"""
         existing = await find_existing_paper(db, meta)
         if existing is not None:
@@ -79,7 +80,11 @@ class Orchestrator:
                 "arxiv_id": paper.arxiv_id,
                 "url": paper.url,
                 "doi": paper.doi,
-                "source": paper.source.value if paper.source else str(meta.get("source") or "arxiv"),
+                "source": (
+                    paper.source.value
+                    if paper.source
+                    else str(meta.get("source") or "arxiv")
+                ),
             },
             related_paper_id=pid,
         )
@@ -99,7 +104,9 @@ class Orchestrator:
             await db.commit()
 
         aa = AnalyzeAgent(db)
-        a_task = await aa.create_task("analyze", {"paper_id": pid}, related_paper_id=pid)
+        a_task = await aa.create_task(
+            "analyze", {"paper_id": pid}, related_paper_id=pid
+        )
         try:
             out = await aa.execute(a_task)
         except Exception as e:
@@ -137,7 +144,7 @@ class Orchestrator:
         检索并并行跑每篇文献的下载+分析流水线。
         api_task_id 若提供，则同步更新该 AgentTask 的最终状态与 output。
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if api_task_id:
             parent = await self.db.get(AgentTask, api_task_id)
             if parent is None:
@@ -174,13 +181,13 @@ class Orchestrator:
             # 相关性 gate：阻止 Orchestrator 全自动流水线把跑题论文一路下载到分析阶段
             try:
                 from app.agents.memory_store import get_research_focus
-                from app.api.chat import _filter_papers_by_relevance
                 from app.config import get_settings as _gs
+                from app.services.candidates import filter_papers_by_relevance
 
                 settings = _gs()
                 if settings.CHAT_SEARCH_RELEVANCE_GATE and papers:
                     focus = await get_research_focus(self.db)
-                    kept, rejected = await _filter_papers_by_relevance(
+                    kept, rejected = await filter_papers_by_relevance(
                         query,
                         papers,
                         settings.CHAT_SEARCH_RELEVANCE_THRESHOLD,
@@ -189,13 +196,16 @@ class Orchestrator:
                     if rejected:
                         logger.info(
                             "[orchestrator] relevance gate dropped %s/%s: %s",
-                            len(rejected), len(papers),
+                            len(rejected),
+                            len(papers),
                             [(r["title"][:60], r["score"]) for r in rejected],
                         )
                         stats["rejected_by_relevance"] = len(rejected)
                     papers = kept
             except Exception as e:
-                logger.warning("[orchestrator] relevance gate failed (continuing): %s", e)
+                logger.warning(
+                    "[orchestrator] relevance gate failed (continuing): %s", e
+                )
             source_counts: dict[str, int] = {}
             for p in papers:
                 src = str(p.get("source") or "unknown")
@@ -207,9 +217,8 @@ class Orchestrator:
             sem = asyncio.Semaphore(8)
 
             async def _bounded(meta: dict[str, Any]) -> dict[str, Any]:
-                async with sem:
-                    async with AsyncSessionLocal() as s2:
-                        return await Orchestrator._run_paper_pipeline(s2, meta)
+                async with sem, AsyncSessionLocal() as s2:
+                    return await Orchestrator._run_paper_pipeline(s2, meta)
 
             results = await asyncio.gather(
                 *[_bounded(p) for p in papers],
@@ -229,7 +238,9 @@ class Orchestrator:
                 if isinstance(r, dict) and r.get("outcome") == "skipped_existing"
             )
             stats["pending_review"] = sum(
-                1 for r in results if isinstance(r, dict) and r.get("outcome") == "pending_review"
+                1
+                for r in results
+                if isinstance(r, dict) and r.get("outcome") == "pending_review"
             )
             stats["rejected"] = sum(
                 1
@@ -245,7 +256,7 @@ class Orchestrator:
                 if p2:
                     p2.status = TaskStatus.success
                     p2.output_data = {**search_out, "papers": papers, **stats}
-                    p2.finished_at = datetime.now(timezone.utc)
+                    p2.finished_at = datetime.now(UTC)
                     await self.db.commit()
 
             return stats
@@ -255,7 +266,7 @@ class Orchestrator:
                 if p2:
                     p2.status = TaskStatus.failed
                     p2.error_message = str(e)
-                    p2.finished_at = datetime.now(timezone.utc)
+                    p2.finished_at = datetime.now(UTC)
                     await self.db.commit()
             raise
 
@@ -265,7 +276,7 @@ class Orchestrator:
         *,
         api_task_id: str | None = None,
     ) -> dict[str, Any]:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         t_api: AgentTask | None = None
         if api_task_id:
             t_api = await self.db.get(AgentTask, api_task_id)
@@ -282,7 +293,7 @@ class Orchestrator:
             if t_api:
                 t_api.status = TaskStatus.failed
                 t_api.error_message = msg
-                t_api.finished_at = datetime.now(timezone.utc)
+                t_api.finished_at = datetime.now(UTC)
                 await self.db.commit()
             raise ValueError(msg)
 
@@ -294,7 +305,7 @@ class Orchestrator:
             if t_api:
                 t_api.status = TaskStatus.failed
                 t_api.error_message = msg
-                t_api.finished_at = datetime.now(timezone.utc)
+                t_api.finished_at = datetime.now(UTC)
                 await self.db.commit()
             raise ValueError(msg)
 
@@ -312,7 +323,7 @@ class Orchestrator:
                 if t2:
                     t2.status = TaskStatus.success
                     t2.output_data = out
-                    t2.finished_at = datetime.now(timezone.utc)
+                    t2.finished_at = datetime.now(UTC)
                     await self.db.commit()
             return {**out, "paper_id": paper_id}
         except Exception as e:
@@ -321,7 +332,7 @@ class Orchestrator:
                 if t2:
                     t2.status = TaskStatus.failed
                     t2.error_message = str(e)
-                    t2.finished_at = datetime.now(timezone.utc)
+                    t2.finished_at = datetime.now(UTC)
                     await self.db.commit()
             raise
 

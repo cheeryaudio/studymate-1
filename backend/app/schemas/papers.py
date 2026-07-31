@@ -1,30 +1,28 @@
 # 文献 API 的 Pydantic 模型。
 
 from datetime import datetime
-from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from app.models.paper import PaperStatus
 
 
 class PaperOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-
     id: str
     title: str
-    authors: Optional[str] = None
-    abstract: Optional[str] = None
-    doi: Optional[str] = None
-    arxiv_id: Optional[str] = None
-    url: Optional[str] = None
-    source: Optional[str] = None
-    local_path: Optional[str] = None
+    authors: str | None = None
+    abstract: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    url: str | None = None
+    source: str | None = None
+    local_path: str | None = None
     status: str
-    relevance_score: Optional[float] = None
-    analysis_summary: Optional[str] = None
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
+    relevance_score: float | None = None
+    analysis_summary: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class PaperListResponse(BaseModel):
@@ -61,17 +59,17 @@ class PaperTranslationOut(BaseModel):
     source_lang: str = "auto"
     target_lang: str = "zh"
     mode: str = "free"
-    content: Optional[str] = None
-    char_count: Optional[int] = None
-    error_message: Optional[str] = None
-    updated_at: Optional[datetime] = None
+    content: str | None = None
+    char_count: int | None = None
+    error_message: str | None = None
+    updated_at: datetime | None = None
     # 段落映射（仅 status=done 且已生成时有值）；老译文/未生成为 None
-    segments: Optional[List[TranslationSegment]] = None
+    segments: list[TranslationSegment] | None = None
 
 
 class PaperStatusPatchBody(BaseModel):
     status: PaperStatus
-    reason: Optional[str] = None
+    reason: str | None = None
 
 
 class DeletePaperResponse(BaseModel):

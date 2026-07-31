@@ -7,7 +7,10 @@ from app.providers.base import BaseEmbedProvider, BaseLLMProvider, BaseRerankPro
 from app.providers.cohere_rerank import CohereRerankProvider
 from app.providers.http_rerank import HttpJsonRerankProvider
 from app.providers.ollama_rerank import OllamaRerankProvider, normalize_ollama_host
-from app.providers.openai_compat import OpenAICompatEmbedProvider, OpenAICompatLLMProvider
+from app.providers.openai_compat import (
+    OpenAICompatEmbedProvider,
+    OpenAICompatLLMProvider,
+)
 
 
 class NoOpRerankProvider(BaseRerankProvider):
@@ -99,7 +102,11 @@ def _siliconflow_rerank_base(s) -> str:
 
 def _ollama_rerank_host(s) -> str:
     u = (s.RERANK_BASE_URL or "").strip()
-    return normalize_ollama_host(u) if u else normalize_ollama_host("http://localhost:11434")
+    return (
+        normalize_ollama_host(u)
+        if u
+        else normalize_ollama_host("http://localhost:11434")
+    )
 
 
 @lru_cache
@@ -116,7 +123,9 @@ def get_rerank_provider() -> BaseRerankProvider:
     if p == "cohere":
         if not key:
             raise ValueError("RERANK_PROVIDER=cohere 时必须设置 RERANK_API_KEY")
-        return CohereRerankProvider(api_key=key, model=model or "rerank-multilingual-v3.0")
+        return CohereRerankProvider(
+            api_key=key, model=model or "rerank-multilingual-v3.0"
+        )
     if p == "jina":
         if not key:
             raise ValueError("RERANK_PROVIDER=jina 时必须设置 RERANK_API_KEY")

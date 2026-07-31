@@ -1,4 +1,5 @@
 """Quick probe for Bing/Baidu free translate endpoints."""
+
 from __future__ import annotations
 
 import hashlib
@@ -10,10 +11,14 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
 
 def test_bing() -> None:
-    with httpx.Client(timeout=20, headers={"User-Agent": UA}, follow_redirects=True) as c:
+    with httpx.Client(
+        timeout=20, headers={"User-Agent": UA}, follow_redirects=True
+    ) as c:
         for host in ("https://cn.bing.com", "https://www.bing.com"):
             r = c.get(f"{host}/translator")
-            m = re.search(r'IG:"([^"]+)"', r.text) or re.search(r'"IG":"([^"]+)"', r.text)
+            m = re.search(r'IG:"([^"]+)"', r.text) or re.search(
+                r'"IG":"([^"]+)"', r.text
+            )
             ig = m.group(1) if m else None
             print("bing host", host, "ig", ig, "cookies", list(c.cookies.keys()))
             if not ig:
@@ -43,7 +48,9 @@ def test_bing_met() -> None:
 
 
 def test_baidu() -> None:
-    with httpx.Client(timeout=20, headers={"User-Agent": UA}, follow_redirects=True) as c:
+    with httpx.Client(
+        timeout=20, headers={"User-Agent": UA}, follow_redirects=True
+    ) as c:
         r = c.get("https://fanyi.baidu.com/")
         token_m = (
             re.search(r"token:\s*'([^']+)'", r.text)
@@ -94,7 +101,9 @@ def test_baidu() -> None:
 
 
 def test_baidu_transapi() -> None:
-    with httpx.Client(timeout=30, headers={"User-Agent": UA}, follow_redirects=True) as c:
+    with httpx.Client(
+        timeout=30, headers={"User-Agent": UA}, follow_redirects=True
+    ) as c:
         c.get("https://www.baidu.com/")
         c.get("https://fanyi.baidu.com/")
         for ck in (

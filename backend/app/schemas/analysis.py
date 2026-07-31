@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 class AnalysisCreateBody(BaseModel):
     kind: str  # consensus | gap
     query: str = Field("", max_length=2000)  # consensus 的问题 / gap 的可选主题
-    topic_id: Optional[str] = None
+    topic_id: str | None = None
 
 
 class AnalysisOut(BaseModel):
@@ -17,7 +17,7 @@ class AnalysisOut(BaseModel):
     kind: str
     query: str
     status: str
-    result: Optional[Any] = None
-    error_message: Optional[str] = None
+    result: Any | None = None
+    error_message: str | None = None
     created_at: datetime
     updated_at: datetime

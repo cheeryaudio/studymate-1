@@ -2,42 +2,20 @@
 # 论文与主题为多对多；agent 自动归类时 is_auto=true 等待用户审核。
 from __future__ import annotations
 
-import re
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, delete as sa_delete
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models.paper import Paper, PaperStatus
+from app.models.paper import Paper
 from app.models.topic import PaperTopic, Topic
+from app.services.topics import color_or_default, slugify
 
 router = APIRouter()
-
-_SLUG_RE = re.compile(r"[^a-z0-9]+")
-
-
-def _slugify(name: str) -> str:
-    base = _SLUG_RE.sub("-", (name or "").strip().lower()).strip("-")
-    base = base[:60]
-    if base:
-        return base
-    # 全中文/全 unicode 时 ascii slug 会空；用 uuid 前 8 位保证唯一
-    import uuid as _uuid
-
-    return f"topic-{_uuid.uuid4().hex[:8]}"
-
-
-def _color_or_default(c: str | None) -> str:
-    if not c:
-        return "999999"
-    s = c.strip().lstrip("#").lower()
-    if not re.fullmatch(r"[0-9a-f]{3,8}", s):
-        return "999999"
-    return s
 
 
 class TopicOut(BaseModel):
@@ -48,8 +26,8 @@ class TopicOut(BaseModel):
     color: str = "999999"
     is_auto: bool = False
     paper_count: int = 0
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 class TopicListResponse(BaseModel):
@@ -65,10 +43,10 @@ class TopicCreateBody(BaseModel):
 
 
 class TopicUpdateBody(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_auto: Optional[bool] = None
+    name: str | None = None
+    description: str | None = None
+    color: str | None = None
+    is_auto: bool | None = None
 
 
 class TopicAssignBody(BaseModel):
@@ -79,6 +57,7 @@ class TopicAssignBody(BaseModel):
 
 class TopicMergeBody(BaseModel):
     """把 source_id 合并到 target_id：迁移所有 paper_topics 关联，然后删除 source。"""
+
     source_id: str
     target_id: str
 
@@ -106,7 +85,7 @@ async def _to_out(session: AsyncSession, t: Topic) -> TopicOut:
 
 @router.get("", response_model=TopicListResponse)
 async def list_topics(
-    is_auto: Optional[bool] = Query(None),
+    is_auto: bool | None = Query(None),
     session: AsyncSession = Depends(get_db),
 ) -> TopicListResponse:
     stmt = select(Topic).order_by(Topic.is_auto.asc(), Topic.name.asc())
@@ -127,7 +106,7 @@ async def create_topic(
         raise HTTPException(status_code=400, detail="name 不能为空")
     if len(name) > 80:
         raise HTTPException(status_code=400, detail="name 不能超过 80 字符")
-    slug = _slugify(name)
+    slug = slugify(name)
     rs = await session.execute(
         select(Topic).where((Topic.name == name) | (Topic.slug == slug))
     )
@@ -138,7 +117,7 @@ async def create_topic(
         name=name,
         slug=slug,
         description=body.description or "",
-        color=_color_or_default(body.color),
+        color=color_or_default(body.color),
         is_auto=bool(body.is_auto),
     )
     session.add(t)
@@ -172,7 +151,7 @@ async def update_topic(
         if not n:
             raise HTTPException(status_code=400, detail="name 不能为空")
         if n != t.name:
-            new_slug = _slugify(n)
+            new_slug = slugify(n)
             dup = await session.execute(
                 select(Topic).where(
                     (Topic.id != t.id) & ((Topic.name == n) | (Topic.slug == new_slug))
@@ -185,7 +164,7 @@ async def update_topic(
     if body.description is not None:
         t.description = body.description
     if body.color is not None:
-        t.color = _color_or_default(body.color)
+        t.color = color_or_default(body.color)
     if body.is_auto is not None:
         t.is_auto = bool(body.is_auto)
     await session.commit()
@@ -204,7 +183,7 @@ async def delete_topic(
     # paper_topics 行通过 ondelete=CASCADE 自动清理
     await session.delete(t)
     await session.commit()
-    return None
+    return
 
 
 @router.post("/{topic_id}/assign", response_model=TopicOut)

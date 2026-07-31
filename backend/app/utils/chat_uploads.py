@@ -49,9 +49,7 @@ def save_chat_image(conversation_id: str, data_url: str) -> str:
     except binascii.Error as e:
         raise ValueError(f"base64 解码失败：{e}") from e
     if len(raw) > _MAX_BYTES:
-        raise ValueError(
-            f"图片大小 {len(raw)} 字节超过 {_MAX_BYTES} 字节上限（5MB）"
-        )
+        raise ValueError(f"图片大小 {len(raw)} 字节超过 {_MAX_BYTES} 字节上限（5MB）")
 
     target_dir = chat_upload_dir(conversation_id)
     filename = f"{uuid.uuid4().hex}.{fmt}"

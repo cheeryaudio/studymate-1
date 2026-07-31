@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -109,12 +109,14 @@ def _parse_quiz(data) -> list[dict]:
         except (TypeError, ValueError):
             continue
         if q and len(opts) >= 2 and 0 <= ans < len(opts):
-            out.append({
-                "question": q,
-                "options": opts,
-                "answer": ans,
-                "explanation": str(it.get("explanation") or "").strip(),
-            })
+            out.append(
+                {
+                    "question": q,
+                    "options": opts,
+                    "answer": ans,
+                    "explanation": str(it.get("explanation") or "").strip(),
+                }
+            )
     if not out:
         raise ProviderError("测验为空")
     return out
@@ -147,36 +149,43 @@ async def perform_artifact(paper_id: str, kind_value: str) -> None:
 
         row.status = ArtifactStatus.running
         row.error_message = None
-        row.updated_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(UTC)
         await session.commit()
 
         try:
             llm = get_llm_provider()
             user = f"论文标题：{(paper.title or '').strip()}\n\n正文（节选）：\n{body[:_BODY_CHARS]}"
             raw = await llm.chat(
-                [{"role": "system", "content": _PROMPTS[kind]}, {"role": "user", "content": user}],
+                [
+                    {"role": "system", "content": _PROMPTS[kind]},
+                    {"role": "user", "content": user},
+                ],
                 temperature=0.4,
             )
             content = _PARSERS[kind](_extract_json(raw))
             row.content = content
             row.status = ArtifactStatus.done
             row.error_message = None
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             await session.commit()
             logger.info("[artifact] paper=%s kind=%s 完成", paper_id, kind.value)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             await _fail(session, row, str(e))
 
 
 async def _fail(session: AsyncSession, row: PaperArtifact, msg: str) -> None:
     row.status = ArtifactStatus.failed
     row.error_message = msg
-    row.updated_at = datetime.now(timezone.utc)
+    row.updated_at = datetime.now(UTC)
     await session.commit()
-    logger.warning("[artifact] paper=%s kind=%s 失败：%s", row.paper_id, row.kind.value, msg)
+    logger.warning(
+        "[artifact] paper=%s kind=%s 失败：%s", row.paper_id, row.kind.value, msg
+    )
 
 
-async def _get_or_create(session: AsyncSession, paper_id: str, kind: ArtifactKind) -> PaperArtifact:
+async def _get_or_create(
+    session: AsyncSession, paper_id: str, kind: ArtifactKind
+) -> PaperArtifact:
     row = (
         await session.execute(
             select(PaperArtifact).where(
@@ -211,12 +220,15 @@ def _validate_kind(kind: str) -> str:
 
 
 @router.get("/papers/{paper_id}/{kind}", response_model=ArtifactOut)
-async def get_artifact(paper_id: str, kind: str, session: AsyncSession = Depends(get_db)):
+async def get_artifact(
+    paper_id: str, kind: str, session: AsyncSession = Depends(get_db)
+):
     _validate_kind(kind)
     row = (
         await session.execute(
             select(PaperArtifact).where(
-                PaperArtifact.paper_id == paper_id, PaperArtifact.kind == ArtifactKind(kind)
+                PaperArtifact.paper_id == paper_id,
+                PaperArtifact.kind == ArtifactKind(kind),
             )
         )
     ).scalar_one_or_none()
@@ -227,7 +239,10 @@ async def get_artifact(paper_id: str, kind: str, session: AsyncSession = Depends
 
 @router.post("/papers/{paper_id}/{kind}", response_model=ArtifactOut)
 async def create_artifact(
-    paper_id: str, kind: str, force: bool = False, session: AsyncSession = Depends(get_db)
+    paper_id: str,
+    kind: str,
+    force: bool = False,
+    session: AsyncSession = Depends(get_db),
 ):
     _validate_kind(kind)
     paper = await session.get(Paper, paper_id)
@@ -238,7 +253,7 @@ async def create_artifact(
         return _out(row)
     row.status = ArtifactStatus.running
     row.error_message = None
-    row.updated_at = datetime.now(timezone.utc)
+    row.updated_at = datetime.now(UTC)
     await session.commit()
 
     from app.queue import enqueue_artifact

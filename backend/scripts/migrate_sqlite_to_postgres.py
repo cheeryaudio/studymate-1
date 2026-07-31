@@ -18,6 +18,7 @@
       --source "sqlite:////app/storage/db/studymate.db" \
       --target "postgresql+psycopg://user:pw@host:5432/studymate"
 """
+
 from __future__ import annotations
 
 import argparse
@@ -31,9 +32,8 @@ import app.models  # noqa: F401 — 注册全部 ORM 元数据
 
 
 def _sync(url: str) -> str:
-    return (
-        url.replace("sqlite+aiosqlite", "sqlite")
-        .replace("postgresql+asyncpg", "postgresql+psycopg")
+    return url.replace("sqlite+aiosqlite", "sqlite").replace(
+        "postgresql+asyncpg", "postgresql+psycopg"
     )
 
 
@@ -75,7 +75,9 @@ def dry_run(source_url: str) -> int:
             viol = conn.execute(text("PRAGMA foreign_key_check")).fetchall()
             if viol:
                 problems += len(viol)
-                print(f"  ✗ 发现 {len(viol)} 处外键违例（迁到 Postgres 会因约束失败）：")
+                print(
+                    f"  ✗ 发现 {len(viol)} 处外键违例（迁到 Postgres 会因约束失败）："
+                )
                 for row in viol[:50]:
                     # (table, rowid, parent, fkid)
                     print(f"    - 表 {row[0]} rowid={row[1]} 指向缺失的 {row[2]}")
@@ -87,7 +89,9 @@ def dry_run(source_url: str) -> int:
             print("  (源库非 SQLite，跳过 PRAGMA 检查)")
 
     src.dispose()
-    print(f"\n[dry-run] 结论：{'存在问题，需先修复' if problems else '通过，可执行 --apply'}（problems={problems}）")
+    print(
+        f"\n[dry-run] 结论：{'存在问题，需先修复' if problems else '通过，可执行 --apply'}（problems={problems}）"
+    )
     return 1 if problems else 0
 
 
@@ -106,6 +110,7 @@ def clean_orphans(source_url: str, do_apply: bool = False) -> int:
 
     def _collect(conn):
         from collections import defaultdict
+
         rows = conn.execute(text("PRAGMA foreign_key_check")).fetchall()
         # 同一行可能违反多个外键 → 用 set 去重 rowid，按「不同的行」统计
         by_table: dict[str, set] = defaultdict(set)
@@ -117,6 +122,7 @@ def clean_orphans(source_url: str, do_apply: bool = False) -> int:
         """按 rowid 循环删孤儿，直到无违例。返回 (每表删除数, 总数, 剩余违例数)。
         循环是必要的：删一阶孤儿可能让其子行变成新孤儿（二阶级联）。"""
         from collections import Counter
+
         per_table: Counter = Counter()
         for _ in range(8):
             _, bt = _collect(conn)
@@ -129,7 +135,9 @@ def clean_orphans(source_url: str, do_apply: bool = False) -> int:
         leftover, _ = _collect(conn)
         return per_table, sum(per_table.values()), len(leftover)
 
-    print(f"[clean-orphans] source = {source_url}  mode = {'APPLY' if do_apply else 'dry-run'}")
+    print(
+        f"[clean-orphans] source = {source_url}  mode = {'APPLY' if do_apply else 'dry-run'}"
+    )
     with eng.connect() as conn:
         rows, _ = _collect(conn)
         if not rows:
@@ -146,8 +154,10 @@ def clean_orphans(source_url: str, do_apply: bool = False) -> int:
             print(f"  ✅ 已删除 {total} 行。复查剩余违例：{leftover}")
         else:
             conn.rollback()
-            print(f"\n  [dry-run] 已回滚，未改动任何数据（剩余违例复查 = {leftover}）。"
-                  f"\n  加 --apply 才真正删除（建议只对副本，确认后再对线上库执行）。")
+            print(
+                f"\n  [dry-run] 已回滚，未改动任何数据（剩余违例复查 = {leftover}）。"
+                f"\n  加 --apply 才真正删除（建议只对副本，确认后再对线上库执行）。"
+            )
     eng.dispose()
     return 0 if leftover == 0 else 1
 
@@ -187,16 +197,26 @@ def apply(source_url: str, target_url: str) -> int:
             print(f"  {t.name:28s}  {len(rows):>8d}")
     src.dispose()
     dst.dispose()
-    print(f"[apply] 完成，共搬迁 {copied} 行（清理 NUL 字节的行数：{nul_hits}）。请校验后再切 DATABASE_URL。")
+    print(
+        f"[apply] 完成，共搬迁 {copied} 行（清理 NUL 字节的行数：{nul_hits}）。请校验后再切 DATABASE_URL。"
+    )
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="SQLite → Postgres 搬迁（默认 dry-run）")
-    ap.add_argument("--source", required=True, help="源 SQLite URL（dry-run 建议用副本）")
+    ap.add_argument(
+        "--source", required=True, help="源 SQLite URL（dry-run 建议用副本）"
+    )
     ap.add_argument("--target", help="目标 Postgres URL（--apply 时必填）")
-    ap.add_argument("--apply", action="store_true", help="真正写入/删除（默认仅 dry-run）")
-    ap.add_argument("--clean-orphans", action="store_true", help="清理外键孤儿行（配 --apply 才真删）")
+    ap.add_argument(
+        "--apply", action="store_true", help="真正写入/删除（默认仅 dry-run）"
+    )
+    ap.add_argument(
+        "--clean-orphans",
+        action="store_true",
+        help="清理外键孤儿行（配 --apply 才真删）",
+    )
     args = ap.parse_args()
 
     if args.clean_orphans:

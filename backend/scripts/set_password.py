@@ -13,6 +13,7 @@ ADMIN_PASSWORD 对已存在的账号毫无作用 —— 之前没有任何改密
 --from-env 用 .env 里当前的 ADMIN_PASSWORD，便于「改 .env 后同步到库」。
 账号不存在时会追问是否新建。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -54,7 +55,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="设置 StudyMate 登录密码")
     ap.add_argument("username", nargs="?", help="用户名，缺省取 .env 的 ADMIN_USERNAME")
     ap.add_argument("--password", help="新密码（不传则交互输入）")
-    ap.add_argument("--from-env", action="store_true", help="用 .env 里的 ADMIN_PASSWORD")
+    ap.add_argument(
+        "--from-env", action="store_true", help="用 .env 里的 ADMIN_PASSWORD"
+    )
     ap.add_argument("--create", action="store_true", help="账号不存在时新建")
     args = ap.parse_args()
 

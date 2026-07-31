@@ -9,6 +9,7 @@ from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.ownership import OwnedMixin
 from app.models.types import JSONColumn
 
 if TYPE_CHECKING:
@@ -32,7 +33,7 @@ class TaskStatus(str, enum.Enum):
     failed = "failed"
 
 
-class AgentTask(Base):
+class AgentTask(Base, OwnedMixin):
     __tablename__ = "agent_tasks"
 
     id: Mapped[str] = mapped_column(
@@ -47,25 +48,29 @@ class AgentTask(Base):
         default=TaskStatus.pending,
         index=True,
     )
-    input_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONColumn, nullable=True)
-    output_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONColumn, nullable=True)
-    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    input_data: Mapped[dict[str, Any] | None] = mapped_column(JSONColumn, nullable=True)
+    output_data: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONColumn, nullable=True
+    )
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 重试可观测性：累计已发生的重试次数 + 下次重试预计时间（供前端显示"重试中 (n)·约 Ns 后"）
     retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    next_retry_at: Mapped[Optional[datetime]] = mapped_column(
+    next_retry_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    related_paper_id: Mapped[Optional[str]] = mapped_column(
-        String(36), ForeignKey("papers.id", ondelete="SET NULL"), nullable=True,
+    related_paper_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("papers.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,  # orphan 检测的 NOT EXISTS 相关子查询按此列关联
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-    started_at: Mapped[Optional[datetime]] = mapped_column(
+    started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    finished_at: Mapped[Optional[datetime]] = mapped_column(
+    finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 

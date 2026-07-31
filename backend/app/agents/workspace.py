@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +15,7 @@ from app.config import get_settings
 
 @dataclass(frozen=True)
 class WorkspaceFileInfo:
-    path: str           # 相对路径（相对会话 workspace 根）
+    path: str  # 相对路径（相对会话 workspace 根）
     size: int
     is_dir: bool
     modified_at: str
@@ -62,7 +62,7 @@ def list_files(conversation_id: str, rel_path: str = "") -> list[WorkspaceFileIn
                 path=str(target.relative_to(_root_dir(conversation_id))),
                 size=stat.st_size,
                 is_dir=False,
-                modified_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                modified_at=datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat(),
             )
         ]
     out: list[WorkspaceFileInfo] = []
@@ -78,13 +78,15 @@ def list_files(conversation_id: str, rel_path: str = "") -> list[WorkspaceFileIn
                 path=str(rel),
                 size=stat.st_size,
                 is_dir=p.is_dir(),
-                modified_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                modified_at=datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat(),
             )
         )
     return out
 
 
-def read_file(conversation_id: str, rel_path: str, max_chars: int = 50_000) -> dict[str, Any]:
+def read_file(
+    conversation_id: str, rel_path: str, max_chars: int = 50_000
+) -> dict[str, Any]:
     target = _safe_join(conversation_id, rel_path)
     if not target.is_file():
         raise FileNotFoundError(f"workspace 文件不存在：{rel_path}")
@@ -155,6 +157,7 @@ def delete_path(conversation_id: str, rel_path: str) -> dict[str, Any]:
         return {"deleted": True, "path": rel_path, "kind": "file"}
     # 目录：递归删
     import shutil
+
     shutil.rmtree(target)
     return {"deleted": True, "path": rel_path, "kind": "dir"}
 

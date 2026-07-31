@@ -14,9 +14,7 @@ from app.database import Base
 
 class Annotation(Base):
     __tablename__ = "annotations"
-    __table_args__ = (
-        Index("ix_annotations_paper_page", "paper_id", "page"),
-    )
+    __table_args__ = (Index("ix_annotations_paper_page", "paper_id", "page"),)
 
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=lambda: str(uuid.uuid4())

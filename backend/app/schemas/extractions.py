@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 
 from pydantic import BaseModel, Field
 
 
 class ColumnSpec(BaseModel):
     # key 可省略（创建时按 name 自动生成）；增列时由后端补齐
-    key: Optional[str] = None
+    key: str | None = None
     name: str = Field(..., min_length=1, max_length=120)
     prompt: str = Field(..., min_length=1, max_length=2000)
 
@@ -32,11 +31,11 @@ class EvidenceOut(BaseModel):
 class CellOut(BaseModel):
     paper_id: str
     column_key: str
-    value: Optional[str] = None
-    evidence: Optional[list[EvidenceOut]] = None
+    value: str | None = None
+    evidence: list[EvidenceOut] | None = None
     status: str
-    error_message: Optional[str] = None
-    updated_at: Optional[datetime] = None
+    error_message: str | None = None
+    updated_at: datetime | None = None
 
 
 class ExtractionTableListItem(BaseModel):
@@ -45,7 +44,7 @@ class ExtractionTableListItem(BaseModel):
     paper_count: int
     column_count: int
     status: str
-    error_message: Optional[str] = None
+    error_message: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -56,7 +55,7 @@ class ExtractionTableOut(BaseModel):
     paper_ids: list[str]
     columns: list[ColumnSpec]
     status: str
-    error_message: Optional[str] = None
+    error_message: str | None = None
     created_at: datetime
     updated_at: datetime
     # 进度

@@ -103,7 +103,9 @@ async def resolve_tool(
         return ToolRouteDecision(keyword_tool, "keyword", "关键词路由")
 
     if not llm_is_ready(get_settings()):
-        return ToolRouteDecision(keyword_tool, "keyword_fallback", "LLM 未配置，使用关键词路由")
+        return ToolRouteDecision(
+            keyword_tool, "keyword_fallback", "LLM 未配置，使用关键词路由"
+        )
 
     stats = library_stats or {}
     user_block = (
@@ -151,7 +153,4 @@ async def resolve_tool(
 
 def list_router_tools_for_debug() -> list[dict[str, str]]:
     reg = create_default_tool_registry()
-    return [
-        {"name": t.name, "description": t.description}
-        for t in reg.list_tools()
-    ]
+    return [{"name": t.name, "description": t.description} for t in reg.list_tools()]

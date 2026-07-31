@@ -17,7 +17,6 @@ from app.agents.base import BaseAgent
 from app.models.paper import Paper
 from app.providers import get_llm_provider
 
-
 # 用户没记录研究方向时的"放行"分。orchestrator/tasks 用 0.6 阈值；0.7 保证通过。
 _DEFAULT_PASS_SCORE = 0.7
 
@@ -101,7 +100,9 @@ class AnalyzeAgent(BaseAgent):
             # rejected）。显式兜底到默认通过分。
             raw_score = analysis.get("relevance_score", _DEFAULT_PASS_SCORE)
             try:
-                score = float(raw_score) if raw_score is not None else _DEFAULT_PASS_SCORE
+                score = (
+                    float(raw_score) if raw_score is not None else _DEFAULT_PASS_SCORE
+                )
             except (TypeError, ValueError):
                 score = _DEFAULT_PASS_SCORE
         else:

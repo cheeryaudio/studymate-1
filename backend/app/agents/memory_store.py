@@ -7,12 +7,12 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.http import models as qm
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -51,7 +51,9 @@ async def _ensure_memory_collection(vector_size: int) -> None:
     if name not in {c.name for c in cols.collections}:
         await _client().create_collection(
             collection_name=name,
-            vectors_config=qm.VectorParams(size=vector_size, distance=qm.Distance.COSINE),
+            vectors_config=qm.VectorParams(
+                size=vector_size, distance=qm.Distance.COSINE
+            ),
         )
         logger.info("已创建 Qdrant memory collection: %s (dim=%s)", name, vector_size)
     _memory_collections_ready.add(name)
@@ -71,7 +73,9 @@ async def _embed_or_none(text: str) -> list[float] | None:
     return list(vecs[0])
 
 
-async def _upsert_vector(memory_id: str, content: str, payload: dict[str, Any]) -> str | None:
+async def _upsert_vector(
+    memory_id: str, content: str, payload: dict[str, Any]
+) -> str | None:
     vec = await _embed_or_none(content)
     if vec is None:
         return None
@@ -133,6 +137,7 @@ async def _semantic_search(
 
 
 # ---------- Public API: save / search / list / delete / pin / load_pinned ----------
+
 
 async def save_memory(
     session: AsyncSession,
@@ -210,7 +215,11 @@ async def search_memories(
             kind = None
 
     settings = get_settings()
-    min_s = float(min_score) if min_score is not None else float(settings.AGENT_MEMORY_INJECT_MIN_SCORE)
+    min_s = (
+        float(min_score)
+        if min_score is not None
+        else float(settings.AGENT_MEMORY_INJECT_MIN_SCORE)
+    )
     top_k = max(1, int(limit))
 
     hits = await _semantic_search(query, top_k=top_k, kind=kind, min_score=min_s)
@@ -251,6 +260,7 @@ async def list_memories(
     if kind is not None:
         stmt = stmt.where(AgentMemory.kind == kind)
     if pinned_only:
+        # SQLAlchemy 需要显式比较生成 SQL；写成 `if AgentMemory.pinned` 会退化成真值判断
         stmt = stmt.where(AgentMemory.pinned == True)  # noqa: E712
     stmt = stmt.order_by(AgentMemory.updated_at.desc()).limit(max(1, int(limit)))
     rs = await session.execute(stmt)
@@ -285,12 +295,10 @@ async def load_pinned_memories(
     return await list_memories(session, pinned_only=True, limit=limit)
 
 
-async def mark_memories_used(
-    session: AsyncSession, memory_ids: list[str]
-) -> None:
+async def mark_memories_used(session: AsyncSession, memory_ids: list[str]) -> None:
     if not memory_ids:
         return
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rs = await session.execute(
         select(AgentMemory).where(AgentMemory.id.in_(memory_ids))
     )
@@ -300,6 +308,7 @@ async def mark_memories_used(
 
 
 # ---------- Prompt formatting ----------
+
 
 def format_memory_block(
     pinned: list[AgentMemory],
@@ -311,7 +320,7 @@ def format_memory_block(
         lines = []
         for m in pinned[:10]:
             tag = f"[{m.kind.value}]"
-            tags_str = (", ".join(m.tags) if m.tags else "")
+            tags_str = ", ".join(m.tags) if m.tags else ""
             tail = f"  tags=[{tags_str}]" if tags_str else ""
             lines.append(f"- {tag} {m.content}{tail} (id={m.id})")
         sections.append("【长期记忆 / 已固定】\n" + "\n".join(lines))
@@ -323,9 +332,7 @@ def format_memory_block(
             lines = []
             for m, sc in items[:10]:
                 tag = f"[{m.kind.value}]"
-                lines.append(
-                    f"- {tag} {m.content} (id={m.id}, similarity={sc:.2f})"
-                )
+                lines.append(f"- {tag} {m.content} (id={m.id}, similarity={sc:.2f})")
             sections.append(
                 "【长期记忆 / 与当前话题相关】（仅供参考，准确性取决于历史记忆质量）\n"
                 + "\n".join(lines)
@@ -379,7 +386,10 @@ async def get_research_focus(
         .where(
             (AgentMemory.kind == MemoryKind.goal)
             | (AgentMemory.kind == MemoryKind.fact)
-            | ((AgentMemory.kind == MemoryKind.preference) & (AgentMemory.pinned == True))  # noqa: E712
+            | (
+                (AgentMemory.kind == MemoryKind.preference)
+                & (AgentMemory.pinned == True)  # noqa: E712 (SQLAlchemy 列比较)
+            )
         )
         .order_by(AgentMemory.pinned.desc(), AgentMemory.updated_at.desc())
         .limit(max(1, int(limit)))

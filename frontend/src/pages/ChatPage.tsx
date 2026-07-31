@@ -5,6 +5,8 @@ import { Volume2, Loader2, Mic, MicOff } from 'lucide-react';
 
 import { ChatConversationHeader } from '../components/ChatConversationHeader';
 import { ModelSwitcher } from '../components/ModelSwitcher';
+import { ResearchTaskBar } from '../components/ResearchTaskBar';
+import { ResumeResearchTasks } from '../components/ResumeResearchTasks';
 import { StreamOutput } from '../components/StreamOutput';
 import { StudyMateLogo } from '../components/StudyMateLogo';
 import { voiceApi } from '../api/client';
@@ -963,7 +965,10 @@ export function ChatPage() {
       `}</style>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {currentConversationId && currentConv ? (
-          <ChatConversationHeader title={currentConv.title} createdAtIso={currentConv.created_at} />
+          <>
+            <ChatConversationHeader title={currentConv.title} createdAtIso={currentConv.created_at} />
+            <ResearchTaskBar conversationId={currentConversationId} refreshKey={messages.length} />
+          </>
         ) : null}
         <div
           style={{
@@ -984,6 +989,7 @@ export function ChatPage() {
             <p style={{ color: C.muted, marginBottom: 24 }}>
               告诉我你想完成什么。
             </p>
+            <ResumeResearchTasks />
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: '1fr' }}>
               {shortcuts.map((s) => (
                 <button

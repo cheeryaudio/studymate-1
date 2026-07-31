@@ -54,7 +54,9 @@ async def _seed_neighbourhood(
         cites = []
 
     # 老版本直接 referenced_works[:25] —— 那是 API 的任意顺序，不是重要性顺序。
-    refs = sorted(refs, key=lambda w: int(w.get("cited_by_count") or 0), reverse=True)[:ref_limit]
+    refs = sorted(refs, key=lambda w: int(w.get("cited_by_count") or 0), reverse=True)[
+        :ref_limit
+    ]
     return refs, cites, rels
 
 
@@ -82,14 +84,20 @@ async def build_citation_graph(
         primary_id = short_id(primary.get("id"))
 
         extra_seed_ids = [x for x in dict.fromkeys(extra_seed_ids) if x != primary_id]
-        extra_works = await fetch_by_ids(client, extra_seed_ids) if extra_seed_ids else []
+        extra_works = (
+            await fetch_by_ids(client, extra_seed_ids) if extra_seed_ids else []
+        )
         seed_works = [primary] + extra_works
         seed_ids = [short_id(w.get("id")) for w in seed_works]
 
         hoods = await asyncio.gather(
             *(
                 _seed_neighbourhood(
-                    client, w, ref_limit=ref_limit, cite_limit=cite_limit, rel_limit=rel_limit
+                    client,
+                    w,
+                    ref_limit=ref_limit,
+                    cite_limit=cite_limit,
+                    rel_limit=rel_limit,
                 )
                 for w in seed_works
             )
@@ -125,21 +133,28 @@ async def build_citation_graph(
             nid = put(w, "reference")
             if nid and nid != sid:
                 direct[(sid, nid, "reference")] = {
-                    "source": sid, "target": nid, "type": "reference", "weight": 1.0
+                    "source": sid,
+                    "target": nid,
+                    "type": "reference",
+                    "weight": 1.0,
                 }
         for w in cites:
             nid = put(w, "citation")
             if nid and nid != sid:
                 direct[(nid, sid, "citation")] = {
-                    "source": nid, "target": sid, "type": "citation", "weight": 1.0
+                    "source": nid,
+                    "target": sid,
+                    "type": "citation",
+                    "weight": 1.0,
                 }
         for w in rels:
             nid = put(w, "related")
             if nid and nid != sid:
                 key = tuple(sorted((sid, nid))) + ("related",)
-                direct.setdefault(key, {
-                    "source": sid, "target": nid, "type": "related", "weight": 0.4
-                })
+                direct.setdefault(
+                    key,
+                    {"source": sid, "target": nid, "type": "related", "weight": 0.4},
+                )
 
     # ---- 节点间相似度边（本模块存在的意义）----
     ref_map = {

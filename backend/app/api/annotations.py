@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -23,14 +22,14 @@ _VALID_COLORS = {"yellow", "green", "blue", "red", "purple", "gray"}
 class AnnotationOut(BaseModel):
     id: str
     paper_id: str
-    workspace_id: Optional[str] = None
+    workspace_id: str | None = None
     page: int
     selection_text: str
     occurrence_index: int = 0
     color: str = "yellow"
     note: str = ""
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 class AnnotationListResponse(BaseModel):
@@ -40,7 +39,7 @@ class AnnotationListResponse(BaseModel):
 
 class AnnotationCreateBody(BaseModel):
     paper_id: str
-    workspace_id: Optional[str] = None
+    workspace_id: str | None = None
     page: int = Field(ge=1)
     selection_text: str
     occurrence_index: int = 0
@@ -49,8 +48,8 @@ class AnnotationCreateBody(BaseModel):
 
 
 class AnnotationUpdateBody(BaseModel):
-    color: Optional[str] = None
-    note: Optional[str] = None
+    color: str | None = None
+    note: str | None = None
 
 
 def _to_out(a: Annotation) -> AnnotationOut:
@@ -71,7 +70,7 @@ def _to_out(a: Annotation) -> AnnotationOut:
 @router.get("", response_model=AnnotationListResponse)
 async def list_annotations(
     paper_id: str = Query(..., description="按论文 id 过滤"),
-    workspace_id: Optional[str] = Query(
+    workspace_id: str | None = Query(
         None,
         description="可选：仅列该工作区下的标注；省略则列全部（含未绑定工作区的）",
     ),
@@ -156,4 +155,4 @@ async def delete_annotation(
         raise HTTPException(status_code=404, detail="标注不存在")
     await session.delete(a)
     await session.commit()
-    return None
+    return

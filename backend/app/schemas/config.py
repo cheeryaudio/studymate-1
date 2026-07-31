@@ -1,54 +1,31 @@
 # 配置与供应商测试 API 的 Pydantic 模型。
 
 
-
-from typing import Dict, Literal, Optional
-
-
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-
-
 
 
 class ProviderInfo(BaseModel):
 
     model_config = ConfigDict(protected_namespaces=())
-
-
-
     provider: str
-
     model: str
-
-    base_url: Optional[str] = None
-
+    base_url: str | None = None
     key_configured: bool = False
-
-    api_key_preview: Optional[str] = None
-
-    effective_api_base: Optional[str] = Field(
+    api_key_preview: str | None = None
+    effective_api_base: str | None = Field(
         default=None,
         description="后端实际用于请求的 Base URL（含供应商默认值，便于排查走错域名）",
     )
-
     connection_mode: Literal["official_api", "custom_gateway"] = "official_api"
-
-
-
 
 
 class ProvidersResponse(BaseModel):
 
     llm: ProviderInfo
-
     embed: ProviderInfo
-
     rerank: ProviderInfo
-
-
-
 
 
 class ConfigTestBody(BaseModel):
@@ -56,85 +33,49 @@ class ConfigTestBody(BaseModel):
     provider_type: Literal["llm", "embed", "rerank"]
 
 
-
-
-
 class ConfigTestResponse(BaseModel):
 
     success: bool
-
     latency_ms: int
-
-    error: Optional[str] = None
-
-
-
+    error: str | None = None
 
 
 class ProviderUpdateBody(BaseModel):
 
     provider_type: Literal["llm", "embed", "rerank"]
-
     provider: str = ""
-
     api_key: str = ""
-
     model: str = ""
-
     base_url: str = ""
-
     connection_mode: Literal["official_api", "custom_gateway"] = "official_api"
-
-
-
 
 
 class ProviderUpdateResponse(BaseModel):
 
     success: bool = True
-
     message: str = "配置已更新，重新加载供应商成功"
-
-
-
 
 
 class SystemStatsPaperBlock(BaseModel):
 
     total: int
-
-    by_status: Dict[str, int]
-
-
-
+    by_status: dict[str, int]
 
 
 class SystemStatsTasksBlock(BaseModel):
 
     total: int
-
     pending: int
-
     running: int
-
     success: int
-
     failed: int
-
-
-
 
 
 class SystemStatsVectorBlock(BaseModel):
 
     available: bool
-
     collection: str
-
     points_count: int
-
-
-
 
 
 class SystemStatsConversationsBlock(BaseModel):
@@ -142,17 +83,11 @@ class SystemStatsConversationsBlock(BaseModel):
     total: int
 
 
-
-
-
 class SystemStatsResponse(BaseModel):
 
     papers: SystemStatsPaperBlock
-
     tasks: SystemStatsTasksBlock
-
     vector_store: SystemStatsVectorBlock
-
     conversations: SystemStatsConversationsBlock
 
 
@@ -189,12 +124,12 @@ class AgentSettingsOut(BaseModel):
 
 
 class AgentSettingsUpdateBody(BaseModel):
-    max_steps: Optional[int] = None
-    max_steps_deep: Optional[int] = None
-    use_skills: Optional[bool] = None
-    skill_playbook: Optional[bool] = None
-    search_relevance_gate: Optional[bool] = None
-    search_relevance_threshold: Optional[float] = None
+    max_steps: int | None = None
+    max_steps_deep: int | None = None
+    use_skills: bool | None = None
+    skill_playbook: bool | None = None
+    search_relevance_gate: bool | None = None
+    search_relevance_threshold: float | None = None
 
 
 # ----- 长期记忆注入 -----
@@ -204,8 +139,8 @@ class MemorySettingsOut(BaseModel):
 
 
 class MemorySettingsUpdateBody(BaseModel):
-    inject_top_k: Optional[int] = None
-    inject_min_score: Optional[float] = None
+    inject_top_k: int | None = None
+    inject_min_score: float | None = None
 
 
 # ----- 外搜配置 -----
@@ -213,33 +148,33 @@ class WebSearchSettingsOut(BaseModel):
     provider: Literal["auto", "searxng", "ddg"] = "auto"
     searxng_url: str = ""
     semantic_scholar_api_key_configured: bool = False
-    semantic_scholar_api_key_preview: Optional[str] = None
+    semantic_scholar_api_key_preview: str | None = None
 
 
 class WebSearchSettingsUpdateBody(BaseModel):
-    provider: Optional[Literal["auto", "searxng", "ddg"]] = None
-    searxng_url: Optional[str] = None
-    semantic_scholar_api_key: Optional[str] = None
+    provider: Literal["auto", "searxng", "ddg"] | None = None
+    searxng_url: str | None = None
+    semantic_scholar_api_key: str | None = None
 
 
 class LiteratureSearchSettingsOut(BaseModel):
     google_scholar_enabled: bool = False
     serpapi_key_configured: bool = False
-    serpapi_key_preview: Optional[str] = None
+    serpapi_key_preview: str | None = None
 
 
 class LiteratureSearchSettingsUpdateBody(BaseModel):
-    google_scholar_enabled: Optional[bool] = None
-    serpapi_key: Optional[str] = None
+    google_scholar_enabled: bool | None = None
+    serpapi_key: str | None = None
 
 
 class TranslationSettingsOut(BaseModel):
     provider: Literal["google", "bing", "baidu", "libretranslate"] = "bing"
     libretranslate_base_url: str = "https://libretranslate.com"
     libretranslate_api_key_configured: bool = False
-    libretranslate_api_key_preview: Optional[str] = None
+    libretranslate_api_key_preview: str | None = None
     baidu_app_id_configured: bool = False
-    baidu_app_id_preview: Optional[str] = None
+    baidu_app_id_preview: str | None = None
     baidu_secret_configured: bool = False
 
 
@@ -252,39 +187,37 @@ class TranslationSettingsUpdateBody(BaseModel):
 
 
 class TranslationTestBody(BaseModel):
-    provider: Optional[Literal["google", "bing", "baidu", "libretranslate"]] = None
+    provider: Literal["google", "bing", "baidu", "libretranslate"] | None = None
     text: str = "Hello world"
 
 
 class TranslationTestResponse(BaseModel):
     success: bool
-    translated_text: Optional[str] = None
-    error: Optional[str] = None
+    translated_text: str | None = None
+    error: str | None = None
 
 
 # ----- 已保存的 LLM 模型预设 -----
 class LLMPresetOut(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
-
     id: str
     name: str
     provider: str
     model: str
-    base_url: Optional[str] = None
+    base_url: str | None = None
     connection_mode: Literal["official_api", "custom_gateway"] = "official_api"
     key_configured: bool = False
-    api_key_preview: Optional[str] = None
+    api_key_preview: str | None = None
     is_active: bool = False
 
 
 class LLMPresetListResponse(BaseModel):
     items: list[LLMPresetOut]
-    active_id: Optional[str] = None
+    active_id: str | None = None
 
 
 class LLMPresetCreateBody(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
-
     name: str
     provider: str
     model: str
@@ -298,12 +231,12 @@ class LLMPresetUpdateBody(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     # 全部可选；api_key 留空表示「不改动」（保留已存的密钥）。
-    name: Optional[str] = None
-    provider: Optional[str] = None
-    model: Optional[str] = None
-    base_url: Optional[str] = None
-    api_key: Optional[str] = None
-    connection_mode: Optional[Literal["official_api", "custom_gateway"]] = None
+    name: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    connection_mode: Literal["official_api", "custom_gateway"] | None = None
 
 
 class ReadinessCheckItem(BaseModel):
@@ -311,11 +244,10 @@ class ReadinessCheckItem(BaseModel):
     label: str
     ok: bool
     required: bool = True
-    detail: Optional[str] = None
-    latency_ms: Optional[int] = None
+    detail: str | None = None
+    latency_ms: int | None = None
 
 
 class ReadinessResponse(BaseModel):
     ready: bool
     checks: list[ReadinessCheckItem]
-

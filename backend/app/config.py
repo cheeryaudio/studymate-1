@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -52,9 +52,9 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://redis:6379/0"
 
     # 应用级登录（Phase 1：单用户正式登录，JWT）。nginx Basic Auth 边界保留作外层。
-    AUTH_SECRET: str = ""               # JWT 签名密钥，必填（来自 .env）；为空则鉴权关闭
-    AUTH_TOKEN_TTL_HOURS: int = 168     # token 有效期，默认 7 天
-    ADMIN_USERNAME: str = ""            # 首次启动播种 owner 账号（空则不播种）
+    AUTH_SECRET: str = ""  # JWT 签名密钥，必填（来自 .env）；为空则鉴权关闭
+    AUTH_TOKEN_TTL_HOURS: int = 168  # token 有效期，默认 7 天
+    ADMIN_USERNAME: str = ""  # 首次启动播种 owner 账号（空则不播种）
     ADMIN_PASSWORD: str = ""
 
     DATABASE_URL: str = Field(
@@ -72,8 +72,8 @@ class Settings(BaseSettings):
         default="official_api",
         description="official_api=走各厂商文档中的官方兼容根；custom_gateway=仅使用你填的 Base URL（Token 套餐/聚合网关等）",
     )
-    LLM_BASE_URL: Optional[str] = None
-    LLM_API_KEY: Optional[str] = None
+    LLM_BASE_URL: str | None = None
+    LLM_API_KEY: str | None = None
     LLM_MODEL: str = "gpt-4o-mini"
 
     EMBED_PROVIDER: str = "openai"
@@ -81,8 +81,8 @@ class Settings(BaseSettings):
         default="official_api",
         description="同 LLM_CONNECTION_MODE",
     )
-    EMBED_BASE_URL: Optional[str] = None
-    EMBED_API_KEY: Optional[str] = None
+    EMBED_BASE_URL: str | None = None
+    EMBED_API_KEY: str | None = None
     EMBED_MODEL: str = "text-embedding-3-small"
     # 全进程并发 embedding 请求上限。批量向量化（多篇论文同时排队）会从
     # 多个后台任务同时打 embedding API，过高会被限流/拒绝。在 embedding
@@ -91,9 +91,9 @@ class Settings(BaseSettings):
     EMBED_MAX_CONCURRENCY: int = 3
 
     RERANK_PROVIDER: str = "none"
-    RERANK_API_KEY: Optional[str] = None
+    RERANK_API_KEY: str | None = None
     RERANK_MODEL: str = "rerank-multilingual-v3.0"
-    RERANK_BASE_URL: Optional[str] = None
+    RERANK_BASE_URL: str | None = None
 
     # 多模态（图像生成 / 分析）：未配置时多媒体区会提示用户在设置中配置。
     # 兼容 OpenAI 形态接口（gpt-image-1 / DALL-E / 兼容网关均可）。
@@ -101,8 +101,8 @@ class Settings(BaseSettings):
         default="none",
         description="多模态供应商：none=未配置；openai_compat=OpenAI 兼容图像接口",
     )
-    MULTIMODAL_BASE_URL: Optional[str] = None
-    MULTIMODAL_API_KEY: Optional[str] = None
+    MULTIMODAL_BASE_URL: str | None = None
+    MULTIMODAL_API_KEY: str | None = None
     MULTIMODAL_IMAGE_MODEL: str = Field(
         default="gpt-image-1",
         description="图像生成模型 ID（OpenAI 兼容）",
@@ -118,8 +118,8 @@ class Settings(BaseSettings):
         default="none",
         description="TTS 供应商：none=未配置；openai=OpenAI；openai_compat=OpenAI 兼容自有网关",
     )
-    TTS_BASE_URL: Optional[str] = None
-    TTS_API_KEY: Optional[str] = None
+    TTS_BASE_URL: str | None = None
+    TTS_API_KEY: str | None = None
     TTS_MODEL: str = Field(
         default="tts-1",
         description="TTS 模型 ID（OpenAI 兼容）",
@@ -186,9 +186,9 @@ class Settings(BaseSettings):
         default="https://libretranslate.com",
         description="LibreTranslate 兼容免费翻译接口根地址；可改为自建服务",
     )
-    FREE_TRANSLATE_API_KEY: Optional[str] = None
-    BAIDU_FANYI_APP_ID: Optional[str] = None
-    BAIDU_FANYI_SECRET_KEY: Optional[str] = None
+    FREE_TRANSLATE_API_KEY: str | None = None
+    BAIDU_FANYI_APP_ID: str | None = None
+    BAIDU_FANYI_SECRET_KEY: str | None = None
 
     QDRANT_URL: str = "http://localhost:6333"
     QDRANT_COLLECTION: str = "studymate_chunks"
@@ -221,6 +221,21 @@ class Settings(BaseSettings):
     CHAT_AGENT_MAX_STEPS_DEEP: int = Field(
         default=30,
         description="agent 模式（深度任务）的工具调用上限。用于多步研究/产出/排错等长链",
+    )
+    SCOPE_MODE: Literal["off", "compat", "strict"] = Field(
+        default="compat",
+        description=(
+            "数据归属过滤（多租户）。off=不过滤（改动前行为）；"
+            "compat=自己的+无主的（默认，单人使用与 off 等价）；"
+            "strict=只看自己的（真正开多用户时用，需先让 worker 带上 owner）"
+        ),
+    )
+    CHAT_AGENT_TOOL_DISCLOSURE: Literal["progressive", "full"] = Field(
+        default="progressive",
+        description=(
+            "工具 schema 下发策略。progressive=只发基础工具+已加载组（省 85% schema token，"
+            "并提高工具选择准确率）；full=每步全量下发 83 个工具（旧行为，出问题时回退用）"
+        ),
     )
 
     FETCH_URL_MAX_BYTES: int = Field(
@@ -411,7 +426,7 @@ def display_embed_api_base(s: Settings) -> str | None:
     return None
 
 
-def _has_api_key(val: Optional[str]) -> bool:
+def _has_api_key(val: str | None) -> bool:
     return bool(val and str(val).strip())
 
 
@@ -478,26 +493,63 @@ def provider_key_warnings(s: Settings) -> list[dict]:
     out: list[dict] = []
 
     if not llm_is_ready(s):
-        out.append({"id": "llm", "label": "LLM", "env": "LLM_API_KEY",
-                    "detail": "LLM 未配置，对话无法进行", "required": True})
+        out.append(
+            {
+                "id": "llm",
+                "label": "LLM",
+                "env": "LLM_API_KEY",
+                "detail": "LLM 未配置，对话无法进行",
+                "required": True,
+            }
+        )
     if not embed_is_ready(s):
-        out.append({"id": "embed", "label": "Embedding", "env": "EMBED_API_KEY",
-                    "detail": "Embedding 未配置，RAG 检索 / 向量化无法使用", "required": True})
+        out.append(
+            {
+                "id": "embed",
+                "label": "Embedding",
+                "env": "EMBED_API_KEY",
+                "detail": "Embedding 未配置，RAG 检索 / 向量化无法使用",
+                "required": True,
+            }
+        )
 
     rprov = (s.RERANK_PROVIDER or "none").strip().lower()
-    if rprov not in ("none", "local", "ollama", "custom") and not _has_api_key(s.RERANK_API_KEY):
-        out.append({"id": "rerank", "label": f"Rerank（{rprov}）", "env": "RERANK_API_KEY",
-                    "detail": f"Rerank（{rprov}）已启用但缺 API Key，检索精排不可用", "required": False})
+    if rprov not in ("none", "local", "ollama", "custom") and not _has_api_key(
+        s.RERANK_API_KEY
+    ):
+        out.append(
+            {
+                "id": "rerank",
+                "label": f"Rerank（{rprov}）",
+                "env": "RERANK_API_KEY",
+                "detail": f"Rerank（{rprov}）已启用但缺 API Key，检索精排不可用",
+                "required": False,
+            }
+        )
 
     mprov = (s.MULTIMODAL_PROVIDER or "none").strip().lower()
     if mprov not in ("", "none") and not _has_api_key(s.MULTIMODAL_API_KEY):
-        out.append({"id": "multimodal", "label": "多模态", "env": "MULTIMODAL_API_KEY",
-                    "detail": "多模态已启用但缺 API Key，图像理解 / 生成不可用", "required": False})
+        out.append(
+            {
+                "id": "multimodal",
+                "label": "多模态",
+                "env": "MULTIMODAL_API_KEY",
+                "detail": "多模态已启用但缺 API Key，图像理解 / 生成不可用",
+                "required": False,
+            }
+        )
 
     tprov = (s.TTS_PROVIDER or "none").strip().lower()
     if tprov not in ("", "none") and not _has_api_key(s.TTS_API_KEY):
-        out.append({"id": "tts", "label": "TTS", "env": "TTS_API_KEY",
-                    "detail": "TTS 已启用但缺 API Key，语音 / 播客不可用", "required": False})
+        out.append(
+            {
+                "id": "tts",
+                "label": "TTS",
+                "env": "TTS_API_KEY",
+                "detail": "TTS 已启用但缺 API Key，语音 / 播客不可用",
+                "required": False,
+            }
+        )
 
     return out
 

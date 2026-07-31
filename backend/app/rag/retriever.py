@@ -191,4 +191,3 @@ class Retriever:
         finally:
             if own_store:
                 await store.close()
-

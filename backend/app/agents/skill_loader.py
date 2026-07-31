@@ -209,11 +209,14 @@ def _skill_specific_boost(skill_id: str, text: str) -> tuple[float, list[str]]:
     if skill_id == "check-local-library" and is_library_presence_query(text):
         extra += 5.0
         tags.append("library_presence")
-    if skill_id == "compare-library" and any(k in text for k in ("对比", "比较", "vs", "VS", "区别")):
+    if skill_id == "compare-library" and any(
+        k in text for k in ("对比", "比较", "vs", "VS", "区别")
+    ):
         extra += 4.0
         tags.append("compare")
     if skill_id == "research-angles" and any(
-        k in text for k in ("研究方向", "研究切入", "实验设计", "选题", "创新点", "可做的研究")
+        k in text
+        for k in ("研究方向", "研究切入", "实验设计", "选题", "创新点", "可做的研究")
     ):
         extra += 5.0
         tags.append("research_angles")
@@ -222,7 +225,9 @@ def _skill_specific_boost(skill_id: str, text: str) -> tuple[float, list[str]]:
     ):
         extra += 4.0
         tags.append("tasks")
-    if skill_id == "knowledge-graph-all" and any(k in text for k in ("全库", "全部文献", "整个库")):
+    if skill_id == "knowledge-graph-all" and any(
+        k in text for k in ("全库", "全部文献", "整个库")
+    ):
         extra += 3.0
         tags.append("graph_all")
     if skill_id == "knowledge-graph" and any(
@@ -235,7 +240,9 @@ def _skill_specific_boost(skill_id: str, text: str) -> tuple[float, list[str]]:
     ):
         extra += 4.0
         tags.append("pipeline")
-    if skill_id == "library-overview" and any(k in text for k in ("多少篇", "几篇", "统计", "概况")):
+    if skill_id == "library-overview" and any(
+        k in text for k in ("多少篇", "几篇", "统计", "概况")
+    ):
         extra += 3.0
         tags.append("stats")
     if skill_id == "external-search" and _mentions_local_library(text):
@@ -246,10 +253,16 @@ def _skill_specific_boost(skill_id: str, text: str) -> tuple[float, list[str]]:
     ):
         extra += 3.0
         tags.append("external")
-    if skill_id == "external-search" and re.search(r"搜\s*\d*\s*篇", text) and "下载" in text:
+    if (
+        skill_id == "external-search"
+        and re.search(r"搜\s*\d*\s*篇", text)
+        and "下载" in text
+    ):
         extra += 5.0
         tags.append("search_n_download")
-    if skill_id == "summarize-library" and any(k in text for k in ("总结", "盘点", "概况", "有啥", "有哪些方向")):
+    if skill_id == "summarize-library" and any(
+        k in text for k in ("总结", "盘点", "概况", "有啥", "有哪些方向")
+    ):
         extra += 4.0
         tags.append("summarize")
     if skill_id == "list-local-papers" and "列出" in text:
@@ -258,7 +271,12 @@ def _skill_specific_boost(skill_id: str, text: str) -> tuple[float, list[str]]:
     if skill_id == "analyze-paper" and any(k in text for k in ("分析", "精读", "解读")):
         extra += 4.0
         tags.append("analyze")
-    if skill_id == "analyze-paper" and "下载" in text and "搜" in text and "分析" not in text:
+    if (
+        skill_id == "analyze-paper"
+        and "下载" in text
+        and "搜" in text
+        and "分析" not in text
+    ):
         extra -= 6.0
         tags.append("not_analyze")
     return extra, tags
@@ -341,7 +359,9 @@ def resolve_playbook_args(
     return out
 
 
-def _resolve_value(val: Any, variables: dict[str, str], prior_results: list[Any]) -> Any:
+def _resolve_value(
+    val: Any, variables: dict[str, str], prior_results: list[Any]
+) -> Any:
     if isinstance(val, str):
         if val in variables:
             return variables[val]
@@ -390,7 +410,9 @@ def skill_guide_prompt_block(match: SkillMatch) -> str:
     if s.playbook:
         lines.append("固定工具顺序（须一致）：")
         for i, step in enumerate(s.playbook, 1):
-            lines.append(f"  {i}. {step.tool}  参数模板={json.dumps(step.args, ensure_ascii=False)}")
+            lines.append(
+                f"  {i}. {step.tool}  参数模板={json.dumps(step.args, ensure_ascii=False)}"
+            )
     if s.body.strip():
         lines.append("\n--- 技能全文 ---\n" + s.body.strip())
     return "\n".join(lines)
@@ -410,7 +432,9 @@ _SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,63}$")
 def validate_skill_id(skill_id: str) -> str:
     sid = (skill_id or "").strip().lower()
     if not _SKILL_ID_RE.match(sid):
-        raise ValueError("skill_id 仅允许小写字母/数字/连字符，2-64 字符，且不以连字符开头")
+        raise ValueError(
+            "skill_id 仅允许小写字母/数字/连字符，2-64 字符，且不以连字符开头"
+        )
     return sid
 
 
@@ -506,11 +530,11 @@ async def _ensure_skill_embeddings() -> bool:
     sig = _current_embed_signature()
     if not sig[0] or not sig[1]:
         return False
-    if _SKILL_EMBED_SIGNATURE == sig and _SKILL_EMBED_CACHE:
+    if sig == _SKILL_EMBED_SIGNATURE and _SKILL_EMBED_CACHE:
         return True
 
     # 不同 embed 模型空间不可比；切换模型时强制重算
-    if _SKILL_EMBED_SIGNATURE != sig:
+    if sig != _SKILL_EMBED_SIGNATURE:
         _SKILL_EMBED_CACHE.clear()
 
     try:
@@ -522,7 +546,9 @@ async def _ensure_skill_embeddings() -> bool:
         texts = [_skill_embed_text(s) for s in skills]
         vectors = await get_embed_provider().embed(texts)
     except Exception as e:
-        logger.warning("[skill_loader] 预计算 skill embedding 失败，回退纯关键词匹配: %s", e)
+        logger.warning(
+            "[skill_loader] 预计算 skill embedding 失败，回退纯关键词匹配: %s", e
+        )
         return False
 
     for skill, vec in zip(skills, vectors):

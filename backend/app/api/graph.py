@@ -11,11 +11,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.graph_agent import GraphAgent
-from app.queue import enqueue_graph_batch, enqueue_graph_task
 from app.database import AsyncSessionLocal, get_db
 from app.models.graph import GraphEntity, GraphRelation
 from app.models.paper import Paper, PaperStatus
 from app.models.task import AgentTask, TaskStatus, TaskType
+from app.queue import enqueue_graph_batch, enqueue_graph_task
 from app.utils.logger import get_logger
 
 router = APIRouter()
@@ -90,7 +90,9 @@ async def _run_graph_task(task_id: str, paper_id: str) -> None:
             logger.warning("[graph] paper=%s task=%s failed: %s", paper_id, task_id, e)
 
 
-async def _run_graph_batch(task_ids: list[str], paper_ids: list[str], concurrency: int) -> None:
+async def _run_graph_batch(
+    task_ids: list[str], paper_ids: list[str], concurrency: int
+) -> None:
     sem = asyncio.Semaphore(max(1, concurrency))
 
     async def _one(tid: str, pid: str) -> None:
@@ -111,7 +113,9 @@ async def get_graph_data(
     if entity_types:
         types_set = {x.strip() for x in entity_types.split(",") if x.strip()}
 
-    stmt_entities = select(GraphEntity).where(GraphEntity.importance_score >= min_importance)
+    stmt_entities = select(GraphEntity).where(
+        GraphEntity.importance_score >= min_importance
+    )
     if types_set:
         stmt_entities = stmt_entities.where(GraphEntity.type.in_(types_set))
     rs = await session.execute(stmt_entities)
@@ -216,7 +220,8 @@ async def delete_graph_entity(
 
     await session.execute(
         delete(GraphRelation).where(
-            (GraphRelation.source_id == entity_id) | (GraphRelation.target_id == entity_id)
+            (GraphRelation.source_id == entity_id)
+            | (GraphRelation.target_id == entity_id)
         )
     )
     await session.delete(entity)

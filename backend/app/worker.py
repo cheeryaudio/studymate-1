@@ -23,13 +23,20 @@ async def translate_paper_job(
     """参考实现：全文翻译。复用 API 层抽出的核心逻辑（自管 session、写回状态）。"""
     from app.api.translate import perform_full_translation
 
-    logger.info("[worker] translate_paper_job paper=%s mode=%s force=%s", paper_id, mode, force)
+    logger.info(
+        "[worker] translate_paper_job paper=%s mode=%s force=%s", paper_id, mode, force
+    )
     await perform_full_translation(
-        paper_id, source_lang=source_lang, target_lang=target_lang, mode=mode, force=force
+        paper_id,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        mode=mode,
+        force=force,
     )
 
 
 # ---- 下载 / 向量化 / 图谱：调用既有核心函数（各自开 session + 维护 AgentTask 状态）----
+
 
 async def download_job(ctx, task_id: str) -> None:
     from app.api.tasks import _background_download
@@ -60,7 +67,9 @@ async def graph_task_job(ctx, task_id: str, paper_id: str) -> None:
     await _run_graph_task(task_id, paper_id)
 
 
-async def graph_batch_job(ctx, task_ids: list[str], paper_ids: list[str], concurrency: int = 2) -> None:
+async def graph_batch_job(
+    ctx, task_ids: list[str], paper_ids: list[str], concurrency: int = 2
+) -> None:
     from app.api.graph import _run_graph_batch
 
     logger.info("[worker] graph_batch_job n=%s", len(task_ids))
@@ -71,7 +80,9 @@ async def extract_table_job(ctx, table_id: str, *, only_failed: bool = False) ->
     """结构化抽取表：对 论文 × 列 逐格抽取（grounding 走 RAG/正文缓存）。"""
     from app.api.extractions import perform_extraction
 
-    logger.info("[worker] extract_table_job table=%s only_failed=%s", table_id, only_failed)
+    logger.info(
+        "[worker] extract_table_job table=%s only_failed=%s", table_id, only_failed
+    )
     await perform_extraction(table_id, only_failed=only_failed)
 
 
@@ -132,11 +143,16 @@ async def _refresh_runtime_providers() -> None:
         from app.providers.active_llm import load_active_llm_from_db
 
         await load_active_llm_from_db()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("[worker] 刷新激活 LLM 预设失败（回落 .env）：%s", e)
 
 
 async def on_startup(ctx) -> None:
+    # worker 没有请求上下文，钩子在这里是惰性的（current_user_id 恒为 None，不过滤）；
+    # 但装上之后，用 app.scope.user_scope() 包起来的任务就能给新行打上归属。
+    from app.scope import install_scope_hooks
+
+    install_scope_hooks()
     await _refresh_runtime_providers()
 
 
@@ -160,6 +176,6 @@ class WorkerSettings:
     on_startup = on_startup
     on_job_start = on_job_start
     redis_settings = RedisSettings.from_dsn(get_settings().REDIS_URL)
-    max_jobs = 4          # 同时在跑的任务上限，避免打爆 LLM/embedding
-    job_timeout = 3600    # 长任务（长文翻译/大文件向量化）可能很久
+    max_jobs = 4  # 同时在跑的任务上限，避免打爆 LLM/embedding
+    job_timeout = 3600  # 长任务（长文翻译/大文件向量化）可能很久
     keep_result = 3600

@@ -1,28 +1,25 @@
 # 任务 API 的 Pydantic 模型。
 
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-
-from app.models.task import TaskStatus, TaskType
 
 
 class TaskOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-
     id: str
     task_type: str
     status: str
-    input_data: Optional[dict[str, Any]] = None
-    output_data: Optional[dict[str, Any]] = None
-    error_message: Optional[str] = None
+    input_data: dict[str, Any] | None = None
+    output_data: dict[str, Any] | None = None
+    error_message: str | None = None
     retry_count: int = 0
-    next_retry_at: Optional[datetime] = None
-    related_paper_id: Optional[str] = None
-    created_at: Optional[datetime] = None
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
+    next_retry_at: datetime | None = None
+    related_paper_id: str | None = None
+    created_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
 
 
 class TaskDetailOut(TaskOut):

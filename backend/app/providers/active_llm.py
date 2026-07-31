@@ -8,7 +8,7 @@
 # 另在每个 job 开始时刷新（on_job_start），保证 API 侧切换后 worker 下一个任务即跟随。
 from __future__ import annotations
 
-from typing import Optional, TypedDict
+from typing import TypedDict
 
 from app.utils.logger import get_logger
 
@@ -18,15 +18,15 @@ logger = get_logger(__name__)
 class ActiveLLM(TypedDict):
     provider: str
     model: str
-    base_url: Optional[str]
-    api_key: Optional[str]
+    base_url: str | None
+    api_key: str | None
     connection_mode: str
 
 
-_active: Optional[ActiveLLM] = None
+_active: ActiveLLM | None = None
 
 
-def set_active_llm(cfg: Optional[ActiveLLM]) -> None:
+def set_active_llm(cfg: ActiveLLM | None) -> None:
     """设置/清空激活配置，并清 provider 缓存让下次 get_llm_provider() 重建。"""
     global _active
     _active = cfg
@@ -36,11 +36,11 @@ def set_active_llm(cfg: Optional[ActiveLLM]) -> None:
     get_llm_provider.cache_clear()
 
 
-def get_active_llm() -> Optional[ActiveLLM]:
+def get_active_llm() -> ActiveLLM | None:
     return _active
 
 
-def resolve_active_base(cfg: ActiveLLM) -> Optional[str]:
+def resolve_active_base(cfg: ActiveLLM) -> str | None:
     """与 config.resolve_llm_api_base 同语义，只是作用于预设 dict。"""
     from app.config import official_default_llm_base
 
@@ -101,5 +101,5 @@ async def load_active_llm_from_db(session=None) -> None:
 
             async with AsyncSessionLocal() as s:
                 await _load(s)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("[active_llm] 载入激活预设失败（回落 .env 配置）：%s", e)

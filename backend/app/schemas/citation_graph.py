@@ -1,26 +1,24 @@
 from __future__ import annotations
 
-from typing import Optional
-
 from pydantic import BaseModel
 
 
 class CitationNode(BaseModel):
     openalex_id: str
     title: str
-    year: Optional[int] = None
+    year: int | None = None
     authors: list[str] = []
-    doi: Optional[str] = None
+    doi: str | None = None
     cited_by_count: int = 0
     relation: str  # seed | reference | citation | related（主关系）
     relations: list[str] = []  # 一个节点可能同时是 A 的参考、B 的被引
     in_library: bool = False
-    paper_id: Optional[str] = None  # 命中库内文献时
+    paper_id: str | None = None  # 命中库内文献时
     is_seed: bool = False  # 主种子或用户展开的种子
-    venue: Optional[str] = None
-    abstract: Optional[str] = None
-    oa_url: Optional[str] = None  # 开放获取全文/PDF 直链
-    work_type: Optional[str] = None
+    venue: str | None = None
+    abstract: str | None = None
+    oa_url: str | None = None  # 开放获取全文/PDF 直链
+    work_type: str | None = None
     ref_count: int = 0
 
 
@@ -29,16 +27,16 @@ class CitationEdge(BaseModel):
     target: str
     type: str  # reference | citation | related | similar
     weight: float = 1.0
-    coupling: Optional[float] = None  # 文献耦合分量（similar 边）
-    cocitation: Optional[int] = None  # 共被引次数（similar 边）
+    coupling: float | None = None  # 文献耦合分量（similar 边）
+    cocitation: int | None = None  # 共被引次数（similar 边）
 
 
 class SeedCandidate(BaseModel):
     openalex_id: str
     title: str
-    year: Optional[int] = None
+    year: int | None = None
     authors: list[str] = []
-    doi: Optional[str] = None
+    doi: str | None = None
     cited_by_count: int = 0
     score: float = 0.0
 
@@ -57,9 +55,9 @@ class CitationGraphOut(BaseModel):
 
 class AddCitationBody(BaseModel):
     title: str
-    doi: Optional[str] = None
-    openalex_id: Optional[str] = None
-    year: Optional[int] = None
+    doi: str | None = None
+    openalex_id: str | None = None
+    year: int | None = None
     authors: list[str] = []
 
 
@@ -74,12 +72,12 @@ class BatchAddBody(BaseModel):
 
 
 class BatchAddResult(BaseModel):
-    openalex_id: Optional[str] = None
+    openalex_id: str | None = None
     title: str
     ok: bool
-    paper_id: Optional[str] = None
-    task_id: Optional[str] = None
-    error: Optional[str] = None
+    paper_id: str | None = None
+    task_id: str | None = None
+    error: str | None = None
 
 
 class BatchAddOut(BaseModel):

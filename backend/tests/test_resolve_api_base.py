@@ -10,14 +10,15 @@ def _clear_settings_cache():
     get_settings.cache_clear()
 
 
-def test_deepseek_llm_resolve_empty_base_official(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deepseek_llm_resolve_empty_base_official(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("LLM_PROVIDER", "deepseek")
     monkeypatch.setenv("LLM_CONNECTION_MODE", "official_api")
     monkeypatch.setenv("LLM_API_KEY", "sk-test")
     monkeypatch.setenv("LLM_BASE_URL", "")
-    from app.provider_table import official_default_llm_base
-
     from app.config import reload_settings, resolve_llm_api_base
+    from app.provider_table import official_default_llm_base
 
     s = reload_settings()
     assert resolve_llm_api_base(s) == official_default_llm_base("deepseek")

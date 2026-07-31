@@ -1,8 +1,10 @@
 """EvalCase / CaseResult / Assertion 类型定义。"""
+
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 # Assertion 接受 (events, final_text) → (passed, message)
 #   events: SSE 流里所有 parsed 出来的 {"type":..., "content":...} dict

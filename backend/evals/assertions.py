@@ -3,6 +3,7 @@
 约定：所有 helper 都返回 (passed: bool, message: str)，message 一定要有内容，
 要么解释为啥过、要么解释为啥没过，方便看 fail 报告。
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -34,7 +35,10 @@ def has_tool_call(name: str, *, status: str | None = None) -> AssertionFn:
             # 只需要 tool_call 事件出现
             for e in _tool_call_events(events):
                 p = _payload(e)
-                if p.get("title") == name or p.get("payload", {}).get("tool_name") == name:
+                if (
+                    p.get("title") == name
+                    or p.get("payload", {}).get("tool_name") == name
+                ):
                     return True, f"tool_call '{name}' 出现"
             return False, f"未找到 tool_call '{name}'"
         # 需要校验 status：去 tool_result 事件里找
@@ -127,7 +131,10 @@ def parallel_in_some_step(min_count: int = 2) -> AssertionFn:
             return False, "未发现任何 tool_call"
         max_step, max_n = max(per_step.items(), key=lambda kv: kv[1])
         if max_n >= min_count:
-            return True, f"step {max_step} 含 {max_n} 个并行 tool_call（要求 ≥{min_count}）"
+            return (
+                True,
+                f"step {max_step} 含 {max_n} 个并行 tool_call（要求 ≥{min_count}）",
+            )
         return False, (
             f"最大并行度 {max_n} 个 tool_call (step {max_step})，要求 ≥{min_count}"
             f"；每 step 计数={per_step}"
@@ -166,7 +173,10 @@ def final_contains_any(*substrs: str) -> AssertionFn:
         for s in substrs:
             if s in final_text:
                 return True, f"最终文本含 '{s}'"
-        return False, f"最终文本未含 {list(substrs)} 任一（前 80 字: {final_text[:80]!r}）"
+        return (
+            False,
+            f"最终文本未含 {list(substrs)} 任一（前 80 字: {final_text[:80]!r}）",
+        )
 
     return check
 

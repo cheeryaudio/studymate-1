@@ -5,26 +5,32 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    UploadFile,
+)
 from fastapi.responses import FileResponse
 from pypdf import PdfReader
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.preprocess_agent import PreprocessAgent
-from app.auth import get_current_user
-from app.queue import enqueue_preprocess_vectorize
 from app.agents.vectorize_agent import VectorizeAgent
+from app.auth import get_current_user
 from app.database import AsyncSessionLocal, get_db
 from app.models.paper import Paper, PaperStatus
 from app.models.paper_translation import PaperTranslation, PaperTranslationStatus
 from app.models.task import AgentTask
 from app.models.user import User
-from app.schemas.tasks import TaskListResponse, TaskOut
+from app.queue import enqueue_preprocess_vectorize
 from app.schemas.papers import (
     DeletePaperResponse,
     ImportPapersResponse,
@@ -34,12 +40,13 @@ from app.schemas.papers import (
     PaperTextOut,
     PaperTranslationOut,
 )
+from app.schemas.tasks import TaskListResponse, TaskOut
 from app.utils.file_manager import (
     get_paper_path,
     move_all_pending_files_to_vectorize,
 )
-from app.utils.paper_delete import hard_delete_paper, mark_paper_failed
 from app.utils.logger import get_logger
+from app.utils.paper_delete import hard_delete_paper, mark_paper_failed
 from app.utils.pdf_text import (
     ExtractedPaperText,
     extract_pdf_text,
@@ -190,7 +197,9 @@ async def _run_preprocess_and_vectorize(paper_id: str) -> None:
 
         async with AsyncSessionLocal() as db:
             graph_agent = GraphAgent(db)
-            task = await graph_agent.create_task("graph", {"paper_id": paper_id}, paper_id)
+            task = await graph_agent.create_task(
+                "graph", {"paper_id": paper_id}, paper_id
+            )
             await db.commit()
             await graph_agent.execute(task)
             logger.info("[graph] 图谱提取完成 paper_id=%s", paper_id)
@@ -218,7 +227,7 @@ async def list_pending_review(
 @router.get("", response_model=PaperListResponse)
 async def list_papers(
     session: AsyncSession = Depends(get_db),
-    status: Optional[PaperStatus] = Query(None, description="按状态过滤"),
+    status: PaperStatus | None = Query(None, description="按状态过滤"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ) -> PaperListResponse:
@@ -428,7 +437,7 @@ async def patch_paper_status(
 
     prev = paper.status
     paper.status = body.status
-    paper.updated_at = datetime.now(timezone.utc)
+    paper.updated_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(paper)
 
@@ -462,13 +471,11 @@ async def sweep_orphan_vectors(
     场景：早期手动绕过 hard_delete_paper 用 raw SQL 删行 → vector 没跟着清。
     """
     from qdrant_client import AsyncQdrantClient
+
     from app.config import get_settings
-    from app.rag.collection_names import current_chunks_collection
     from app.rag.vector_store import VectorStore
 
-    db_ids = set(
-        row[0] for row in (await session.execute(select(Paper.id))).all()
-    )
+    db_ids = set(row[0] for row in (await session.execute(select(Paper.id))).all())
 
     client = AsyncQdrantClient(url=get_settings().QDRANT_URL)
     try:
@@ -505,18 +512,22 @@ async def sweep_orphan_vectors(
                     except Exception as e:
                         logger.warning(
                             "[sweep] failed to delete paper=%s coll=%s: %s",
-                            pid, coll, e,
+                            pid,
+                            coll,
+                            e,
                         )
                 await store.close()
             total_deleted += deleted_here
-            report["collections"].append({
-                "name": coll,
-                "points_total": info.points_count,
-                "unique_paper_ids": len(qdrant_ids),
-                "orphan_count": len(orphans),
-                "orphans": orphans[:50],
-                "deleted": deleted_here,
-            })
+            report["collections"].append(
+                {
+                    "name": coll,
+                    "points_total": info.points_count,
+                    "unique_paper_ids": len(qdrant_ids),
+                    "orphan_count": len(orphans),
+                    "orphans": orphans[:50],
+                    "deleted": deleted_here,
+                }
+            )
         report["total_orphans_deleted"] = total_deleted
         return report
     finally:

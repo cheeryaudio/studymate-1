@@ -8,9 +8,10 @@ from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, fun
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models.ownership import OwnedMixin
 
 
-class Workspace(Base):
+class Workspace(Base, OwnedMixin):
     __tablename__ = "workspaces"
 
     id: Mapped[str] = mapped_column(
@@ -39,9 +40,7 @@ class WorkspacePaper(Base):
 
     __tablename__ = "workspace_papers"
     __table_args__ = (
-        UniqueConstraint(
-            "workspace_id", "paper_id", name="uq_workspace_papers_pair"
-        ),
+        UniqueConstraint("workspace_id", "paper_id", name="uq_workspace_papers_pair"),
     )
 
     workspace_id: Mapped[str] = mapped_column(

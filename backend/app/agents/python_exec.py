@@ -157,15 +157,17 @@ async def run_python(
             stdout_b, stderr_b = await asyncio.wait_for(
                 proc.communicate(), timeout=cpu_s + 3
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             timed_out = True
             try:
                 proc.kill()
             except ProcessLookupError:
                 pass
             try:
-                stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=2.0)
-            except asyncio.TimeoutError:
+                stdout_b, stderr_b = await asyncio.wait_for(
+                    proc.communicate(), timeout=2.0
+                )
+            except TimeoutError:
                 stdout_b, stderr_b = b"", b""
         exit_code = proc.returncode if not timed_out else -1
     except Exception as e:
@@ -205,7 +207,13 @@ async def run_python(
         prev = before.get(rel)
         if prev is None or mtime > prev + 0.001:
             size = (root / rel).stat().st_size if (root / rel).is_file() else 0
-            new_or_changed.append({"path": rel, "size": size, "kind": "new" if prev is None else "modified"})
+            new_or_changed.append(
+                {
+                    "path": rel,
+                    "size": size,
+                    "kind": "new" if prev is None else "modified",
+                }
+            )
 
     return {
         "ok": (not timed_out) and exit_code == 0,

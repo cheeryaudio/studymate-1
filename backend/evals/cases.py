@@ -5,30 +5,24 @@
 - 断言聚焦"该出现什么、不该出现什么"，不强求最终文本的精确措辞（LLM 输出有方差）
 - LLM 不稳定？多数 case 包含一个"宽松兜底"断言（如 final_min_length），降低误报率
 """
-from __future__ import annotations
 
-import base64
+from __future__ import annotations
 
 from evals.assertions import (
     final_contains,
     final_contains_any,
     final_min_length,
     has_any_tool_call,
-    has_dedup_skip,
     has_tool_call,
     no_errors,
-    no_tool_call,
     parallel_in_some_step,
     tool_call_count,
     tool_result_data_has_key,
 )
 from evals.types import EvalCase
 
-
 # 一个最小的合法 PNG（1×1 透明像素）；图小但能让 vision LLM 接受 schema 校验。
-_TINY_PNG_B64 = (
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
-)
+_TINY_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
 _TINY_DATA_URL = f"data:image/png;base64,{_TINY_PNG_B64}"
 
 
@@ -191,7 +185,7 @@ CASES: list[EvalCase] = [
         id="mcp-demo-echo",
         name="MCP：Allen 应能调到 mcp__demo__echo 并把回声带回",
         user_message=(
-            "请调用 mcp__demo__echo 工具，参数 text=\"mcp eval ping\"。"
+            '请调用 mcp__demo__echo 工具，参数 text="mcp eval ping"。'
             "拿到结果后把它原样写在回复里。"
         ),
         assertions=[

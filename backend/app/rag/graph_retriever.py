@@ -40,15 +40,15 @@ class EntityHit:
 @dataclass
 class PaperVote:
     paper_id: str
-    score: float                  # 加权得票（按实体 importance 累加）
-    matched_entities: list[str]   # 命中此论文的实体名
+    score: float  # 加权得票（按实体 importance 累加）
+    matched_entities: list[str]  # 命中此论文的实体名
 
 
 @dataclass
 class GraphCandidates:
-    paper_ids: list[str]         # top-K 投票出的候选论文（按 score desc）
+    paper_ids: list[str]  # top-K 投票出的候选论文（按 score desc）
     votes: list[PaperVote]
-    extracted_terms: list[str]   # 从用户消息抽出的查询词
+    extracted_terms: list[str]  # 从用户消息抽出的查询词
     matched_entities: list[str]  # 真正匹配到 GraphEntity 的查询词子集
 
 
@@ -92,18 +92,50 @@ async def extract_query_terms(query: str, *, max_terms: int = 8) -> list[str]:
             data = json.loads(m.group(0))
         else:
             data = json.loads(clean)
-        out = [str(x).strip() for x in data if isinstance(x, (str, int, float)) and str(x).strip()]
+        out = [
+            str(x).strip()
+            for x in data
+            if isinstance(x, (str, int, float)) and str(x).strip()
+        ]
         return out[:max_terms]
     except Exception as e:
         logger.warning("[graph_rag] LLM 实体抽取失败，回退分词: %s", e)
 
     # 回退：按非字母数字切；过滤 1 字与极常见停用词
     STOP = {
-        "the", "and", "for", "with", "you", "this", "that", "are",
-        "what", "how", "why", "from", "about", "请", "问", "怎么", "什么", "如何", "为什么",
-        "怎样", "可以", "需要", "我", "你", "他", "她", "它", "在", "和", "的", "了",
+        "the",
+        "and",
+        "for",
+        "with",
+        "you",
+        "this",
+        "that",
+        "are",
+        "what",
+        "how",
+        "why",
+        "from",
+        "about",
+        "请",
+        "问",
+        "怎么",
+        "什么",
+        "如何",
+        "为什么",
+        "怎样",
+        "可以",
+        "需要",
+        "我",
+        "你",
+        "他",
+        "她",
+        "它",
+        "在",
+        "和",
+        "的",
+        "了",
     }
-    tokens = re.split(r"[\s,，。;；:：、!?！？()（）\[\]【】\"'""''`～]+", query)
+    tokens = re.split(r"[\s,，。;；:：、!?！？()（）\[\]【】\"'" "''`～]+", query)
     out: list[str] = []
     seen: set[str] = set()
     for t in tokens:
@@ -182,7 +214,9 @@ def vote_papers(
             if hit.name not in ents:
                 ents.append(hit.name)
     out = [
-        PaperVote(paper_id=pid, score=round(score, 3), matched_entities=paper_entities[pid])
+        PaperVote(
+            paper_id=pid, score=round(score, 3), matched_entities=paper_entities[pid]
+        )
         for pid, score in paper_scores.items()
     ]
     out.sort(key=lambda v: -v.score)

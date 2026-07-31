@@ -1,4 +1,5 @@
 """Test Baidu v2transapi with gtk/token."""
+
 from __future__ import annotations
 
 import re

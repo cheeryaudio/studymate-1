@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
@@ -12,7 +11,6 @@ from pydantic import BaseModel, Field
 from app.config import get_settings
 from app.providers.audio import TTSProvider
 from app.providers.base import ProviderError
-
 
 router = APIRouter()
 
@@ -23,7 +21,9 @@ _MD_CODE = re.compile(r"`+([^`]*)`+")
 _MD_HEAD = re.compile(r"^#{1,6}\s+", re.MULTILINE)
 _MD_BOLD_ITAL = re.compile(r"(\*{1,3}|_{1,3})([^*_]+)\1")
 _MD_HR = re.compile(r"^\s*[-*_]{3,}\s*$", re.MULTILINE)  # ---  ***  ___
-_MD_FENCE = re.compile(r"^\s*```[^\n]*\n([\s\S]*?)^\s*```\s*$", re.MULTILINE)  # ```code block```
+_MD_FENCE = re.compile(
+    r"^\s*```[^\n]*\n([\s\S]*?)^\s*```\s*$", re.MULTILINE
+)  # ```code block```
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 # strip 后只剩这些字符（标点/空白/markdown 余烬）视为"空"
 _PUNCT_ONLY = re.compile(r"^[\s\W_]*$")
@@ -52,7 +52,7 @@ class SynthesizeBody(BaseModel):
     # 上限 2000：mimo 实测 3500+ 字符就会 502 超时。前端拿到长综述要朗读时
     # 自己分段调多次，单次请求保持稳定。
     text: str = Field(..., min_length=1, max_length=2000)
-    voice: Optional[str] = None  # 覆盖默认发音人
+    voice: str | None = None  # 覆盖默认发音人
     format: str = Field(default="mp3", pattern=r"^(mp3|wav|opus|aac|flac|pcm)$")
 
 
@@ -62,7 +62,9 @@ async def synthesize(body: SynthesizeBody) -> Response:
     s = get_settings()
     prov = (s.TTS_PROVIDER or "none").strip().lower()
     if prov in ("", "none"):
-        raise HTTPException(status_code=400, detail="TTS 未配置；请到设置页配 TTS provider")
+        raise HTTPException(
+            status_code=400, detail="TTS 未配置；请到设置页配 TTS provider"
+        )
     if not (s.TTS_API_KEY or "").strip():
         raise HTTPException(status_code=400, detail="TTS 缺少 API Key")
     if not (s.TTS_MODEL or "").strip():

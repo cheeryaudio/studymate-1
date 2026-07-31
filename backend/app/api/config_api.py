@@ -1,28 +1,15 @@
 # 运行配置、供应商展示与连通性自检接口。
 
 
-
 from __future__ import annotations
 
-
-
 import time
-
 from pathlib import Path
 
-from typing import Optional
-
-
-
 from fastapi import APIRouter, Depends, HTTPException
-
 from pydantic import BaseModel, ValidationError
-
 from sqlalchemy import func, select
-
 from sqlalchemy.ext.asyncio import AsyncSession
-
-
 
 from app.config import (
     OPENAI_COMPAT_DEFAULT_BASE,
@@ -35,97 +22,59 @@ from app.config import (
     reload_settings,
     resolve_llm_api_base,
 )
-
 from app.database import get_db
-
 from app.models.conversation import Conversation
-
 from app.models.paper import Paper, PaperStatus
-
 from app.models.task import AgentTask, TaskStatus
-
-from app.providers import ProviderError, get_embed_provider, get_llm_provider, get_rerank_provider
-
 from app.provider_table import EMBED_PROVIDERS, LLM_PROVIDERS
+from app.providers import (
+    ProviderError,
+    get_embed_provider,
+    get_llm_provider,
+    get_rerank_provider,
+)
 from app.providers.ollama_rerank import normalize_ollama_host
 from app.providers.registry import clear_provider_caches
-
 from app.providers.translation import translate_with_free_provider
-from app.schemas.config import (
-
-    ConfigTestBody,
-
-    ConfigTestResponse,
-
-    ProviderInfo,
-
-    ProviderUpdateBody,
-
-    ProviderUpdateResponse,
-
-    ProvidersResponse,
-
-    SystemStatsConversationsBlock,
-
-    SystemStatsPaperBlock,
-
-    SystemStatsResponse,
-
-    SystemStatsTasksBlock,
-
-    SystemStatsVectorBlock,
-
-    RagRerankSettingsOut,
-
-    RagRerankSettingsUpdateBody,
-
-    RagSettingsOut,
-
-    RagSettingsUpdateBody,
-
-    AgentSettingsOut,
-
-    AgentSettingsUpdateBody,
-
-    MemorySettingsOut,
-
-    MemorySettingsUpdateBody,
-
-    WebSearchSettingsOut,
-
-    WebSearchSettingsUpdateBody,
-
-    LiteratureSearchSettingsOut,
-
-    LiteratureSearchSettingsUpdateBody,
-
-    TranslationSettingsOut,
-
-    TranslationSettingsUpdateBody,
-
-    TranslationTestBody,
-
-    TranslationTestResponse,
-
-    ReadinessCheckItem,
-
-    ReadinessResponse,
-
-)
-
 from app.rag.rag_settings import RAG_TOP_K_MAX, RAG_TOP_K_MIN, clamp_rag_top_k
+from app.schemas.config import (
+    AgentSettingsOut,
+    AgentSettingsUpdateBody,
+    ConfigTestBody,
+    ConfigTestResponse,
+    LiteratureSearchSettingsOut,
+    LiteratureSearchSettingsUpdateBody,
+    MemorySettingsOut,
+    MemorySettingsUpdateBody,
+    ProviderInfo,
+    ProvidersResponse,
+    ProviderUpdateBody,
+    ProviderUpdateResponse,
+    RagRerankSettingsOut,
+    RagRerankSettingsUpdateBody,
+    RagSettingsOut,
+    RagSettingsUpdateBody,
+    ReadinessCheckItem,
+    ReadinessResponse,
+    SystemStatsConversationsBlock,
+    SystemStatsPaperBlock,
+    SystemStatsResponse,
+    SystemStatsTasksBlock,
+    SystemStatsVectorBlock,
+    TranslationSettingsOut,
+    TranslationSettingsUpdateBody,
+    TranslationTestBody,
+    TranslationTestResponse,
+    WebSearchSettingsOut,
+    WebSearchSettingsUpdateBody,
+)
 from app.utils.env_file import merge_env_updates
-
 from app.utils.logger import get_logger
-
-
 
 logger = get_logger(__name__)
 
 
-
 router = APIRouter()
-
 
 
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -133,14 +82,8 @@ _BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
 _ENV_PATH = _BACKEND_ROOT / ".env"
 
 
-
-
-
 class LegacyConfigResponse(BaseModel):
-
     """兼容旧版 GET /api/config 的聚合字段。"""
-
-
 
     app_env: str
 
@@ -148,7 +91,7 @@ class LegacyConfigResponse(BaseModel):
 
     llm_provider: str
 
-    llm_base_url: Optional[str] = None
+    llm_base_url: str | None = None
 
     llm_model: str
 
@@ -156,7 +99,7 @@ class LegacyConfigResponse(BaseModel):
 
     embed_provider: str
 
-    embed_base_url: Optional[str] = None
+    embed_base_url: str | None = None
 
     embed_model: str
 
@@ -173,10 +116,7 @@ class LegacyConfigResponse(BaseModel):
     database_url_host_masked: str
 
 
-
-
-
-def _mask_key(key: Optional[str]) -> Optional[str]:
+def _mask_key(key: str | None) -> str | None:
 
     if not key or not str(key).strip():
 
@@ -189,9 +129,6 @@ def _mask_key(key: Optional[str]) -> Optional[str]:
         return "****"
 
     return k[:4] + "****"
-
-
-
 
 
 def _default_rerank_model(provider: str) -> str:
@@ -220,15 +157,10 @@ def _env_updates_for(body: ProviderUpdateBody) -> dict[str, str]:
     if body.provider_type == "llm":
 
         out = {
-
             "LLM_PROVIDER": p,
-
             "LLM_CONNECTION_MODE": body.connection_mode,
-
             "LLM_MODEL": body.model.strip(),
-
             "LLM_BASE_URL": body.base_url.strip(),
-
         }
 
         if body.api_key.strip():
@@ -240,15 +172,10 @@ def _env_updates_for(body: ProviderUpdateBody) -> dict[str, str]:
     if body.provider_type == "embed":
 
         out = {
-
             "EMBED_PROVIDER": p,
-
             "EMBED_CONNECTION_MODE": body.connection_mode,
-
             "EMBED_MODEL": body.model.strip(),
-
             "EMBED_BASE_URL": body.base_url.strip(),
-
         }
 
         if body.api_key.strip():
@@ -274,13 +201,9 @@ def _env_updates_for(body: ProviderUpdateBody) -> dict[str, str]:
             m_out = m
 
         out = {
-
             "RERANK_PROVIDER": p,
-
             "RERANK_MODEL": m_out,
-
             "RERANK_BASE_URL": body.base_url.strip(),
-
         }
 
         if body.api_key.strip():
@@ -292,9 +215,6 @@ def _env_updates_for(body: ProviderUpdateBody) -> dict[str, str]:
     raise ValueError("未知 provider_type")
 
 
-
-
-
 def _validate_provider_update(body: ProviderUpdateBody) -> None:
 
     if body.provider_type == "llm":
@@ -304,31 +224,22 @@ def _validate_provider_update(body: ProviderUpdateBody) -> None:
         if p_llm not in LLM_PROVIDERS:
 
             raise HTTPException(
-
                 400,
-
                 detail=f"LLM 供应商须为: {', '.join(sorted(LLM_PROVIDERS))}",
-
             )
 
         if body.connection_mode == "custom_gateway" and not body.base_url.strip():
 
             raise HTTPException(
-
                 400,
-
                 detail="「自定义网关 / Token 套餐」模式必须填写 Base URL（由服务商提供的完整根地址）",
-
             )
 
         if p_llm == "ollama" and not body.base_url.strip():
 
             raise HTTPException(
-
                 400,
-
                 detail="使用 Ollama 时必须填写 Base URL（Docker 访问宿主机请用 http://host.docker.internal:11434/v1）",
-
             )
 
         if p_llm == "custom" and not body.base_url.strip():
@@ -337,7 +248,10 @@ def _validate_provider_update(body: ProviderUpdateBody) -> None:
 
         if p_llm == "azure_openai" and not body.base_url.strip():
 
-            raise HTTPException(400, detail="Azure OpenAI 须填写资源部署的 Base URL（官方文档中的 endpoint）")
+            raise HTTPException(
+                400,
+                detail="Azure OpenAI 须填写资源部署的 Base URL（官方文档中的 endpoint）",
+            )
 
         return
 
@@ -348,31 +262,22 @@ def _validate_provider_update(body: ProviderUpdateBody) -> None:
         if p_emb not in EMBED_PROVIDERS:
 
             raise HTTPException(
-
                 400,
-
                 detail=f"Embedding 供应商须为: {', '.join(sorted(EMBED_PROVIDERS))}",
-
             )
 
         if body.connection_mode == "custom_gateway" and not body.base_url.strip():
 
             raise HTTPException(
-
                 400,
-
                 detail="「自定义网关 / Token 套餐」模式必须填写 Base URL",
-
             )
 
         if p_emb == "ollama" and not body.base_url.strip():
 
             raise HTTPException(
-
                 400,
-
                 detail="Ollama Embedding 必须填写 Base URL",
-
             )
 
         if p_emb == "custom" and not body.base_url.strip():
@@ -381,30 +286,23 @@ def _validate_provider_update(body: ProviderUpdateBody) -> None:
 
         if p_emb == "azure_openai" and not body.base_url.strip():
 
-            raise HTTPException(400, detail="Azure OpenAI Embedding 须填写资源 Base URL")
+            raise HTTPException(
+                400, detail="Azure OpenAI Embedding 须填写资源 Base URL"
+            )
 
         return
 
     if body.provider_type == "rerank":
 
         allowed = {
-
             "none",
-
             "cohere",
-
             "jina",
-
             "voyageai",
-
             "siliconflow",
-
             "ollama",
-
             "custom",
-
             "local",
-
         }
 
         pr = body.provider.strip().lower()
@@ -412,9 +310,7 @@ def _validate_provider_update(body: ProviderUpdateBody) -> None:
         if pr not in allowed:
 
             raise HTTPException(
-
                 400, detail=f"Rerank 供应商须为: {', '.join(sorted(allowed))}"
-
             )
 
         if pr == "custom" and not body.base_url.strip():
@@ -424,57 +320,31 @@ def _validate_provider_update(body: ProviderUpdateBody) -> None:
         return
 
 
-
-
-
 @router.get("", response_model=LegacyConfigResponse, deprecated=True)
-
 async def get_public_config_legacy() -> LegacyConfigResponse:
-
     """遗留：聚合运行配置（不含明文密钥）。请使用 GET /api/config/providers。"""
 
     s = get_settings()
 
     return LegacyConfigResponse(
-
         app_env=s.APP_ENV,
-
         storage_base_path=s.STORAGE_BASE_PATH,
-
         llm_provider=s.LLM_PROVIDER,
-
         llm_base_url=s.LLM_BASE_URL,
-
         llm_model=s.LLM_MODEL,
-
         llm_api_key_set=llm_is_ready(s),
-
         embed_provider=s.EMBED_PROVIDER,
-
         embed_base_url=s.EMBED_BASE_URL,
-
         embed_model=s.EMBED_MODEL,
-
         embed_api_key_set=embed_is_ready(s),
-
         rerank_provider=s.RERANK_PROVIDER,
-
         rerank_api_key_set=bool(s.RERANK_API_KEY and str(s.RERANK_API_KEY).strip()),
-
         qdrant_url=s.QDRANT_URL,
-
         qdrant_collection=s.QDRANT_COLLECTION,
-
         database_url_host_masked=(
-
             "***" if "@" in s.DATABASE_URL else s.DATABASE_URL.split("/")[-1]
-
         ),
-
     )
-
-
-
 
 
 @router.get("/provider-status")
@@ -493,9 +363,7 @@ async def get_provider_status() -> dict:
 
 
 @router.get("/providers", response_model=ProvidersResponse)
-
 async def get_providers() -> ProvidersResponse:
-
     """返回各供应商配置与脱敏后的密钥预览。"""
 
     s = get_settings()
@@ -509,13 +377,9 @@ async def get_providers() -> ProvidersResponse:
     rr_prov = (s.RERANK_PROVIDER or "none").strip().lower()
 
     rerank_model_display = (
-
         ""
-
         if rr_prov == "none"
-
         else (s.RERANK_MODEL or _default_rerank_model(rr_prov) or "—")
-
     )
 
     if rr_prov == "none":
@@ -541,16 +405,10 @@ async def get_providers() -> ProvidersResponse:
     elif rr_prov == "ollama":
 
         rr_base = normalize_ollama_host(
-
             (s.RERANK_BASE_URL or "").strip() or "http://localhost:11434"
-
         )
 
-    elif rr_prov == "custom":
-
-        rr_base = (s.RERANK_BASE_URL or "").strip() or None
-
-    elif rr_prov == "local":
+    elif rr_prov == "custom" or rr_prov == "local":
 
         rr_base = (s.RERANK_BASE_URL or "").strip() or None
 
@@ -561,71 +419,38 @@ async def get_providers() -> ProvidersResponse:
     rr_key_display = rr_key or rr_prov in ("none", "ollama", "local")
 
     return ProvidersResponse(
-
         llm=ProviderInfo(
-
             provider=s.LLM_PROVIDER,
-
             model=s.LLM_MODEL,
-
             base_url=s.LLM_BASE_URL,
-
             key_configured=llm_key,
-
             api_key_preview=_mask_key(s.LLM_API_KEY),
-
             effective_api_base=display_llm_api_base(s),
-
             connection_mode=s.LLM_CONNECTION_MODE,
-
         ),
-
         embed=ProviderInfo(
-
             provider=s.EMBED_PROVIDER,
-
             model=s.EMBED_MODEL,
-
             base_url=s.EMBED_BASE_URL,
-
             key_configured=emb_key,
-
             api_key_preview=_mask_key(s.EMBED_API_KEY),
-
             effective_api_base=display_embed_api_base(s),
-
             connection_mode=s.EMBED_CONNECTION_MODE,
-
         ),
-
         rerank=ProviderInfo(
-
             provider=s.RERANK_PROVIDER,
-
             model=str(rerank_model_display),
-
             base_url=rr_base,
-
             key_configured=rr_key_display,
-
             api_key_preview=_mask_key(s.RERANK_API_KEY),
-
             effective_api_base=rr_base if rr_prov not in ("none", "local") else None,
-
             connection_mode="official_api",
-
         ),
-
     )
 
 
-
-
-
 @router.post("/providers/update", response_model=ProviderUpdateResponse)
-
 async def update_providers(body: ProviderUpdateBody) -> ProviderUpdateResponse:
-
     """将配置写入 .env 并重载 Settings 与 Provider 缓存。"""
 
     _validate_provider_update(body)
@@ -642,8 +467,6 @@ async def update_providers(body: ProviderUpdateBody) -> ProviderUpdateResponse:
 
         raise HTTPException(500, detail=f"写入 .env 失败: {e}") from e
 
-
-
     try:
 
         reload_settings()
@@ -653,8 +476,6 @@ async def update_providers(body: ProviderUpdateBody) -> ProviderUpdateResponse:
         logger.error("配置重载校验失败: %s", e)
 
         raise HTTPException(400, detail=f"配置格式无效: {e}") from e
-
-
 
     clear_provider_caches()
 
@@ -685,7 +506,9 @@ async def get_rag_settings() -> RagSettingsOut:
 @router.post("/rag/settings/update", response_model=ProviderUpdateResponse)
 async def update_rag_settings(body: RagSettingsUpdateBody) -> ProviderUpdateResponse:
     if body.use_rerank is None and body.top_k is None and body.min_score is None:
-        raise HTTPException(status_code=400, detail="请至少提供 use_rerank、top_k 或 min_score")
+        raise HTTPException(
+            status_code=400, detail="请至少提供 use_rerank、top_k 或 min_score"
+        )
     updates: dict[str, str] = {}
     if body.use_rerank is not None:
         updates["RAG_USE_RERANK"] = "true" if body.use_rerank else "false"
@@ -710,7 +533,9 @@ async def update_rag_settings(body: RagSettingsUpdateBody) -> ProviderUpdateResp
         parts.append(f"默认 Top-K 已设为 {clamp_rag_top_k()}")
     if min_score_clamped is not None:
         parts.append(f"相关性门槛已设为 {min_score_clamped:.2f}")
-    return ProviderUpdateResponse(message="；".join(parts) if parts else "RAG 设置已更新")
+    return ProviderUpdateResponse(
+        message="；".join(parts) if parts else "RAG 设置已更新"
+    )
 
 
 # ===== Agent 行为 =====
@@ -733,18 +558,24 @@ async def get_agent_settings() -> AgentSettingsOut:
 
 
 @router.post("/agent/update", response_model=ProviderUpdateResponse)
-async def update_agent_settings(body: AgentSettingsUpdateBody) -> ProviderUpdateResponse:
+async def update_agent_settings(
+    body: AgentSettingsUpdateBody,
+) -> ProviderUpdateResponse:
     updates: dict[str, str] = {}
     if body.max_steps is not None:
         updates["CHAT_AGENT_MAX_STEPS"] = str(max(1, min(50, int(body.max_steps))))
     if body.max_steps_deep is not None:
-        updates["CHAT_AGENT_MAX_STEPS_DEEP"] = str(max(1, min(100, int(body.max_steps_deep))))
+        updates["CHAT_AGENT_MAX_STEPS_DEEP"] = str(
+            max(1, min(100, int(body.max_steps_deep)))
+        )
     if body.use_skills is not None:
         updates["CHAT_USE_SKILLS"] = "true" if body.use_skills else "false"
     if body.skill_playbook is not None:
         updates["CHAT_SKILL_PLAYBOOK"] = "true" if body.skill_playbook else "false"
     if body.search_relevance_gate is not None:
-        updates["CHAT_SEARCH_RELEVANCE_GATE"] = "true" if body.search_relevance_gate else "false"
+        updates["CHAT_SEARCH_RELEVANCE_GATE"] = (
+            "true" if body.search_relevance_gate else "false"
+        )
     if body.search_relevance_threshold is not None:
         v = max(0.0, min(1.0, float(body.search_relevance_threshold)))
         updates["CHAT_SEARCH_RELEVANCE_THRESHOLD"] = f"{v:.2f}"
@@ -776,10 +607,14 @@ async def get_memory_settings() -> MemorySettingsOut:
 
 
 @router.post("/memory/update", response_model=ProviderUpdateResponse)
-async def update_memory_settings(body: MemorySettingsUpdateBody) -> ProviderUpdateResponse:
+async def update_memory_settings(
+    body: MemorySettingsUpdateBody,
+) -> ProviderUpdateResponse:
     updates: dict[str, str] = {}
     if body.inject_top_k is not None:
-        updates["AGENT_MEMORY_INJECT_TOP_K"] = str(max(0, min(20, int(body.inject_top_k))))
+        updates["AGENT_MEMORY_INJECT_TOP_K"] = str(
+            max(0, min(20, int(body.inject_top_k)))
+        )
     if body.inject_min_score is not None:
         v = max(0.0, min(1.0, float(body.inject_min_score)))
         updates["AGENT_MEMORY_INJECT_MIN_SCORE"] = f"{v:.2f}"
@@ -826,7 +661,9 @@ async def get_web_search_settings() -> WebSearchSettingsOut:
 
 
 @router.post("/web-search/update", response_model=ProviderUpdateResponse)
-async def update_web_search_settings(body: WebSearchSettingsUpdateBody) -> ProviderUpdateResponse:
+async def update_web_search_settings(
+    body: WebSearchSettingsUpdateBody,
+) -> ProviderUpdateResponse:
     updates: dict[str, str] = {}
     if body.provider is not None:
         updates["WEB_SEARCH_PROVIDER"] = body.provider
@@ -968,7 +805,9 @@ async def update_translation_settings(
 
 
 @router.post("/translation/test", response_model=TranslationTestResponse)
-async def test_translation_settings(body: TranslationTestBody) -> TranslationTestResponse:
+async def test_translation_settings(
+    body: TranslationTestBody,
+) -> TranslationTestResponse:
     text = (body.text or "Hello world").strip()
     if not text:
         raise HTTPException(status_code=400, detail="测试文本不能为空")
@@ -984,114 +823,68 @@ async def test_translation_settings(body: TranslationTestBody) -> TranslationTes
 
 
 @router.get("/stats", response_model=SystemStatsResponse)
-
 async def get_stats(session: AsyncSession = Depends(get_db)) -> SystemStatsResponse:
-
     """系统统计（COUNT 聚合，不拉全表）。"""
 
     s = get_settings()
 
-
-
     total_papers = int(
-
         await session.scalar(select(func.count()).select_from(Paper)) or 0
-
     )
 
     by_status: dict[str, int] = {x.value: 0 for x in PaperStatus}
 
     pr = await session.execute(
-
         select(Paper.status, func.count(Paper.id)).group_by(Paper.status)
-
     )
 
     for st, cnt in pr.all():
 
         by_status[st.value] = int(cnt)
 
-
-
     total_tasks = int(
-
         await session.scalar(select(func.count()).select_from(AgentTask)) or 0
-
     )
 
     task_pending = int(
-
         await session.scalar(
-
             select(func.count())
-
             .select_from(AgentTask)
-
             .where(AgentTask.status == TaskStatus.pending)
-
         )
-
         or 0
-
     )
 
     task_running = int(
-
         await session.scalar(
-
             select(func.count())
-
             .select_from(AgentTask)
-
             .where(AgentTask.status == TaskStatus.running)
-
         )
-
         or 0
-
     )
 
     task_success = int(
-
         await session.scalar(
-
             select(func.count())
-
             .select_from(AgentTask)
-
             .where(AgentTask.status == TaskStatus.success)
-
         )
-
         or 0
-
     )
 
     task_failed = int(
-
         await session.scalar(
-
             select(func.count())
-
             .select_from(AgentTask)
-
             .where(AgentTask.status == TaskStatus.failed)
-
         )
-
         or 0
-
     )
-
-
 
     total_conv = int(
-
         await session.scalar(select(func.count()).select_from(Conversation)) or 0
-
     )
-
-
 
     v_available = False
 
@@ -1105,8 +898,6 @@ async def get_stats(session: AsyncSession = Depends(get_db)) -> SystemStatsRespo
     try:
 
         from qdrant_client import AsyncQdrantClient
-
-
 
         client = AsyncQdrantClient(url=s.QDRANT_URL, timeout=5.0)
 
@@ -1134,67 +925,39 @@ async def get_stats(session: AsyncSession = Depends(get_db)) -> SystemStatsRespo
 
         logger.debug("stats: Qdrant 不可用: %s", e)
 
-
-
     return SystemStatsResponse(
-
         papers=SystemStatsPaperBlock(total=total_papers, by_status=by_status),
-
         tasks=SystemStatsTasksBlock(
-
             total=total_tasks,
-
             pending=task_pending,
-
             running=task_running,
-
             success=task_success,
-
             failed=task_failed,
-
         ),
-
         vector_store=SystemStatsVectorBlock(
-
             available=v_available,
-
             collection=chunks_collection,
-
             points_count=points_count,
-
         ),
-
         conversations=SystemStatsConversationsBlock(total=total_conv),
-
     )
 
 
-
-
-
 @router.post("/test", response_model=ConfigTestResponse)
-
 async def test_provider(body: ConfigTestBody) -> ConfigTestResponse:
-
     """对 LLM / Embed / Rerank 发起最小探测请求并测量耗时。"""
 
     t0 = time.perf_counter()
 
-
-
     def _latency() -> int:
 
         return int((time.perf_counter() - t0) * 1000)
-
-
 
     try:
 
         reload_settings()
 
         clear_provider_caches()
-
-
 
         if body.provider_type == "llm":
 
@@ -1203,32 +966,21 @@ async def test_provider(body: ConfigTestBody) -> ConfigTestResponse:
             if not llm_is_ready(cfg):
 
                 return ConfigTestResponse(
-
                     success=False,
-
                     latency_ms=_latency(),
-
                     error=(
-
                         "LLM 未就绪：若选「自定义网关」须填 Base URL；官方 API 下须 API Key"
-
                         "（Ollama 可无 Key 但须 Base；Azure 须 Key+资源 URL）。保存后再测。"
-
                     ),
-
                 )
 
             llm = get_llm_provider()
 
             await llm.chat(
-
                 [{"role": "user", "content": "hi"}],
-
             )
 
             return ConfigTestResponse(success=True, latency_ms=_latency())
-
-
 
         if body.provider_type == "embed":
 
@@ -1237,19 +989,12 @@ async def test_provider(body: ConfigTestBody) -> ConfigTestResponse:
             if not embed_is_ready(cfg):
 
                 return ConfigTestResponse(
-
                     success=False,
-
                     latency_ms=_latency(),
-
                     error=(
-
                         "Embedding 未就绪：规则同 LLM（自定义网关须 Base URL；"
-
                         "官方 API 须 Key；Ollama 须 Base）。"
-
                     ),
-
                 )
 
             emb = get_embed_provider()
@@ -1257,8 +1002,6 @@ async def test_provider(body: ConfigTestBody) -> ConfigTestResponse:
             await emb.embed(["test"])
 
             return ConfigTestResponse(success=True, latency_ms=_latency())
-
-
 
         if body.provider_type == "rerank":
 
@@ -1269,22 +1012,18 @@ async def test_provider(body: ConfigTestBody) -> ConfigTestResponse:
             except ValueError as e:
 
                 return ConfigTestResponse(
-
                     success=False,
-
                     latency_ms=_latency(),
-
                     error=str(e),
-
                 )
 
             await rr.rerank("test query", ["doc a", "doc b"], top_n=2)
 
             return ConfigTestResponse(success=True, latency_ms=_latency())
 
-
-
-        return ConfigTestResponse(success=False, latency_ms=_latency(), error="未知类型")
+        return ConfigTestResponse(
+            success=False, latency_ms=_latency(), error="未知类型"
+        )
 
     except ProviderError as e:
 
@@ -1293,27 +1032,15 @@ async def test_provider(body: ConfigTestBody) -> ConfigTestResponse:
         if body.provider_type == "llm":
 
             rb = resolve_llm_api_base(cfg) or (
-
-                OPENAI_COMPAT_DEFAULT_BASE
-
-                if cfg.LLM_PROVIDER == "openai"
-
-                else ""
-
+                OPENAI_COMPAT_DEFAULT_BASE if cfg.LLM_PROVIDER == "openai" else ""
             )
 
             logger.warning(
-
                 "LLM 探测 ProviderError provider=%s model=%s resolved_base=%s detail=%s",
-
                 cfg.LLM_PROVIDER,
-
                 cfg.LLM_MODEL,
-
                 rb or "(none)",
-
                 e,
-
             )
 
         return ConfigTestResponse(success=False, latency_ms=_latency(), error=str(e))
@@ -1325,25 +1052,14 @@ async def test_provider(body: ConfigTestBody) -> ConfigTestResponse:
         if body.provider_type == "llm":
 
             rb = resolve_llm_api_base(cfg) or (
-
-                OPENAI_COMPAT_DEFAULT_BASE
-
-                if cfg.LLM_PROVIDER == "openai"
-
-                else ""
-
+                OPENAI_COMPAT_DEFAULT_BASE if cfg.LLM_PROVIDER == "openai" else ""
             )
 
             logger.exception(
-
                 "LLM 探测未预期异常 provider=%s model=%s resolved_base=%s",
-
                 cfg.LLM_PROVIDER,
-
                 cfg.LLM_MODEL,
-
                 rb or "(none)",
-
             )
 
         return ConfigTestResponse(success=False, latency_ms=_latency(), error=str(e))
@@ -1456,7 +1172,6 @@ async def get_readiness(session: AsyncSession = Depends(get_db)) -> ReadinessRes
     return ReadinessResponse(ready=ready, checks=checks)
 
 
-
 @router.get("/multimodal")
 async def get_multimodal() -> dict:
     s = get_settings()
@@ -1468,7 +1183,10 @@ async def get_multimodal() -> dict:
         "key_configured": bool((s.MULTIMODAL_API_KEY or "").strip()),
         "api_key_preview": _mask_key(s.MULTIMODAL_API_KEY),
         "ready": (s.MULTIMODAL_PROVIDER or "none").lower() not in ("", "none")
-                 and bool((s.MULTIMODAL_API_KEY or "").strip() or (s.MULTIMODAL_BASE_URL or "").strip()),
+        and bool(
+            (s.MULTIMODAL_API_KEY or "").strip()
+            or (s.MULTIMODAL_BASE_URL or "").strip()
+        ),
     }
 
 
@@ -1484,7 +1202,9 @@ class MultimodalUpdateBody(BaseModel):
 async def update_multimodal(body: MultimodalUpdateBody) -> ProviderUpdateResponse:
     prov = (body.provider or "none").strip().lower() or "none"
     if prov not in {"none", "openai_compat"}:
-        raise HTTPException(status_code=400, detail="provider 仅支持 none 或 openai_compat")
+        raise HTTPException(
+            status_code=400, detail="provider 仅支持 none 或 openai_compat"
+        )
     updates: dict[str, str] = {"MULTIMODAL_PROVIDER": prov}
     if body.base_url:
         updates["MULTIMODAL_BASE_URL"] = body.base_url.strip()
@@ -1520,8 +1240,7 @@ async def get_tts() -> dict:
         "voice": s.TTS_VOICE,
         "key_configured": bool((s.TTS_API_KEY or "").strip()),
         "api_key_preview": _mask_key(s.TTS_API_KEY),
-        "ready": prov not in ("", "none")
-                 and bool((s.TTS_API_KEY or "").strip()),
+        "ready": prov not in ("", "none") and bool((s.TTS_API_KEY or "").strip()),
     }
 
 
@@ -1537,7 +1256,9 @@ class TtsUpdateBody(BaseModel):
 async def update_tts(body: TtsUpdateBody) -> ProviderUpdateResponse:
     prov = (body.provider or "none").strip().lower() or "none"
     if prov not in {"none", "openai", "openai_compat"}:
-        raise HTTPException(status_code=400, detail="provider 仅支持 none / openai / openai_compat")
+        raise HTTPException(
+            status_code=400, detail="provider 仅支持 none / openai / openai_compat"
+        )
     updates: dict[str, str] = {"TTS_PROVIDER": prov}
     if body.base_url:
         updates["TTS_BASE_URL"] = body.base_url.strip()
@@ -1559,4 +1280,3 @@ async def update_tts(body: TtsUpdateBody) -> ProviderUpdateResponse:
     clear_provider_caches()
     msg = "已关闭 TTS" if prov == "none" else "TTS 配置已更新"
     return ProviderUpdateResponse(message=msg)
-

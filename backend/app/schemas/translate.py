@@ -4,7 +4,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-
 TranslateMode = Literal["free", "llm"]
 
 
@@ -29,4 +28,3 @@ class TranslateFullBody(BaseModel):
     target_lang: str = "zh"
     mode: TranslateMode = "free"
     force: bool = False
-

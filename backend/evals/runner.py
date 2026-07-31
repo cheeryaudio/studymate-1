@@ -1,7 +1,7 @@
 """跑单个 case：HTTP 打 backend，parse SSE，跑断言。"""
+
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import time
@@ -111,7 +111,7 @@ async def run_case(case: EvalCase, env_summary: dict[str, str]) -> CaseResult:
         async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
             conv_id = await _create_conversation(client)
             events, final_text = await _stream_and_collect(client, conv_id, case)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         err = f"{type(e).__name__}: {e}"
 
     elapsed = time.monotonic() - start
@@ -121,7 +121,7 @@ async def run_case(case: EvalCase, env_summary: dict[str, str]) -> CaseResult:
         for fn in case.assertions:
             try:
                 ok, msg = fn(events, final_text)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 ok, msg = False, f"断言自身抛错：{type(e).__name__}: {e}"
             assertion_results.append(AssertionResult(passed=ok, message=msg))
 
@@ -145,7 +145,7 @@ async def health_check() -> tuple[bool, str]:
             r = await client.get(f"{_BACKEND_BASE}/health")
             r.raise_for_status()
             return True, f"backend 健康 ({_BACKEND_BASE})"
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return False, f"backend 不可达 ({_BACKEND_BASE}): {type(e).__name__}: {e}"
 
 
@@ -171,9 +171,9 @@ def probe_env() -> dict[str, str]:
         info["multimodal_ready"] = (
             "1" if (provider not in ("", "none") and (has_key or has_base)) else ""
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         info["probe_error"] = f"{type(e).__name__}: {e}"
     return info
 
 
-__all__ = ["run_case", "health_check", "probe_env"]
+__all__ = ["health_check", "probe_env", "run_case"]

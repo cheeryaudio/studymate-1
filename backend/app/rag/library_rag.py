@@ -6,7 +6,6 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.rag.rag_settings import clamp_rag_top_k
 from app.rag.library_helpers import (
     enrich_rag_sources,
     extract_focus_paper_id,
@@ -18,6 +17,7 @@ from app.rag.library_helpers import (
     rag_hint_message,
     search_papers_metadata,
 )
+from app.rag.rag_settings import clamp_rag_top_k
 from app.rag.retriever import Retriever
 from app.utils.logger import get_logger
 
@@ -44,7 +44,9 @@ async def gather_library_rows(
     focus_paper_id = extract_focus_paper_id(message)
     search_query = extract_rag_search_query(message, focus_paper_id=focus_paper_id)
     search_topic = extract_library_search_topic(search_query)
-    vector_query = search_topic if search_topic != search_query.strip() else search_query
+    vector_query = (
+        search_topic if search_topic != search_query.strip() else search_query
+    )
     filter_ids = [focus_paper_id] if focus_paper_id else None
 
     # topic_id 过滤：拉这个 topic 下的所有 paper_id，与 focus_paper_id 取交集
@@ -57,11 +59,43 @@ async def gather_library_rows(
         topic_paper_ids = {row[0] for row in rs.all()}
         if not topic_paper_ids:
             # 主题里没论文，直接返回空
-            return [], False, stats, type("R", (), {"chunks": [], "embed_ok": True, "search_ok": True, "rerank_ok": False, "error": None})(), focus_paper_id
+            return (
+                [],
+                False,
+                stats,
+                type(
+                    "R",
+                    (),
+                    {
+                        "chunks": [],
+                        "embed_ok": True,
+                        "search_ok": True,
+                        "rerank_ok": False,
+                        "error": None,
+                    },
+                )(),
+                focus_paper_id,
+            )
         if filter_ids:
             filter_ids = [pid for pid in filter_ids if pid in topic_paper_ids]
             if not filter_ids:
-                return [], False, stats, type("R", (), {"chunks": [], "embed_ok": True, "search_ok": True, "rerank_ok": False, "error": None})(), focus_paper_id
+                return (
+                    [],
+                    False,
+                    stats,
+                    type(
+                        "R",
+                        (),
+                        {
+                            "chunks": [],
+                            "embed_ok": True,
+                            "search_ok": True,
+                            "rerank_ok": False,
+                            "error": None,
+                        },
+                    )(),
+                    focus_paper_id,
+                )
         else:
             filter_ids = sorted(topic_paper_ids)
 
@@ -80,23 +114,47 @@ async def gather_library_rows(
                 "extracted_terms": candidates.extracted_terms,
                 "matched_entities": candidates.matched_entities,
                 "voted_papers": [
-                    {"paper_id": v.paper_id, "score": v.score, "entities": v.matched_entities}
+                    {
+                        "paper_id": v.paper_id,
+                        "score": v.score,
+                        "entities": v.matched_entities,
+                    }
                     for v in candidates.votes
                 ],
             }
             if candidates.paper_ids:
                 # 与 topic_id / focus 过滤求交
                 if filter_ids:
-                    intersect = [p for p in candidates.paper_ids if p in set(filter_ids)]
+                    intersect = [
+                        p for p in candidates.paper_ids if p in set(filter_ids)
+                    ]
                     filter_ids = intersect if intersect else filter_ids
                 else:
                     filter_ids = candidates.paper_ids
             elif strategy == "graph":
                 # 严格图谱模式：0 命中即返空
-                return [], False, stats, type("R", (), {"chunks": [], "embed_ok": True, "search_ok": True, "rerank_ok": False, "error": None})(), focus_paper_id
+                return (
+                    [],
+                    False,
+                    stats,
+                    type(
+                        "R",
+                        (),
+                        {
+                            "chunks": [],
+                            "embed_ok": True,
+                            "search_ok": True,
+                            "rerank_ok": False,
+                            "error": None,
+                        },
+                    )(),
+                    focus_paper_id,
+                )
             # hybrid 模式 + 0 命中：保持 filter_ids 不变，继续走纯向量
         except Exception as e:
-            logger.warning("[library_rag] graph strategy failed, fallback to vector: %s", e)
+            logger.warning(
+                "[library_rag] graph strategy failed, fallback to vector: %s", e
+            )
             graph_info["error"] = str(e)
 
     report = await Retriever().retrieve_report(
@@ -106,7 +164,7 @@ async def gather_library_rows(
     )
     # 把 graph_info 挂到 report 上（report 是 dataclass-like，可加属性）
     try:
-        setattr(report, "graph_rag", graph_info)
+        report.graph_rag = graph_info
     except Exception:
         pass
     rows = list(report.chunks)

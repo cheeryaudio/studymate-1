@@ -24,7 +24,9 @@ def _settings(model: str):
 
 
 @pytest.mark.asyncio
-async def test_worker_refresh_clears_embed_cache_when_env_signature_changes(monkeypatch):
+async def test_worker_refresh_clears_embed_cache_when_env_signature_changes(
+    monkeypatch,
+):
     old = _settings("old-model")
     new = _settings("new-model")
     cleared = []
@@ -37,7 +39,9 @@ async def test_worker_refresh_clears_embed_cache_when_env_signature_changes(monk
     async def fake_load_active_llm_from_db():
         llm_refreshes.append(True)
 
-    monkeypatch.setattr(active_llm, "load_active_llm_from_db", fake_load_active_llm_from_db)
+    monkeypatch.setattr(
+        active_llm, "load_active_llm_from_db", fake_load_active_llm_from_db
+    )
 
     await worker._refresh_runtime_providers()
 

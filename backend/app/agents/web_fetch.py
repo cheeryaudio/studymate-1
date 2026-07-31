@@ -34,12 +34,24 @@ def _is_allowed_url(url: str) -> tuple[bool, str]:
         "localhost",
         "127.",
         "0.0.0.0",
-        "169.254.",      # link-local / cloud metadata
+        "169.254.",  # link-local / cloud metadata
         "10.",
-        "172.16.", "172.17.", "172.18.", "172.19.",
-        "172.20.", "172.21.", "172.22.", "172.23.",
-        "172.24.", "172.25.", "172.26.", "172.27.",
-        "172.28.", "172.29.", "172.30.", "172.31.",
+        "172.16.",
+        "172.17.",
+        "172.18.",
+        "172.19.",
+        "172.20.",
+        "172.21.",
+        "172.22.",
+        "172.23.",
+        "172.24.",
+        "172.25.",
+        "172.26.",
+        "172.27.",
+        "172.28.",
+        "172.29.",
+        "172.30.",
+        "172.31.",
         "192.168.",
         "host.docker.internal",
     )
@@ -80,7 +92,9 @@ async def fetch_url(
         ) as client:
             resp = await client.get(url)
             resp.raise_for_status()
-            ctype_ = (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
+            ctype_ = (
+                (resp.headers.get("content-type") or "").lower().split(";")[0].strip()
+            )
             # status_code 必须从闭包里传出去：resp 是 _call 的局部变量，
             # 外层 return 处引用不到（历史 bug：NameError on happy path）。
             return resp.content, ctype_, str(resp.url), resp.status_code

@@ -15,10 +15,11 @@
 - echo(text):   原样回声
 - get_time():    返回当前 ISO 8601 时间字符串
 """
+
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import mcp.server.stdio
 import mcp.types as types
@@ -61,7 +62,7 @@ async def call_tool(name: str, arguments: dict) -> list[types.TextContent]:
         return [
             types.TextContent(
                 type="text",
-                text=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                text=datetime.now(UTC).isoformat(timespec="seconds"),
             )
         ]
     return [types.TextContent(type="text", text=f"unknown tool: {name}")]

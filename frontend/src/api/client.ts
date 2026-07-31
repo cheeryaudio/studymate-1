@@ -28,6 +28,7 @@ import type {
   LLMPreset,
   LLMPresetList,
   RagMeta,
+  ResearchTaskSummary,
   SearchResult,
   SkillMatchInfo,
   ToolRouteInfo,
@@ -468,6 +469,25 @@ export const chatApi = {
 
   async deleteConversation(id: string): Promise<void> {
     await axiosInstance.delete(`/api/chat/conversations/${encodeURIComponent(id)}`);
+  },
+
+  /**
+   * 这轮对话对应的「研究任务」摘要（没升格时返回 null）。
+   * 会话不再是一次性的问答框——一旦下过论文就会攒成一个任务。
+   */
+  async getConversationTask(id: string): Promise<ResearchTaskSummary | null> {
+    const { data } = await axiosInstance.get<{ task: ResearchTaskSummary | null }>(
+      `/api/chat/conversations/${encodeURIComponent(id)}/task`,
+    );
+    return data.task ?? null;
+  },
+
+  /** 手动把当前对话升格成研究任务。 */
+  async promoteConversationToTask(id: string): Promise<ResearchTaskSummary> {
+    const { data } = await axiosInstance.post<{ task: ResearchTaskSummary }>(
+      `/api/chat/conversations/${encodeURIComponent(id)}/task`,
+    );
+    return data.task;
   },
 
   /**

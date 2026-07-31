@@ -5,9 +5,10 @@ import asyncio
 import json
 import re
 import uuid
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import BackgroundTasks
 from sqlalchemy import select
@@ -15,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.search_agent import SearchAgent
 from app.api.papers import _run_preprocess_and_vectorize
-from app.api.tasks import queue_download_task
+from app.models.paper import Paper, PaperStatus
+from app.models.task import AgentTask, TaskStatus, TaskType
 from app.queue import (
     enqueue_download,
     enqueue_graph_batch,
@@ -23,8 +25,6 @@ from app.queue import (
     enqueue_preprocess_vectorize,
     enqueue_vectorize_task,
 )
-from app.models.paper import Paper, PaperStatus
-from app.models.task import AgentTask, TaskStatus, TaskType
 from app.rag.library_helpers import (
     extract_library_search_topic,
     get_library_stats,
@@ -32,13 +32,16 @@ from app.rag.library_helpers import (
     search_papers_metadata,
 )
 from app.rag.paper_identity import expanded_search_limit
+from app.services.downloads import queue_download_task
 from app.utils.logger import get_logger
 from app.utils.paper_delete import hard_delete_paper
 
 logger = get_logger(__name__)
 
 
-def _fire_and_forget(coro: Awaitable[Any], *, label: str = "background") -> asyncio.Task:
+def _fire_and_forget(
+    coro: Awaitable[Any], *, label: str = "background"
+) -> asyncio.Task:
     """立即在当前 event loop 起一个任务执行 coro，不阻塞调用方。
 
     用来替代 FastAPI BackgroundTasks.add_task 在 SSE 流式工具里使用——
@@ -62,9 +65,10 @@ def _fire_and_forget(coro: Awaitable[Any], *, label: str = "background") -> asyn
 @dataclass
 class PlanItem:
     """任务清单中的一项。Allen 通过 update_task_plan 工具操作。"""
-    content: str        # 祈使式描述："调研 RAG 的 5 个变体"
-    active_form: str    # 进行时描述："正在调研 RAG 的 5 个变体"（前端展示用）
-    status: str         # pending | in_progress | completed
+
+    content: str  # 祈使式描述："调研 RAG 的 5 个变体"
+    active_form: str  # 进行时描述："正在调研 RAG 的 5 个变体"（前端展示用）
+    status: str  # pending | in_progress | completed
 
 
 @dataclass
@@ -98,8 +102,7 @@ class ToolResult:
 
 # 工具 schema 清单已拆到 tool_specs.py；此处 re-export 保持 `from app.agents.agent_executor
 # import TOOL_SPECS` 等既有调用点不变（且是同一个 list 对象，MCP 的 extend 仍生效）。
-from app.agents.tool_specs import TOOL_SPECS, tools_prompt_block  # noqa: E402,F401
-
+from app.agents.tool_specs import TOOL_SPECS, tools_prompt_block  # noqa: F401
 
 
 async def _find_paper(session: AsyncSession, paper_id: str) -> Paper | None:
@@ -118,7 +121,7 @@ async def execute_tool(
         return await asyncio.wait_for(
             _execute_tool_impl(ctx, name, arguments), timeout=180.0
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning("[agent_executor] tool %s timed out >180s", name)
         return ToolResult(
             ok=False,
@@ -140,7 +143,7 @@ async def _execute_tool_impl(
                 return await asyncio.wait_for(
                     _tool_search_external(ctx, args), timeout=240.0
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return ToolResult(
                     ok=False,
                     summary=(
@@ -168,10 +171,7 @@ async def _tool_library_overview(ctx: AgentContext) -> ToolResult:
         select(Paper).order_by(Paper.updated_at.desc()).limit(12)
     )
     papers = list(result.scalars().all())
-    titles = [
-        f"- [{p.status.value}] {p.title or '无标题'} (id={p.id})"
-        for p in papers
-    ]
+    titles = [f"- [{p.status.value}] {p.title or '无标题'} (id={p.id})" for p in papers]
     summary = (
         f"文献库共 {stats['total']} 篇，已向量化 {stats['vectorized']} 篇，"
         f"有 PDF {stats['with_pdf']} 篇，流水线待处理 {stats['pending_pipeline']} 篇。"
@@ -235,7 +235,11 @@ async def _tool_search_local(ctx: AgentContext, args: dict) -> ToolResult:
             {"papers": [], "query": topic or query},
         )
     papers = [
-        {"paper_id": r["paper_id"], "title": r.get("title"), "text": r.get("text", "")[:300]}
+        {
+            "paper_id": r["paper_id"],
+            "title": r.get("title"),
+            "text": r.get("text", "")[:300],
+        }
         for r in rows
     ]
     return ToolResult(
@@ -258,7 +262,9 @@ async def _tool_query_rag(ctx: AgentContext, args: dict) -> ToolResult:
     topic_id = (str(args.get("topic_id") or "").strip()) or None
     strategy = (str(args.get("strategy") or "hybrid").strip().lower()) or "hybrid"
     if strategy not in ("vector", "graph", "hybrid"):
-        return ToolResult(False, f"strategy 非法：{strategy}", {"error": "bad_strategy"})
+        return ToolResult(
+            False, f"strategy 非法：{strategy}", {"error": "bad_strategy"}
+        )
 
     # ---- 检索前 query planning：agent 可传 sub_queries 拆复杂/多跳问题 ----
     raw_subs = args.get("sub_queries")
@@ -272,7 +278,9 @@ async def _tool_query_rag(ctx: AgentContext, args: dict) -> ToolResult:
     if not queries:
         single = (args.get("question") or ctx.user_message or "").strip()
         if not single:
-            return ToolResult(False, "question / sub_queries 均为空。", {"error": "empty_question"})
+            return ToolResult(
+                False, "question / sub_queries 均为空。", {"error": "empty_question"}
+            )
         queries = [single]
 
     # ---- 逐子查询检索（共享 ctx.session 串行）→ 合并去重 → grade 取最好一档 ----
@@ -397,16 +405,16 @@ async def _tool_set_rag_top_k(ctx: AgentContext, args: dict) -> ToolResult:
 async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
     import asyncio as _asyncio
 
-    from app.api.chat import (
-        _batch_out,
-        _create_candidate_batch,
-        _filter_papers_by_relevance,
-        _parse_search_request,
-    )
-    from app.agents.memory_store import get_research_focus
     from app.agents.download_agent import assess_download_risk, check_oa_status
+    from app.agents.memory_store import get_research_focus
     from app.config import get_settings as _gs
     from app.rag.paper_identity import identity_keys
+    from app.services.candidates import (
+        batch_out,
+        create_candidate_batch,
+        filter_papers_by_relevance,
+        parse_search_request,
+    )
 
     # 长期研究方向：进 query 构造 + relevance 过滤两道闸门
     research_focus = ""
@@ -420,7 +428,7 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
         parsed_query = query
         parsed_max = max(1, min(20, int(args.get("max_results") or 5)))
     else:
-        parsed_query, parsed_max = await _parse_search_request(
+        parsed_query, parsed_max = await parse_search_request(
             ctx.user_message, ctx.literature_sources, research_focus=research_focus
         )
 
@@ -432,7 +440,9 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
         # OpenAlex 在搜索阶段已带回确定的 OA 信号（open + 直链，或 closed）——
         # 直接复用，省去一次 Unpaywall 往返；仅当缺失/unknown 时才回查 Unpaywall。
         pre_status = meta.get("oa_status")
-        if pre_status in ("open", "closed") and (pre_status == "closed" or meta.get("oa_url")):
+        if pre_status in ("open", "closed") and (
+            pre_status == "closed" or meta.get("oa_url")
+        ):
             info = {
                 "oa_status": pre_status,
                 "oa_url": meta.get("oa_url"),
@@ -466,7 +476,9 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
             "download_risk": risk,
         }
 
-    async def _run_round(round_query: str, raw_limit: int) -> tuple[list[dict], list[dict], list[dict]]:
+    async def _run_round(
+        round_query: str, raw_limit: int
+    ) -> tuple[list[dict], list[dict], list[dict]]:
         """跑一轮：search → relevance gate → OA pre-check。返回 (papers_with_oa, oa_summaries, relevance_rejected)。"""
         task = await search_agent.create_task(
             "search",
@@ -483,7 +495,7 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
 
         rejected_local: list[dict] = []
         if settings.CHAT_SEARCH_RELEVANCE_GATE and round_papers:
-            kept, rejected = await _filter_papers_by_relevance(
+            kept, rejected = await filter_papers_by_relevance(
                 ctx.user_message or round_query,
                 round_papers,
                 settings.CHAT_SEARCH_RELEVANCE_THRESHOLD,
@@ -492,7 +504,8 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
             if rejected:
                 logger.info(
                     "[search_external] relevance gate: kept %d/%d, dropped %s",
-                    len(kept), len(round_papers),
+                    len(kept),
+                    len(round_papers),
                     [(r["title"][:60], r["score"]) for r in rejected],
                 )
                 rejected_local = rejected
@@ -501,7 +514,9 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
         oa_summaries_local: list[dict] = []
         if round_papers:
             try:
-                oa_summaries_local = await _asyncio.gather(*[_annotate_oa(p) for p in round_papers])
+                oa_summaries_local = await _asyncio.gather(
+                    *[_annotate_oa(p) for p in round_papers]
+                )
             except Exception as e:
                 logger.warning("OA pre-check failed (non-fatal): %s", e)
         return round_papers, oa_summaries_local, rejected_local
@@ -544,7 +559,10 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
         if topup_limit > r1_raw_limit:
             logger.info(
                 "[search_external] top-up: round1 gave %d downloadable, target %d (deficit %d) → search %d more",
-                len(downloadable), parsed_max, deficit, topup_limit,
+                len(downloadable),
+                parsed_max,
+                deficit,
+                topup_limit,
             )
             r2_papers, oa2, rej2 = await _run_round(parsed_query, topup_limit)
             oa_summaries = oa_summaries + oa2
@@ -553,7 +571,9 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
                 if not _take(p):
                     continue
                 risk = p.get("download_risk")
-                (downloadable if risk in ("low", "medium") else undownloadable).append(p)
+                (downloadable if risk in ("low", "medium") else undownloadable).append(
+                    p
+                )
             topped_up = True
 
     # 排序：low 优先于 medium（保持相关度顺序内的相对位置）
@@ -581,7 +601,7 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
     risk_high = sum(1 for s in oa_summaries if s.get("download_risk") == "high")
     risk_blocked = sum(1 for s in oa_summaries if s.get("download_risk") == "blocked")
 
-    batch = await _create_candidate_batch(
+    batch = await create_candidate_batch(
         ctx.session,
         ctx.conversation_id,
         ctx.assistant_message_id,
@@ -590,7 +610,7 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
         limit=parsed_max,
     )
 
-    batch_out = await _batch_out(ctx.session, batch)
+    batch_out = await batch_out(ctx.session, batch)
     n = len(batch_out.candidates)
     sse = [
         {
@@ -617,7 +637,9 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
                 f"⚠ 实际只凑出 {n} 篇可下载候选（用户期望 {parsed_max}）。"
                 "可以换 query 重试，或主动告知用户允许 high-risk 出版方候选（目前默认严筛）。"
             )
-        parts.append("准备好后用 confirm_pending_downloads 排队，并务必跟进 wait_for_paper_pipeline。")
+        parts.append(
+            "准备好后用 confirm_pending_downloads 排队，并务必跟进 wait_for_paper_pipeline。"
+        )
     else:
         if undownloadable:
             parts.append(
@@ -625,11 +647,15 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
                 "建议换关键词或用 find_alternative_source 找 arXiv preprint 版本。"
             )
         else:
-            parts.append("外网检索完成，但搜到的结果与库内重复或全部被相关性过滤剔除，未生成新的下载候选。")
+            parts.append(
+                "外网检索完成，但搜到的结果与库内重复或全部被相关性过滤剔除，未生成新的下载候选。"
+            )
     if rejected_summaries:
         parts.append(
             f"（已剔除 {len(rejected_summaries)} 篇与研究方向不符的结果，最低分例："
-            + ", ".join(f"{r['title'][:30]}({r['score']:.1f})" for r in rejected_summaries[:3])
+            + ", ".join(
+                f"{r['title'][:30]}({r['score']:.1f})" for r in rejected_summaries[:3]
+            )
             + "）"
         )
     summary = " ".join(parts)
@@ -667,13 +693,18 @@ async def _tool_search_external(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 async def _tool_confirm_downloads(ctx: AgentContext) -> ToolResult:
-    from app.api.chat import _latest_pending_batch, _queue_candidate_downloads
+    from app.services.candidates import (
+        latest_pending_batch,
+        queue_candidate_downloads,
+    )
 
-    batch = await _latest_pending_batch(ctx.session, ctx.conversation_id)
+    batch = await latest_pending_batch(ctx.session, ctx.conversation_id)
     if batch is None:
         return ToolResult(False, "当前会话没有待确认的下载候选批次。", {})
-    n = await _queue_candidate_downloads(ctx.session, batch, ctx.background_tasks)
-    return ToolResult(True, f"已为 {n} 篇候选创建下载任务，可在任务动态查看进度。", {"queued": n})
+    n = await queue_candidate_downloads(ctx.session, batch, ctx.background_tasks)
+    return ToolResult(
+        True, f"已为 {n} 篇候选创建下载任务，可在任务动态查看进度。", {"queued": n}
+    )
 
 
 async def _tool_queue_download(ctx: AgentContext, args: dict) -> ToolResult:
@@ -723,7 +754,7 @@ async def _tool_ingest(ctx: AgentContext, args: dict) -> ToolResult:
     if not (paper.local_path or "").strip():
         return ToolResult(False, "文献尚无 PDF，请先下载。", {})
     paper.status = PaperStatus.preprocessing
-    paper.updated_at = datetime.now(timezone.utc)
+    paper.updated_at = datetime.now(UTC)
     await ctx.session.commit()
     await enqueue_preprocess_vectorize(paper.id)
     return ToolResult(
@@ -762,7 +793,9 @@ async def _tool_summarize_library(ctx: AgentContext, args: dict) -> ToolResult:
 
 async def _tool_suggest_angles(ctx: AgentContext, args: dict) -> ToolResult:
     topic = (args.get("topic") or ctx.user_message).strip()
-    rag = await _tool_query_rag(ctx, {"question": f"基于文献库，与「{topic}」相关的已有研究有哪些？"})
+    rag = await _tool_query_rag(
+        ctx, {"question": f"基于文献库，与「{topic}」相关的已有研究有哪些？"}
+    )
     return ToolResult(
         True,
         f"已检索文献库上下文。\n{rag.summary[:1500]}",
@@ -772,7 +805,6 @@ async def _tool_suggest_angles(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 async def _tool_extract_graph(ctx: AgentContext, args: dict) -> ToolResult:
-    from app.api.graph import _run_graph_batch, _run_graph_task
 
     if args.get("all_vectorized"):
         result = await ctx.session.execute(
@@ -796,7 +828,11 @@ async def _tool_extract_graph(ctx: AgentContext, args: dict) -> ToolResult:
             )
         await ctx.session.commit()
         await enqueue_graph_batch(task_ids, paper_ids, 2)
-        return ToolResult(True, f"已为 {len(paper_ids)} 篇文献排队图谱抽取。", {"count": len(paper_ids)})
+        return ToolResult(
+            True,
+            f"已为 {len(paper_ids)} 篇文献排队图谱抽取。",
+            {"count": len(paper_ids)},
+        )
 
     pid = str(args.get("paper_id") or "").strip()
     if not pid:
@@ -878,7 +914,9 @@ async def _tool_delete_papers(ctx: AgentContext, args: dict) -> ToolResult:
         raw_ids = [raw_ids]
     paper_ids = [str(p).strip() for p in raw_ids if str(p).strip()][:20]
     if not paper_ids:
-        return ToolResult(False, "请提供 paper_ids 列表。", {"error": "missing_paper_ids"})
+        return ToolResult(
+            False, "请提供 paper_ids 列表。", {"error": "missing_paper_ids"}
+        )
 
     deleted: list[dict[str, str]] = []
     not_found: list[str] = []
@@ -906,6 +944,7 @@ async def _tool_delete_papers(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 # ---------- Phase A: read-only tools ----------
+
 
 async def _tool_get_paper_detail(ctx: AgentContext, args: dict) -> ToolResult:
     pid = str(args.get("paper_id") or "").strip()
@@ -948,7 +987,9 @@ async def _tool_get_paper_text(ctx: AgentContext, args: dict) -> ToolResult:
     except Exception as e:
         # _ensure_paper_text raises HTTPException; surface its detail
         detail = getattr(e, "detail", None) or str(e)
-        return ToolResult(False, f"无法抽取正文：{detail}", {"paper_id": pid, "error": str(detail)})
+        return ToolResult(
+            False, f"无法抽取正文：{detail}", {"paper_id": pid, "error": str(detail)}
+        )
     text = (extracted.content or "").strip()
     truncated = len(text) > max_chars
     body = text[:max_chars]
@@ -970,6 +1011,7 @@ async def _tool_get_paper_text(ctx: AgentContext, args: dict) -> ToolResult:
 
 async def _tool_list_conversations(ctx: AgentContext, args: dict) -> ToolResult:
     from sqlalchemy import func as _func
+
     from app.models.conversation import Conversation, Message
 
     limit = max(1, min(int(args.get("limit") or 30), 100))
@@ -1006,7 +1048,9 @@ async def _tool_get_conversation_messages(ctx: AgentContext, args: dict) -> Tool
 
     conv_id = str(args.get("conversation_id") or "").strip()
     if not conv_id:
-        return ToolResult(False, "缺少 conversation_id。", {"error": "missing_conversation_id"})
+        return ToolResult(
+            False, "缺少 conversation_id。", {"error": "missing_conversation_id"}
+        )
     conv = await ctx.session.get(Conversation, conv_id)
     if conv is None:
         return ToolResult(False, f"会话不存在：{conv_id}", {"conversation_id": conv_id})
@@ -1059,6 +1103,7 @@ async def _tool_list_pending_papers(ctx: AgentContext, args: dict) -> ToolResult
 
 async def _tool_get_graph_data(ctx: AgentContext, args: dict) -> ToolResult:
     import json as _json
+
     from app.models.graph import GraphEntity, GraphRelation
 
     paper_id = (args.get("paper_id") or "").strip() or None
@@ -1068,7 +1113,9 @@ async def _tool_get_graph_data(ctx: AgentContext, args: dict) -> ToolResult:
         min_importance = 0.6
     min_importance = max(0.0, min(1.0, min_importance))
     types_raw = (args.get("entity_types") or "").strip()
-    types_set = {x.strip() for x in types_raw.split(",") if x.strip()} if types_raw else None
+    types_set = (
+        {x.strip() for x in types_raw.split(",") if x.strip()} if types_raw else None
+    )
 
     stmt_e = select(GraphEntity).where(GraphEntity.importance_score >= min_importance)
     if types_set:
@@ -1165,6 +1212,7 @@ async def _tool_get_paper_tasks(ctx: AgentContext, args: dict) -> ToolResult:
 
 # ---------- Phase B: action tools ----------
 
+
 async def _tool_translate_selection(ctx: AgentContext, args: dict) -> ToolResult:
     from app.providers.base import ProviderError
     from app.providers.translation import translate_text
@@ -1199,7 +1247,8 @@ async def _tool_translate_selection(ctx: AgentContext, args: dict) -> ToolResult
 
 
 async def _tool_translate_full_paper(ctx: AgentContext, args: dict) -> ToolResult:
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from app.api.translate import (
         _ensure_text,
         _get_or_create_translation,
@@ -1255,7 +1304,7 @@ async def _tool_translate_full_paper(ctx: AgentContext, args: dict) -> ToolResul
     row.status = PaperTranslationStatus.running
     row.body_text_path = str(paper_body_path(paper.id).resolve())
     row.error_message = None
-    row.updated_at = datetime.now(timezone.utc)
+    row.updated_at = datetime.now(UTC)
     await ctx.session.commit()
 
     try:
@@ -1273,7 +1322,7 @@ async def _tool_translate_full_paper(ctx: AgentContext, args: dict) -> ToolResul
         row.char_count = len(translated)
         row.status = PaperTranslationStatus.done
         row.error_message = None
-        row.updated_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(UTC)
         await ctx.session.commit()
         return ToolResult(
             True,
@@ -1288,13 +1337,13 @@ async def _tool_translate_full_paper(ctx: AgentContext, args: dict) -> ToolResul
     except ProviderError as e:
         row.status = PaperTranslationStatus.failed
         row.error_message = str(e)
-        row.updated_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(UTC)
         await ctx.session.commit()
         return ToolResult(False, f"翻译失败（provider）：{e}", {"paper_id": pid})
     except Exception as e:
         row.status = PaperTranslationStatus.failed
         row.error_message = str(e)
-        row.updated_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(UTC)
         await ctx.session.commit()
         return ToolResult(False, f"翻译失败：{e}", {"paper_id": pid})
 
@@ -1302,10 +1351,8 @@ async def _tool_translate_full_paper(ctx: AgentContext, args: dict) -> ToolResul
 async def _tool_retry_task(ctx: AgentContext, args: dict) -> ToolResult:
     from app.api.tasks import (
         _background_analyze,
-        _background_download,
         _background_preprocess,
         _background_search,
-        _background_vectorize,
     )
 
     tid = str(args.get("task_id") or "").strip()
@@ -1336,14 +1383,15 @@ async def _tool_retry_task(ctx: AgentContext, args: dict) -> ToolResult:
     elif task.task_type == TaskType.analyze:
         _fire_and_forget(_background_analyze(task.id), label="_background_analyze")
     elif task.task_type == TaskType.preprocess:
-        _fire_and_forget(_background_preprocess(task.id), label="_background_preprocess")
+        _fire_and_forget(
+            _background_preprocess(task.id), label="_background_preprocess"
+        )
     elif task.task_type == TaskType.vectorize:
         pid = str(inp.get("paper_id") or task.related_paper_id or "")
         if not pid:
             return ToolResult(False, "向量化任务缺少 paper_id。", {"task_id": tid})
         await enqueue_vectorize_task(task.id, pid)
     elif task.task_type == TaskType.graph:
-        from app.api.graph import _run_graph_task
 
         pid = str(inp.get("paper_id") or task.related_paper_id or "")
         if not pid:
@@ -1374,7 +1422,9 @@ async def _tool_cancel_task(ctx: AgentContext, args: dict) -> ToolResult:
     task_type = task.task_type.value
     await ctx.session.delete(task)
     await ctx.session.commit()
-    note = "（注意：运行中任务后台进程不会被中断，只是删除了记录）" if was_running else ""
+    note = (
+        "（注意：运行中任务后台进程不会被中断，只是删除了记录）" if was_running else ""
+    )
     return ToolResult(
         True,
         f"已删除任务记录 {tid}（{task_type}）。{note}",
@@ -1383,13 +1433,16 @@ async def _tool_cancel_task(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 async def _tool_rename_conversation(ctx: AgentContext, args: dict) -> ToolResult:
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from app.models.conversation import Conversation
 
     conv_id = str(args.get("conversation_id") or "").strip()
     title = str(args.get("title") or "").strip()
     if not conv_id:
-        return ToolResult(False, "缺少 conversation_id。", {"error": "missing_conversation_id"})
+        return ToolResult(
+            False, "缺少 conversation_id。", {"error": "missing_conversation_id"}
+        )
     if not title:
         return ToolResult(False, "标题不能为空。", {"error": "empty_title"})
     conv = await ctx.session.get(Conversation, conv_id)
@@ -1397,7 +1450,7 @@ async def _tool_rename_conversation(ctx: AgentContext, args: dict) -> ToolResult
         return ToolResult(False, f"会话不存在：{conv_id}", {"conversation_id": conv_id})
     old = conv.title
     conv.title = title
-    conv.updated_at = datetime.now(timezone.utc)
+    conv.updated_at = datetime.now(UTC)
     await ctx.session.commit()
     return ToolResult(
         True,
@@ -1407,6 +1460,7 @@ async def _tool_rename_conversation(ctx: AgentContext, args: dict) -> ToolResult
 
 
 # ---------- Phase D: destructive tools (require confirmed=true) ----------
+
 
 async def _tool_delete_conversation(ctx: AgentContext, args: dict) -> ToolResult:
     from app.models.conversation import Conversation
@@ -1419,7 +1473,9 @@ async def _tool_delete_conversation(ctx: AgentContext, args: dict) -> ToolResult
         )
     conv_id = str(args.get("conversation_id") or "").strip()
     if not conv_id:
-        return ToolResult(False, "缺少 conversation_id。", {"error": "missing_conversation_id"})
+        return ToolResult(
+            False, "缺少 conversation_id。", {"error": "missing_conversation_id"}
+        )
     conv = await ctx.session.get(Conversation, conv_id)
     if conv is None:
         return ToolResult(False, f"会话不存在：{conv_id}", {"conversation_id": conv_id})
@@ -1435,6 +1491,7 @@ async def _tool_delete_conversation(ctx: AgentContext, args: dict) -> ToolResult
 
 async def _tool_delete_graph_entity(ctx: AgentContext, args: dict) -> ToolResult:
     from sqlalchemy import delete as _sa_delete
+
     from app.models.graph import GraphEntity, GraphRelation
 
     if not args.get("confirmed"):
@@ -1465,8 +1522,11 @@ async def _tool_delete_graph_entity(ctx: AgentContext, args: dict) -> ToolResult
 
 
 async def _tool_force_paper_status(ctx: AgentContext, args: dict) -> ToolResult:
-    from datetime import datetime, timezone
-    from app.api.papers import _move_pending_to_vectorize_job, _run_preprocess_and_vectorize
+    from datetime import datetime
+
+    from app.api.papers import (
+        _move_pending_to_vectorize_job,
+    )
 
     if not args.get("confirmed"):
         return ToolResult(
@@ -1495,12 +1555,15 @@ async def _tool_force_paper_status(ctx: AgentContext, args: dict) -> ToolResult:
 
     prev = paper.status
     paper.status = new_status
-    paper.updated_at = datetime.now(timezone.utc)
+    paper.updated_at = datetime.now(UTC)
     await ctx.session.commit()
 
     triggered: list[str] = []
     if prev == PaperStatus.pending_review and new_status == PaperStatus.preprocessing:
-        _fire_and_forget(asyncio.to_thread(_move_pending_to_vectorize_job, pid), label="_move_pending_to_vectorize_job")
+        _fire_and_forget(
+            asyncio.to_thread(_move_pending_to_vectorize_job, pid),
+            label="_move_pending_to_vectorize_job",
+        )
         triggered.append("move_pending_to_vectorize")
     if new_status == PaperStatus.preprocessing:
         await enqueue_preprocess_vectorize(pid)
@@ -1522,7 +1585,7 @@ async def _tool_force_paper_status(ctx: AgentContext, args: dict) -> ToolResult:
 # ---------- Phase C: configuration tools (write to .env, with backup + rollback) ----------
 
 # 后端 .env 路径与 config_api 共享。
-from pathlib import Path as _Path  # noqa: E402
+from pathlib import Path as _Path
 
 _BACKEND_ROOT = _Path(__file__).resolve().parent.parent.parent
 _ENV_PATH = _BACKEND_ROOT / ".env"
@@ -1582,7 +1645,11 @@ async def _tool_switch_llm_provider(ctx: AgentContext, args: dict) -> ToolResult
     base_url = str(args.get("base_url") or "").strip()
     conn_mode = str(args.get("connection_mode") or "official_api").strip()
     if conn_mode not in ("official_api", "custom_gateway"):
-        return ToolResult(False, f"connection_mode 非法：{conn_mode}", {"error": "bad_connection_mode"})
+        return ToolResult(
+            False,
+            f"connection_mode 非法：{conn_mode}",
+            {"error": "bad_connection_mode"},
+        )
     if not provider or not model:
         return ToolResult(False, "缺少 provider 或 model。", {"error": "missing_args"})
 
@@ -1600,7 +1667,11 @@ async def _tool_switch_llm_provider(ctx: AgentContext, args: dict) -> ToolResult
         return ToolResult(
             False,
             f"切换失败已回滚：{res['error']}",
-            {"rolled_back": True, "backup_path": res.get("backup_path"), "error": res["error"]},
+            {
+                "rolled_back": True,
+                "backup_path": res.get("backup_path"),
+                "error": res["error"],
+            },
         )
     return ToolResult(
         True,
@@ -1610,7 +1681,9 @@ async def _tool_switch_llm_provider(ctx: AgentContext, args: dict) -> ToolResult
 
 
 async def _tool_switch_embed_provider(ctx: AgentContext, args: dict) -> ToolResult:
-    from sqlalchemy import func as _func, or_ as _or
+    from sqlalchemy import func as _func
+    from sqlalchemy import or_ as _or
+
     from app.config import get_settings as _gs
     from app.rag.collection_names import (
         chunks_collection_for,
@@ -1629,7 +1702,11 @@ async def _tool_switch_embed_provider(ctx: AgentContext, args: dict) -> ToolResu
     base_url = str(args.get("base_url") or "").strip()
     conn_mode = str(args.get("connection_mode") or "official_api").strip()
     if conn_mode not in ("official_api", "custom_gateway"):
-        return ToolResult(False, f"connection_mode 非法：{conn_mode}", {"error": "bad_connection_mode"})
+        return ToolResult(
+            False,
+            f"connection_mode 非法：{conn_mode}",
+            {"error": "bad_connection_mode"},
+        )
     if not provider or not model:
         return ToolResult(False, "缺少 provider 或 model。", {"error": "missing_args"})
 
@@ -1670,20 +1747,28 @@ async def _tool_switch_embed_provider(ctx: AgentContext, args: dict) -> ToolResu
         return ToolResult(
             False,
             f"切换失败已回滚：{res['error']}",
-            {"rolled_back": True, "backup_path": res.get("backup_path"), "error": res["error"]},
+            {
+                "rolled_back": True,
+                "backup_path": res.get("backup_path"),
+                "error": res["error"],
+            },
         )
 
     new_chunks = chunks_collection_for(provider, model)
     new_memory = memory_collection_for(provider, model)
     summary = f"Embedding 已切换为 {provider} / {model}，自检通过。"
-    summary += f"\n新文献集合：{new_chunks}；新记忆集合：{new_memory}（首次写入时自动建）。"
+    summary += (
+        f"\n新文献集合：{new_chunks}；新记忆集合：{new_memory}（首次写入时自动建）。"
+    )
     if will_be_stale > 0:
         summary += (
             f"\n⚠ 库里 {will_be_stale} / {total_vectorized} 篇用旧 embed 模型向量化，"
             "在新模型下不会出现在 RAG 检索结果中，可对这些论文重新调 ingest_paper 重做向量化。"
         )
     elif total_vectorized > 0 and same_target:
-        summary += f"\n（目标 provider/model 未变，{total_vectorized} 篇向量仍直接可用。）"
+        summary += (
+            f"\n（目标 provider/model 未变，{total_vectorized} 篇向量仍直接可用。）"
+        )
     summary += f"\n备份：{res.get('backup_path')}"
 
     return ToolResult(
@@ -1715,7 +1800,9 @@ async def _tool_update_rag_settings(ctx: AgentContext, args: dict) -> ToolResult
     top_k_raw = args.get("top_k")
     use_rerank_raw = args.get("use_rerank")
     if top_k_raw is None and use_rerank_raw is None:
-        return ToolResult(False, "请至少提供 top_k 或 use_rerank。", {"error": "no_change"})
+        return ToolResult(
+            False, "请至少提供 top_k 或 use_rerank。", {"error": "no_change"}
+        )
 
     updates: dict[str, str] = {}
     parts: list[str] = []
@@ -1723,7 +1810,9 @@ async def _tool_update_rag_settings(ctx: AgentContext, args: dict) -> ToolResult
         try:
             top_k = clamp_rag_top_k(int(top_k_raw))
         except (TypeError, ValueError):
-            return ToolResult(False, f"top_k 非整数：{top_k_raw}", {"error": "bad_top_k"})
+            return ToolResult(
+                False, f"top_k 非整数：{top_k_raw}", {"error": "bad_top_k"}
+            )
         updates["RAG_TOP_K"] = str(top_k)
         parts.append(f"top_k={top_k}")
     if use_rerank_raw is not None:
@@ -1735,7 +1824,11 @@ async def _tool_update_rag_settings(ctx: AgentContext, args: dict) -> ToolResult
         return ToolResult(
             False,
             f"RAG 设置写入失败已回滚：{res['error']}",
-            {"rolled_back": True, "backup_path": res.get("backup_path"), "error": res["error"]},
+            {
+                "rolled_back": True,
+                "backup_path": res.get("backup_path"),
+                "error": res["error"],
+            },
         )
     return ToolResult(
         True,
@@ -1744,7 +1837,9 @@ async def _tool_update_rag_settings(ctx: AgentContext, args: dict) -> ToolResult
     )
 
 
-async def _tool_update_translation_provider(ctx: AgentContext, args: dict) -> ToolResult:
+async def _tool_update_translation_provider(
+    ctx: AgentContext, args: dict
+) -> ToolResult:
     if not args.get("confirmed"):
         return ToolResult(
             False,
@@ -1761,7 +1856,9 @@ async def _tool_update_translation_provider(ctx: AgentContext, args: dict) -> To
 
     updates: dict[str, str] = {
         "FREE_TRANSLATE_PROVIDER": provider,
-        "FREE_TRANSLATE_BASE_URL": str(args.get("libretranslate_base_url") or "").strip()
+        "FREE_TRANSLATE_BASE_URL": str(
+            args.get("libretranslate_base_url") or ""
+        ).strip()
         or "https://libretranslate.com",
     }
     if str(args.get("libretranslate_api_key") or "").strip():
@@ -1776,7 +1873,11 @@ async def _tool_update_translation_provider(ctx: AgentContext, args: dict) -> To
         return ToolResult(
             False,
             f"切换失败已回滚：{res['error']}",
-            {"rolled_back": True, "backup_path": res.get("backup_path"), "error": res["error"]},
+            {
+                "rolled_back": True,
+                "backup_path": res.get("backup_path"),
+                "error": res["error"],
+            },
         )
     return ToolResult(
         True,
@@ -1787,6 +1888,7 @@ async def _tool_update_translation_provider(ctx: AgentContext, args: dict) -> To
 
 async def _tool_run_system_self_check(ctx: AgentContext, args: dict) -> ToolResult:
     import time as _time
+
     from app.config import embed_is_ready, get_settings, llm_is_ready, reload_settings
     from app.providers.registry import (
         clear_provider_caches,
@@ -1809,12 +1911,20 @@ async def _tool_run_system_self_check(ctx: AgentContext, args: dict) -> ToolResu
     async def _check_llm() -> dict[str, Any]:
         t0 = _time.perf_counter()
         if not llm_is_ready(cfg):
-            return {"ok": False, "latency_ms": 0, "error": "LLM 未就绪（缺 Key 或 Base URL）"}
+            return {
+                "ok": False,
+                "latency_ms": 0,
+                "error": "LLM 未就绪（缺 Key 或 Base URL）",
+            }
         try:
             await get_llm_provider().chat([{"role": "user", "content": "hi"}])
             return {"ok": True, "latency_ms": int((_time.perf_counter() - t0) * 1000)}
         except Exception as e:
-            return {"ok": False, "latency_ms": int((_time.perf_counter() - t0) * 1000), "error": str(e)}
+            return {
+                "ok": False,
+                "latency_ms": int((_time.perf_counter() - t0) * 1000),
+                "error": str(e),
+            }
 
     async def _check_embed() -> dict[str, Any]:
         t0 = _time.perf_counter()
@@ -1824,7 +1934,11 @@ async def _tool_run_system_self_check(ctx: AgentContext, args: dict) -> ToolResu
             await get_embed_provider().embed(["test"])
             return {"ok": True, "latency_ms": int((_time.perf_counter() - t0) * 1000)}
         except Exception as e:
-            return {"ok": False, "latency_ms": int((_time.perf_counter() - t0) * 1000), "error": str(e)}
+            return {
+                "ok": False,
+                "latency_ms": int((_time.perf_counter() - t0) * 1000),
+                "error": str(e),
+            }
 
     async def _check_rerank() -> dict[str, Any]:
         t0 = _time.perf_counter()
@@ -1833,7 +1947,11 @@ async def _tool_run_system_self_check(ctx: AgentContext, args: dict) -> ToolResu
             await rr.rerank("q", ["a", "b"], top_n=2)
             return {"ok": True, "latency_ms": int((_time.perf_counter() - t0) * 1000)}
         except Exception as e:
-            return {"ok": False, "latency_ms": int((_time.perf_counter() - t0) * 1000), "error": str(e)}
+            return {
+                "ok": False,
+                "latency_ms": int((_time.perf_counter() - t0) * 1000),
+                "error": str(e),
+            }
 
     results: dict[str, Any] = {}
     if kind in ("llm", "all"):
@@ -1857,6 +1975,7 @@ async def _tool_run_system_self_check(ctx: AgentContext, args: dict) -> ToolResu
 
 
 # ---------- Layer 2: long-term memory tools ----------
+
 
 async def _tool_remember(ctx: AgentContext, args: dict) -> ToolResult:
     from app.agents.memory_store import save_memory
@@ -1965,7 +2084,9 @@ async def _tool_list_memories(ctx: AgentContext, args: dict) -> ToolResult:
     kind = args.get("kind")
     limit = max(1, min(int(args.get("limit") or 30), 100))
     pinned_only = bool(args.get("pinned_only"))
-    rows = await list_memories(ctx.session, kind=kind, limit=limit, pinned_only=pinned_only)
+    rows = await list_memories(
+        ctx.session, kind=kind, limit=limit, pinned_only=pinned_only
+    )
     items = [
         {
             "memory_id": m.id,
@@ -2029,8 +2150,10 @@ async def _tool_pin_memory(ctx: AgentContext, args: dict) -> ToolResult:
 
 # ---------- Layer 4: self-introspection tools (read-only) ----------
 
+
 async def _tool_get_recent_errors(ctx: AgentContext, args: dict) -> ToolResult:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from app.models.agent_interaction import ChatAgentEvent
 
     try:
@@ -2041,7 +2164,7 @@ async def _tool_get_recent_errors(ctx: AgentContext, args: dict) -> ToolResult:
         limit = max(1, min(int(args.get("limit") or 20), 100))
     except (TypeError, ValueError):
         limit = 20
-    since = datetime.now(timezone.utc) - timedelta(minutes=window)
+    since = datetime.now(UTC) - timedelta(minutes=window)
 
     # 失败任务
     task_stmt = (
@@ -2084,9 +2207,7 @@ async def _tool_get_recent_errors(ctx: AgentContext, args: dict) -> ToolResult:
         for e in rs2.scalars().all()
     ]
 
-    summary = (
-        f"最近 {window} 分钟：失败任务 {len(failed_tasks)} 条，失败事件 {len(failed_events)} 条。"
-    )
+    summary = f"最近 {window} 分钟：失败任务 {len(failed_tasks)} 条，失败事件 {len(failed_events)} 条。"
     if not failed_tasks and not failed_events:
         summary = f"最近 {window} 分钟内没有失败事件。"
     return ToolResult(
@@ -2110,7 +2231,9 @@ async def _tool_get_agent_events(ctx: AgentContext, args: dict) -> ToolResult:
         limit = 20
     status = (str(args.get("status") or "").strip()) or None
 
-    stmt = select(ChatAgentEvent).order_by(ChatAgentEvent.created_at.desc()).limit(limit)
+    stmt = (
+        select(ChatAgentEvent).order_by(ChatAgentEvent.created_at.desc()).limit(limit)
+    )
     if conv_id:
         stmt = stmt.where(ChatAgentEvent.conversation_id == conv_id)
     if status:
@@ -2139,19 +2262,21 @@ async def _tool_get_agent_events(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 async def _tool_check_pipeline_health(ctx: AgentContext, args: dict) -> ToolResult:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from sqlalchemy import func as _func
 
     try:
         stuck_minutes = max(1, min(int(args.get("stuck_minutes") or 30), 1440))
     except (TypeError, ValueError):
         stuck_minutes = 30
-    stuck_since = datetime.now(timezone.utc) - timedelta(minutes=stuck_minutes)
+    stuck_since = datetime.now(UTC) - timedelta(minutes=stuck_minutes)
 
     # 任务按 status + type 聚合
     rs = await ctx.session.execute(
-        select(AgentTask.task_type, AgentTask.status, _func.count(AgentTask.id))
-        .group_by(AgentTask.task_type, AgentTask.status)
+        select(
+            AgentTask.task_type, AgentTask.status, _func.count(AgentTask.id)
+        ).group_by(AgentTask.task_type, AgentTask.status)
     )
     by_type_status: dict[str, dict[str, int]] = {}
     totals = {"pending": 0, "running": 0, "success": 0, "failed": 0}
@@ -2186,13 +2311,13 @@ async def _tool_check_pipeline_health(ctx: AgentContext, args: dict) -> ToolResu
         select(Paper.status, _func.count(Paper.id)).group_by(Paper.status)
     )
     paper_status = {
-        (st.value if hasattr(st, "value") else str(st)): int(n)
-        for st, n in rs3.all()
+        (st.value if hasattr(st, "value") else str(st)): int(n) for st, n in rs3.all()
     }
 
     # 用旧 embed 模型向量化的论文（与当前 EMBED_PROVIDER/MODEL 不符）
-    from app.config import get_settings as _gs2
     from sqlalchemy import or_ as _or_
+
+    from app.config import get_settings as _gs2
 
     cur = _gs2()
     cur_p = (cur.EMBED_PROVIDER or "").strip().lower() or None
@@ -2241,6 +2366,7 @@ async def _tool_check_pipeline_health(ctx: AgentContext, args: dict) -> ToolResu
 
 async def _tool_inspect_qdrant_collection(ctx: AgentContext, args: dict) -> ToolResult:
     from qdrant_client import AsyncQdrantClient
+
     from app.config import get_settings as _gs
     from app.rag.collection_names import (
         current_chunks_collection,
@@ -2272,7 +2398,9 @@ async def _tool_inspect_qdrant_collection(ctx: AgentContext, args: dict) -> Tool
                     targets_set.add(n)
                 if n == memory_base or n.startswith(memory_base + "_"):
                     targets_set.add(n)
-            targets_set.update({chunks_base, memory_base, current_chunks, current_memory})
+            targets_set.update(
+                {chunks_base, memory_base, current_chunks, current_memory}
+            )
             targets = sorted(targets_set)
 
         info_out: list[dict[str, Any]] = []
@@ -2290,16 +2418,14 @@ async def _tool_inspect_qdrant_collection(ctx: AgentContext, args: dict) -> Tool
                     params = getattr(cfg, "params", None)
                     vec_cfg = getattr(params, "vectors", None) if params else None
                     dim = getattr(vec_cfg, "size", None) if vec_cfg else None
-                    distance = (
-                        getattr(vec_cfg, "distance", None)
-                        if vec_cfg
-                        else None
-                    )
+                    distance = getattr(vec_cfg, "distance", None) if vec_cfg else None
                     entry.update(
                         {
                             "vectors_count": getattr(inf, "vectors_count", None),
                             "points_count": getattr(inf, "points_count", None),
-                            "indexed_count": getattr(inf, "indexed_vectors_count", None),
+                            "indexed_count": getattr(
+                                inf, "indexed_vectors_count", None
+                            ),
                             "status": str(getattr(inf, "status", "")),
                             "dim": dim,
                             "distance": str(distance) if distance else None,
@@ -2393,9 +2519,10 @@ async def _tool_tail_backend_logs(ctx: AgentContext, args: dict) -> ToolResult:
 
 # ---------- Embed-switching convenience: revectorize & orphan cleanup ----------
 
+
 async def _tool_revectorize_stale_papers(ctx: AgentContext, args: dict) -> ToolResult:
     from sqlalchemy import or_ as _or
-    from app.api.papers import _run_preprocess_and_vectorize
+
     from app.config import get_settings as _gs
     from app.rag.collection_names import current_chunks_collection
 
@@ -2478,7 +2605,7 @@ async def _tool_revectorize_stale_papers(ctx: AgentContext, args: dict) -> ToolR
             async with sem:
                 try:
                     await _run_preprocess_and_vectorize(pid)
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     logger.warning(
                         "[revectorize_stale] paper_id=%s 预处理+向量化失败: %s", pid, e
                     )
@@ -2505,6 +2632,7 @@ async def _tool_revectorize_stale_papers(ctx: AgentContext, args: dict) -> ToolR
 
 async def _tool_cleanup_orphan_collections(ctx: AgentContext, args: dict) -> ToolResult:
     from qdrant_client import AsyncQdrantClient
+
     from app.config import get_settings as _gs
     from app.rag.collection_names import (
         chunks_collection_for,
@@ -2514,7 +2642,9 @@ async def _tool_cleanup_orphan_collections(ctx: AgentContext, args: dict) -> Too
 
     kind = (str(args.get("kind") or "all").strip().lower()) or "all"
     if kind not in ("all", "chunks", "memory"):
-        return ToolResult(False, f"kind 非法：{kind}（all | chunks | memory）", {"error": "bad_kind"})
+        return ToolResult(
+            False, f"kind 非法：{kind}（all | chunks | memory）", {"error": "bad_kind"}
+        )
 
     cfg = _gs()
     chunks_base = cfg.QDRANT_COLLECTION
@@ -2629,6 +2759,7 @@ async def _tool_cleanup_orphan_collections(ctx: AgentContext, args: dict) -> Too
 
 # ---------- Tier-1 capability tools: web fetch + per-conversation workspace ----------
 
+
 async def _tool_fetch_url(ctx: AgentContext, args: dict) -> ToolResult:
     from app.agents.web_fetch import fetch_url
 
@@ -2642,7 +2773,9 @@ async def _tool_fetch_url(ctx: AgentContext, args: dict) -> ToolResult:
     try:
         max_chars_int = int(max_chars) if max_chars is not None else None
     except (TypeError, ValueError):
-        return ToolResult(False, f"max_chars 非整数：{max_chars}", {"error": "bad_max_chars"})
+        return ToolResult(
+            False, f"max_chars 非整数：{max_chars}", {"error": "bad_max_chars"}
+        )
 
     try:
         out = await fetch_url(url, max_chars=max_chars_int, extract=extract)
@@ -2770,7 +2903,9 @@ async def _tool_web_search(ctx: AgentContext, args: dict) -> ToolResult:
         return ToolResult(False, "query 不能为空。", {"error": "empty_query"})
     backend_arg = (str(args.get("backend") or "auto").strip().lower()) or "auto"
     if backend_arg not in ("auto", "searxng", "ddg"):
-        return ToolResult(False, f"backend 非法：{backend_arg}", {"error": "bad_backend"})
+        return ToolResult(
+            False, f"backend 非法：{backend_arg}", {"error": "bad_backend"}
+        )
     try:
         max_results = max(1, min(int(args.get("max_results") or 8), 30))
     except (TypeError, ValueError):
@@ -2785,7 +2920,11 @@ async def _tool_web_search(ctx: AgentContext, args: dict) -> ToolResult:
         msg = f"web 搜索未命中（backend={res.backend}）。"
         if res.error:
             msg += f" 错误：{res.error}"
-        return ToolResult(False, msg, {"query": query, "backend": res.backend, "error": res.error, "hits": []})
+        return ToolResult(
+            False,
+            msg,
+            {"query": query, "backend": res.backend, "error": res.error, "hits": []},
+        )
 
     hits = [
         {"title": h.title, "url": h.url, "snippet": h.snippet[:300], "source": h.source}
@@ -2879,9 +3018,8 @@ async def _tool_delegate_subtask(ctx: AgentContext, args: dict) -> ToolResult:
             last_error = ev.content
 
     finish_message = "".join(finish_message_parts).strip()
-    summary_head = (
-        f"子 agent 完成（{len(tool_summaries)} 个工具调用）。"
-        + (f" 错误：{last_error}" if last_error else "")
+    summary_head = f"子 agent 完成（{len(tool_summaries)} 个工具调用）。" + (
+        f" 错误：{last_error}" if last_error else ""
     )
     return ToolResult(
         last_error is None,
@@ -2897,6 +3035,7 @@ async def _tool_delegate_subtask(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 # ---------- run_python: sandboxed Python execution ----------
+
 
 async def _tool_run_python(ctx: AgentContext, args: dict) -> ToolResult:
     from app.agents.python_exec import run_python
@@ -2938,7 +3077,7 @@ async def _tool_run_python(ctx: AgentContext, args: dict) -> ToolResult:
         if out.get("stderr_truncated"):
             head += "\n…(stderr 已截断)"
     if out.get("new_or_changed_files"):
-        head += f"\n--- 新增/修改文件 ---"
+        head += "\n--- 新增/修改文件 ---"
         for f in out["new_or_changed_files"][:10]:
             head += f"\n  {f['kind']} {f['path']} ({f['size']}B)"
 
@@ -2947,8 +3086,10 @@ async def _tool_run_python(ctx: AgentContext, args: dict) -> ToolResult:
 
 # ---------- Topic management tools ----------
 
+
 async def _tool_list_topics(ctx: AgentContext, args: dict) -> ToolResult:
     from sqlalchemy import func as _func
+
     from app.models.topic import PaperTopic, Topic
 
     is_auto = args.get("is_auto")
@@ -2972,13 +3113,17 @@ async def _tool_list_topics(ctx: AgentContext, args: dict) -> ToolResult:
                 "paper_count": int(cnt_rs.scalar() or 0),
             }
         )
-    note = "（库内还没有任何 topic，可考虑 create_topic 建几个或 auto_classify_paper 让 agent 自动建）" if not items else ""
+    note = (
+        "（库内还没有任何 topic，可考虑 create_topic 建几个或 auto_classify_paper 让 agent 自动建）"
+        if not items
+        else ""
+    )
     return ToolResult(True, f"共 {len(items)} 个主题。{note}", {"topics": items})
 
 
 async def _tool_create_topic(ctx: AgentContext, args: dict) -> ToolResult:
-    from app.api.topics import _color_or_default, _slugify
     from app.models.topic import Topic
+    from app.services.topics import color_or_default, slugify
 
     name = str(args.get("name") or "").strip()
     if not name:
@@ -2986,19 +3131,21 @@ async def _tool_create_topic(ctx: AgentContext, args: dict) -> ToolResult:
     if len(name) > 80:
         return ToolResult(False, "name 不超过 80 字符。", {"error": "name_too_long"})
 
-    slug = _slugify(name)
+    slug = slugify(name)
     dup = await ctx.session.execute(
         select(Topic).where((Topic.name == name) | (Topic.slug == slug))
     )
     if dup.scalar_one_or_none() is not None:
-        return ToolResult(False, f"同名或同 slug 的 topic 已存在：{name}", {"error": "duplicate"})
+        return ToolResult(
+            False, f"同名或同 slug 的 topic 已存在：{name}", {"error": "duplicate"}
+        )
 
     t = Topic(
         id=str(uuid.uuid4()),
         name=name,
         slug=slug,
         description=str(args.get("description") or ""),
-        color=_color_or_default(str(args.get("color") or "")),
+        color=color_or_default(str(args.get("color") or "")),
         is_auto=bool(args.get("is_auto")),
     )
     ctx.session.add(t)
@@ -3016,7 +3163,9 @@ async def _tool_assign_paper_to_topic(ctx: AgentContext, args: dict) -> ToolResu
     paper_id = str(args.get("paper_id") or "").strip()
     topic_id = str(args.get("topic_id") or "").strip()
     if not paper_id or not topic_id:
-        return ToolResult(False, "缺少 paper_id 或 topic_id。", {"error": "missing_args"})
+        return ToolResult(
+            False, "缺少 paper_id 或 topic_id。", {"error": "missing_args"}
+        )
 
     paper = await ctx.session.get(Paper, paper_id)
     if paper is None:
@@ -3038,7 +3187,9 @@ async def _tool_assign_paper_to_topic(ctx: AgentContext, args: dict) -> ToolResu
     existing = rs.scalar_one_or_none()
     if existing is None:
         ctx.session.add(
-            PaperTopic(paper_id=paper_id, topic_id=topic_id, relevance=rel, source="user")
+            PaperTopic(
+                paper_id=paper_id, topic_id=topic_id, relevance=rel, source="user"
+            )
         )
     else:
         existing.relevance = max(existing.relevance, rel)
@@ -3064,7 +3215,9 @@ async def _tool_auto_classify_paper(ctx: AgentContext, args: dict) -> ToolResult
 
     cr = await classify_paper(ctx.session, paper_id, allow_new=allow_new)
     if cr is None:
-        return ToolResult(False, "LLM 分类失败（详见日志）", {"error": "classifier_failed"})
+        return ToolResult(
+            False, "LLM 分类失败（详见日志）", {"error": "classifier_failed"}
+        )
 
     out = await apply_classification(
         ctx.session, paper_id, cr, auto_create_new=allow_new, source="auto"
@@ -3139,7 +3292,9 @@ async def _tool_cluster_and_label_topics(ctx: AgentContext, args: dict) -> ToolR
             {"error": "no_graph_entities"},
         )
 
-    clusters = compute_clusters(idx, min_shared_entities=min_shared, min_jaccard=min_jaccard)
+    clusters = compute_clusters(
+        idx, min_shared_entities=min_shared, min_jaccard=min_jaccard
+    )
     clusters = [c for c in clusters if len(c.paper_ids) >= min_size]
 
     preview = [
@@ -3181,7 +3336,9 @@ async def _tool_cluster_and_label_topics(ctx: AgentContext, args: dict) -> ToolR
         if lbl is None:
             failed += 1
 
-    out = await apply_clusters_as_topics(ctx.session, clusters, labels, source="cluster")
+    out = await apply_clusters_as_topics(
+        ctx.session, clusters, labels, source="cluster"
+    )
 
     summary = (
         f"完成：{len(out['topics'])} 个 topic 已创建/复用，"
@@ -3201,8 +3358,8 @@ async def _tool_cluster_and_label_topics(ctx: AgentContext, args: dict) -> ToolR
 
 
 async def _tool_find_papers_by_entities(ctx: AgentContext, args: dict) -> ToolResult:
-    from app.rag.graph_retriever import find_candidate_papers
     from app.models.paper import Paper
+    from app.rag.graph_retriever import find_candidate_papers
 
     question = str(args.get("question") or ctx.user_message or "").strip()
     if not question:
@@ -3246,7 +3403,9 @@ async def _tool_find_papers_by_entities(ctx: AgentContext, args: dict) -> ToolRe
     )
     return ToolResult(
         True,
-        head + "\n" + "\n".join(
+        head
+        + "\n"
+        + "\n".join(
             f"  {i+1}. score={it['vote_score']:.2f} {it['title'][:60]} ← {it['matched_entities'][:3]}"
             for i, it in enumerate(items[:10])
         ),
@@ -3260,6 +3419,7 @@ async def _tool_find_papers_by_entities(ctx: AgentContext, args: dict) -> ToolRe
 
 # ---------- wait_for_paper_pipeline：异步任务轮询直到终态 ----------
 
+
 async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolResult:
     """轮询某篇论文的最新任务（下载/分析/预处理/向量化）直到稳定。
 
@@ -3267,7 +3427,7 @@ async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolRe
     （downloading/analyzing/preprocessing）。返回最近 N 条任务记录，含 error_message。
     """
     import asyncio as _asyncio
-    from datetime import datetime as _dt, timezone as _tz
+    from datetime import datetime as _dt
 
     pid = str(args.get("paper_id") or "").strip()
     if not pid:
@@ -3292,7 +3452,7 @@ async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolRe
         PaperStatus.preprocessing,
     }
 
-    deadline = _dt.now(_tz.utc).timestamp() + timeout
+    deadline = _dt.now(UTC).timestamp() + timeout
     last_status = paper.status
     polls = 0
 
@@ -3307,10 +3467,12 @@ async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolRe
             .limit(8)
         )
         tasks = list(rs.scalars().all())
-        running = [t for t in tasks if t.status in (TaskStatus.running, TaskStatus.pending)]
+        running = [
+            t for t in tasks if t.status in (TaskStatus.running, TaskStatus.pending)
+        ]
 
         stable = (paper.status not in INTERMEDIATE) and (not running)
-        if stable or _dt.now(_tz.utc).timestamp() >= deadline:
+        if stable or _dt.now(UTC).timestamp() >= deadline:
             break
         polls += 1
         await _asyncio.sleep(interval)
@@ -3364,9 +3526,7 @@ async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolRe
         if already_exists:
             recommended_action = "skip_duplicate"
             next_tool = None
-            suggestion = (
-                "原因是库内已有同篇文献，直接告诉用户即可，无需重试。"
-            )
+            suggestion = "原因是库内已有同篇文献，直接告诉用户即可，无需重试。"
         elif bot or "出版方返回 html" in err or "akamai" in err or "403" in err:
             # bot challenge / publisher 拦截 → 找 arXiv 替代
             recommended_action = "find_alternative"
@@ -3437,10 +3597,11 @@ async def _tool_wait_for_paper_pipeline(ctx: AgentContext, args: dict) -> ToolRe
 
 # ---------- 8 gap-fix tools ----------
 
-async def _tool_get_current_time(ctx: AgentContext, args: dict) -> ToolResult:
-    from datetime import datetime as _dt, timezone as _tz
 
-    now_utc = _dt.now(_tz.utc)
+async def _tool_get_current_time(ctx: AgentContext, args: dict) -> ToolResult:
+    from datetime import datetime as _dt
+
+    now_utc = _dt.now(UTC)
     return ToolResult(
         True,
         f"当前 UTC 时间：{now_utc.isoformat(timespec='seconds')}",
@@ -3455,11 +3616,11 @@ async def _tool_get_current_time(ctx: AgentContext, args: dict) -> ToolResult:
 
 async def _tool_read_current_config(ctx: AgentContext, args: dict) -> ToolResult:
     from app.config import (
+        display_embed_api_base,
+        display_llm_api_base,
         embed_is_ready,
         get_settings,
         llm_is_ready,
-        display_llm_api_base,
-        display_embed_api_base,
     )
 
     s = get_settings()
@@ -3526,9 +3687,9 @@ async def _tool_read_current_config(ctx: AgentContext, args: dict) -> ToolResult
     }
     summary = (
         f"LLM: {cfg['llm']['provider']}/{cfg['llm']['model']}"
-        + ("（就绪）" if cfg['llm']['ready'] else "（未就绪）")
+        + ("（就绪）" if cfg["llm"]["ready"] else "（未就绪）")
         + f" | Embed: {cfg['embed']['provider']}/{cfg['embed']['model']}"
-        + ("（就绪）" if cfg['embed']['ready'] else "（未就绪）")
+        + ("（就绪）" if cfg["embed"]["ready"] else "（未就绪）")
         + f" | Rerank: {cfg['rerank']['provider']}"
         + f" | RAG top_k={cfg['rag']['top_k']} rerank={'on' if cfg['rag']['use_rerank'] else 'off'}"
     )
@@ -3536,7 +3697,7 @@ async def _tool_read_current_config(ctx: AgentContext, args: dict) -> ToolResult
 
 
 async def _tool_update_memory(ctx: AgentContext, args: dict) -> ToolResult:
-    from app.agents.memory_store import _upsert_vector, _delete_vector
+    from app.agents.memory_store import _delete_vector, _upsert_vector
     from app.models.agent_memory import AgentMemory, MemoryKind
 
     mid = str(args.get("memory_id") or "").strip()
@@ -3602,8 +3763,7 @@ async def _tool_update_memory(ctx: AgentContext, args: dict) -> ToolResult:
 
     return ToolResult(
         True,
-        f"已更新记忆 {mid}"
-        + ("（content 变了，已重做向量）" if re_vectorized else ""),
+        f"已更新记忆 {mid}" + ("（content 变了，已重做向量）" if re_vectorized else ""),
         {
             "memory_id": mid,
             "content_changed": changed_content,
@@ -3620,7 +3780,7 @@ async def _tool_update_memory(ctx: AgentContext, args: dict) -> ToolResult:
 
 
 async def _tool_update_paper_metadata(ctx: AgentContext, args: dict) -> ToolResult:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     pid = str(args.get("paper_id") or "").strip()
     if not pid:
@@ -3664,9 +3824,11 @@ async def _tool_update_paper_metadata(ctx: AgentContext, args: dict) -> ToolResu
             changed.append("authors")
 
     if not changed:
-        return ToolResult(True, "没有需要更新的字段。", {"paper_id": pid, "changed": []})
+        return ToolResult(
+            True, "没有需要更新的字段。", {"paper_id": pid, "changed": []}
+        )
 
-    paper.updated_at = datetime.now(timezone.utc)
+    paper.updated_at = datetime.now(UTC)
     await ctx.session.commit()
     return ToolResult(
         True,
@@ -3676,7 +3838,8 @@ async def _tool_update_paper_metadata(ctx: AgentContext, args: dict) -> ToolResu
 
 
 async def _tool_merge_graph_entities(ctx: AgentContext, args: dict) -> ToolResult:
-    from sqlalchemy import or_ as _or, update as _update
+    from sqlalchemy import or_ as _or
+
     from app.models.graph import GraphEntity, GraphRelation
 
     if not args.get("confirmed"):
@@ -3692,13 +3855,19 @@ async def _tool_merge_graph_entities(ctx: AgentContext, args: dict) -> ToolResul
     source_ids = [str(x).strip() for x in raw_src if str(x).strip()]
     target_id = str(args.get("target_id") or "").strip()
     if not source_ids or not target_id:
-        return ToolResult(False, "source_ids 与 target_id 都必填。", {"error": "missing_args"})
+        return ToolResult(
+            False, "source_ids 与 target_id 都必填。", {"error": "missing_args"}
+        )
     if target_id in source_ids:
-        return ToolResult(False, "target_id 不能在 source_ids 里。", {"error": "self_merge"})
+        return ToolResult(
+            False, "target_id 不能在 source_ids 里。", {"error": "self_merge"}
+        )
 
     target = await ctx.session.get(GraphEntity, target_id)
     if target is None:
-        return ToolResult(False, f"target 实体不存在：{target_id}", {"error": "no_target"})
+        return ToolResult(
+            False, f"target 实体不存在：{target_id}", {"error": "no_target"}
+        )
 
     # 取并集 paper_ids
     def _paper_id_list(raw: Any) -> list[str]:
@@ -3764,7 +3933,9 @@ async def _tool_search_within_paper(ctx: AgentContext, args: dict) -> ToolResult
     pid = str(args.get("paper_id") or "").strip()
     query = str(args.get("query") or "").strip()
     if not pid or not query:
-        return ToolResult(False, "paper_id 和 query 都必填。", {"error": "missing_args"})
+        return ToolResult(
+            False, "paper_id 和 query 都必填。", {"error": "missing_args"}
+        )
     try:
         top_k = max(1, min(int(args.get("top_k") or 6), 20))
     except (TypeError, ValueError):
@@ -3799,12 +3970,9 @@ async def _tool_search_within_paper(ctx: AgentContext, args: dict) -> ToolResult
         }
         for c in chunks
     ]
-    head = (
-        f"在《{paper.title or pid}》中找到 {len(items)} 个相关片段：\n"
-        + "\n".join(
-            f"  {i+1}. ({it['score']}) {it['text'][:160]}…"
-            for i, it in enumerate(items[:5])
-        )
+    head = f"在《{paper.title or pid}》中找到 {len(items)} 个相关片段：\n" + "\n".join(
+        f"  {i+1}. ({it['score']}) {it['text'][:160]}…"
+        for i, it in enumerate(items[:5])
     )
     return ToolResult(
         True,
@@ -3817,6 +3985,7 @@ async def _tool_find_similar_papers(ctx: AgentContext, args: dict) -> ToolResult
     """读源论文所有片段向量求均值 → Qdrant 找最近邻 → 按 paper_id 聚合."""
     from qdrant_client import AsyncQdrantClient
     from qdrant_client.http import models as qm
+
     from app.config import get_settings as _gs
     from app.rag.collection_names import current_chunks_collection
 
@@ -3935,10 +4104,52 @@ def _normalize_title_tokens(t: str) -> set[str]:
         return set()
     s = re.sub(r"[^A-Za-z0-9]+", " ", t.lower())
     stop = {
-        "a","an","the","of","and","or","in","on","for","to","with","by","from","at",
-        "is","are","was","were","be","been","being","this","that","these","those",
-        "we","i","our","you","they","he","she","it","its","as","but","not","no",
-        "via","using","based","through","study","studies","analysis","review",
+        "a",
+        "an",
+        "the",
+        "of",
+        "and",
+        "or",
+        "in",
+        "on",
+        "for",
+        "to",
+        "with",
+        "by",
+        "from",
+        "at",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "this",
+        "that",
+        "these",
+        "those",
+        "we",
+        "i",
+        "our",
+        "you",
+        "they",
+        "he",
+        "she",
+        "it",
+        "its",
+        "as",
+        "but",
+        "not",
+        "no",
+        "via",
+        "using",
+        "based",
+        "through",
+        "study",
+        "studies",
+        "analysis",
+        "review",
     }
     return {w for w in s.split() if len(w) > 2 and w not in stop}
 
@@ -3958,9 +4169,10 @@ async def _search_arxiv_for_alternative(
     max_results: int = 8,
 ) -> list[dict[str, Any]]:
     """用标题 + 第一作者搜 arXiv，返回原始结果（含 arxiv_id / title / authors）。"""
-    import httpx
     import xml.etree.ElementTree as ET
     from urllib.parse import quote as _q
+
+    import httpx
 
     # 构造较精确的查询：title 全词 + au 限定 第一作者
     q_parts = []
@@ -4039,7 +4251,9 @@ async def _tool_find_alternative_source(ctx: AgentContext, args: dict) -> ToolRe
 
     paper = await ctx.session.get(_Paper, paper_id)
     if paper is None:
-        return ToolResult(False, f"未找到 paper_id={paper_id}。", {"error": "not_found"})
+        return ToolResult(
+            False, f"未找到 paper_id={paper_id}。", {"error": "not_found"}
+        )
 
     if paper.arxiv_id:
         return ToolResult(
@@ -4067,7 +4281,9 @@ async def _tool_find_alternative_source(ctx: AgentContext, args: dict) -> ToolRe
     if isinstance(parsed, list):
         first_authors = [str(a) for a in parsed[:3]]
     else:
-        first_authors = [s.strip() for s in str(raw_authors).split(",") if s.strip()][:3]
+        first_authors = [s.strip() for s in str(raw_authors).split(",") if s.strip()][
+            :3
+        ]
 
     results = await _search_arxiv_for_alternative(title, first_authors, max_results=8)
     if not results:
@@ -4130,22 +4346,33 @@ async def _tool_find_alternative_source(ctx: AgentContext, args: dict) -> ToolRe
     )
 
 
-async def _tool_replace_paper_url_and_retry(ctx: AgentContext, args: dict) -> ToolResult:
+async def _tool_replace_paper_url_and_retry(
+    ctx: AgentContext, args: dict
+) -> ToolResult:
     """把 paper 的 arxiv_id / url 换成新值，重置状态，重排下载。"""
-    from app.api.tasks import _background_download, queue_download_task
-    from app.models.paper import Paper as _Paper, PaperSource, PaperStatus
+    from app.models.paper import Paper as _Paper
+    from app.models.paper import PaperSource, PaperStatus
+    from app.services.downloads import queue_download_task
 
     paper_id = str(args.get("paper_id") or "").strip()
-    new_arxiv_id = (args.get("new_arxiv_id") or "").strip() if args.get("new_arxiv_id") else None
+    new_arxiv_id = (
+        (args.get("new_arxiv_id") or "").strip() if args.get("new_arxiv_id") else None
+    )
     new_url = (args.get("new_url") or "").strip() if args.get("new_url") else None
     if not paper_id:
         return ToolResult(False, "缺少 paper_id。", {"error": "missing_paper_id"})
     if not new_arxiv_id and not new_url:
-        return ToolResult(False, "需要 new_arxiv_id 或 new_url 至少一个。", {"error": "missing_target"})
+        return ToolResult(
+            False,
+            "需要 new_arxiv_id 或 new_url 至少一个。",
+            {"error": "missing_target"},
+        )
 
     paper = await ctx.session.get(_Paper, paper_id)
     if paper is None:
-        return ToolResult(False, f"未找到 paper_id={paper_id}。", {"error": "not_found"})
+        return ToolResult(
+            False, f"未找到 paper_id={paper_id}。", {"error": "not_found"}
+        )
 
     if new_arxiv_id:
         # arxiv_id 形如 2401.04088 或 cs/0703109 —— 去掉可能的 .pdf / vN 尾巴
@@ -4185,22 +4412,29 @@ async def _tool_replace_paper_url_and_retry(ctx: AgentContext, args: dict) -> To
         True,
         f"已把 paper_id={paper_id} 切换到 {' / '.join(desc)} 并重排下载 task_id={task_id}。"
         "**必须**用 wait_for_paper_pipeline 确认实际结果。",
-        {"paper_id": paper_id, "task_id": task_id, "new_arxiv_id": paper.arxiv_id, "new_url": paper.url},
+        {
+            "paper_id": paper_id,
+            "task_id": task_id,
+            "new_arxiv_id": paper.arxiv_id,
+            "new_url": paper.url,
+        },
     )
 
 
 async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResult:
     """识别 arXiv / DOI 输入；查元数据；建 Paper 行；排队下载流水线。"""
     import re as _re
-    import httpx
-    import xml.etree.ElementTree as ET
     import uuid as _uuid
-    from app.api.tasks import _background_download, queue_download_task
+    import xml.etree.ElementTree as ET
+
+    import httpx
+
     from app.models.paper import PaperSource
     from app.rag.paper_identity import (
         find_existing_paper,
         find_existing_paper_any_status,
     )
+    from app.services.downloads import queue_download_task
 
     raw_input = str(args.get("url_or_id") or "").strip()
     if not raw_input:
@@ -4209,9 +4443,19 @@ async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResu
     # 1) 抽 arxiv_id
     arxiv_id: str | None = None
     doi: str | None = None
-    m_abs = _re.search(r"arxiv\.org/abs/([0-9]{4}\.[0-9]{4,6}(?:v\d+)?|[a-z\-]+/\d+(?:v\d+)?)", raw_input, _re.I)
-    m_pdf = _re.search(r"arxiv\.org/pdf/([0-9]{4}\.[0-9]{4,6}(?:v\d+)?|[a-z\-]+/\d+(?:v\d+)?)(?:\.pdf)?", raw_input, _re.I)
-    m_id_only = _re.fullmatch(r"\s*([0-9]{4}\.[0-9]{4,6}(?:v\d+)?|[a-z\-]+/\d+(?:v\d+)?)\s*", raw_input, _re.I)
+    m_abs = _re.search(
+        r"arxiv\.org/abs/([0-9]{4}\.[0-9]{4,6}(?:v\d+)?|[a-z\-]+/\d+(?:v\d+)?)",
+        raw_input,
+        _re.I,
+    )
+    m_pdf = _re.search(
+        r"arxiv\.org/pdf/([0-9]{4}\.[0-9]{4,6}(?:v\d+)?|[a-z\-]+/\d+(?:v\d+)?)(?:\.pdf)?",
+        raw_input,
+        _re.I,
+    )
+    m_id_only = _re.fullmatch(
+        r"\s*([0-9]{4}\.[0-9]{4,6}(?:v\d+)?|[a-z\-]+/\d+(?:v\d+)?)\s*", raw_input, _re.I
+    )
     if m_abs:
         arxiv_id = m_abs.group(1)
     elif m_pdf:
@@ -4228,7 +4472,9 @@ async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResu
         doi = m_doi_only.group(1).rstrip("/")
     else:
         # Nature 文章 URL 的 article id 即 DOI 后半段，可拼回 10.1038/<article-id>
-        m_nature = _re.search(r"nature\.com/articles/(s\d{5}-\d{3}-\d{5}-\d)", raw_input, _re.I)
+        m_nature = _re.search(
+            r"nature\.com/articles/(s\d{5}-\d{3}-\d{5}-\d)", raw_input, _re.I
+        )
         if m_nature:
             doi = f"10.1038/{m_nature.group(1)}"
 
@@ -4278,8 +4524,14 @@ async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResu
                 raise RuntimeError("arxiv 未返回 entry")
             te = entry.find(f"{atom}title")
             se = entry.find(f"{atom}summary")
-            title = (te.text or "").strip().replace("\n", " ") if te is not None else arxiv_id
-            abstract = (se.text or "").strip().replace("\n", " ") if se is not None else ""
+            title = (
+                (te.text or "").strip().replace("\n", " ")
+                if te is not None
+                else arxiv_id
+            )
+            abstract = (
+                (se.text or "").strip().replace("\n", " ") if se is not None else ""
+            )
             for a in entry.findall(f"{atom}author"):
                 ne = a.find(f"{atom}name")
                 if ne is not None and ne.text:
@@ -4362,7 +4614,12 @@ async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResu
             True,
             f"《{title[:60]}》已建条目（paper_id={paper.id}）但排队下载失败：{e}。"
             "可以稍后用 queue_paper_download 手动重试",
-            {"paper_id": paper.id, "title": title, "download_queued": False, "error": str(e)},
+            {
+                "paper_id": paper.id,
+                "title": title,
+                "download_queued": False,
+                "error": str(e),
+            },
         )
 
     return ToolResult(
@@ -4381,8 +4638,9 @@ async def _tool_import_paper_from_url(ctx: AgentContext, args: dict) -> ToolResu
 
 
 async def _tool_read_document(ctx: AgentContext, args: dict) -> ToolResult:
-    from app.models.document import Document, DocumentCitation, DocumentSection
     from sqlalchemy import select as _sel
+
+    from app.models.document import Document, DocumentCitation, DocumentSection
 
     doc_id = str(args.get("doc_id") or "").strip()
     if not doc_id:
@@ -4452,7 +4710,12 @@ async def _tool_update_document_section(ctx: AgentContext, args: dict) -> ToolRe
         True,
         f"已覆盖文档《{doc.title if doc else doc_id}》的"
         f"「{sec.title or sec.kind}」章节（{old_len} → {len(content)} 字符）。",
-        {"doc_id": doc_id, "section_id": sec_id, "old_length": old_len, "new_length": len(content)},
+        {
+            "doc_id": doc_id,
+            "section_id": sec_id,
+            "old_length": old_len,
+            "new_length": len(content),
+        },
     )
 
 
@@ -4484,9 +4747,12 @@ async def _tool_append_document_section(ctx: AgentContext, args: dict) -> ToolRe
 
 async def _tool_add_document_citation(ctx: AgentContext, args: dict) -> ToolResult:
     import uuid as _uuid
+
+    from sqlalchemy import func as _func
+    from sqlalchemy import select as _sel
+
     from app.models.document import Document, DocumentCitation
     from app.models.paper import Paper
-    from sqlalchemy import select as _sel, func as _func
 
     doc_id = str(args.get("doc_id") or "").strip()
     paper_id = str(args.get("paper_id") or "").strip()
@@ -4519,7 +4785,9 @@ async def _tool_add_document_citation(ctx: AgentContext, args: dict) -> ToolResu
             },
         )
     max_num = await ctx.session.scalar(
-        _sel(_func.max(DocumentCitation.number)).where(DocumentCitation.doc_id == doc_id)
+        _sel(_func.max(DocumentCitation.number)).where(
+            DocumentCitation.doc_id == doc_id
+        )
     )
     number = int(max_num or 0) + 1
     cit = DocumentCitation(
@@ -4569,12 +4837,17 @@ async def _tool_update_task_plan(ctx: AgentContext, args: dict) -> ToolResult:
         try:
             items_raw = json.loads(items_raw)
         except json.JSONDecodeError:
-            return ToolResult(False, "items 必须是数组，收到字符串但 JSON 解析失败。", {"error": "bad_items_str"})
+            return ToolResult(
+                False,
+                "items 必须是数组，收到字符串但 JSON 解析失败。",
+                {"error": "bad_items_str"},
+            )
     if not isinstance(items_raw, list):
         return ToolResult(False, "items 必须是数组。", {"error": "bad_items_type"})
     if not items_raw:
         return ToolResult(
-            False, "items 不能为空；如果想取消 plan，请提交全部 completed 的清单。",
+            False,
+            "items 不能为空；如果想取消 plan，请提交全部 completed 的清单。",
             {"error": "empty_items"},
         )
     if len(items_raw) > 20:
@@ -4608,7 +4881,9 @@ async def _tool_update_task_plan(ctx: AgentContext, args: dict) -> ToolResult:
                 f"items[{i}].status 非法：{status!r}（应为 pending/in_progress/completed）",
                 {"error": "bad_status"},
             )
-        parsed_items.append(PlanItem(content=content, active_form=active, status=status))
+        parsed_items.append(
+            PlanItem(content=content, active_form=active, status=status)
+        )
 
     # 同时 in_progress 的项不应该超过 1：聚焦执行
     in_progress_count = sum(1 for it in parsed_items if it.status == "in_progress")
@@ -4721,7 +4996,8 @@ async def _tool_self_review(ctx: AgentContext, args: dict) -> ToolResult:
     draft = str(args.get("draft_reply") or "").strip()
     if not draft:
         return ToolResult(
-            False, "draft_reply 不能为空；请把要发给用户的草稿完整传入。",
+            False,
+            "draft_reply 不能为空；请把要发给用户的草稿完整传入。",
             {"error": "missing_draft"},
         )
     if len(draft) > 8000:
@@ -4793,7 +5069,9 @@ async def _tool_self_review(ctx: AgentContext, args: dict) -> ToolResult:
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError as e:
-        logger.warning("[self_review] reviewer 输出非合法 JSON：%s ; raw=%r", e, raw[:300])
+        logger.warning(
+            "[self_review] reviewer 输出非合法 JSON：%s ; raw=%r", e, raw[:300]
+        )
         return ToolResult(
             False,
             "reviewer 输出无法解析为 JSON。请基于你已有的工具结果谨慎判断是否可 finish，"
@@ -4838,7 +5116,9 @@ async def _tool_self_review(ctx: AgentContext, args: dict) -> ToolResult:
             verdict = "approve"
 
     if verdict == "approve" and not issues:
-        summary = "self-review 通过（approve，无 issues）。可以直接 finish 把草稿发给用户。"
+        summary = (
+            "self-review 通过（approve，无 issues）。可以直接 finish 把草稿发给用户。"
+        )
     elif verdict == "approve":
         summary = (
             f"self-review 通过（approve），但有 {len(issues)} 条建议"
@@ -4909,9 +5189,7 @@ async def _tool_list_skills(ctx: AgentContext, args: dict) -> ToolResult:
     )
 
 
-async def _tool_create_or_update_skill(
-    ctx: AgentContext, args: dict
-) -> ToolResult:
+async def _tool_create_or_update_skill(ctx: AgentContext, args: dict) -> ToolResult:
     from app.agents.skill_loader import (
         list_agent_skills,
         render_skill_markdown,
@@ -4934,7 +5212,8 @@ async def _tool_create_or_update_skill(
     description = str(args.get("description") or "").strip()
     if not description:
         return ToolResult(
-            False, "缺少 description；请用一句话说明该 skill 做什么。",
+            False,
+            "缺少 description；请用一句话说明该 skill 做什么。",
             {"error": "missing_description"},
         )
 
@@ -4952,14 +5231,19 @@ async def _tool_create_or_update_skill(
 
     triggers_raw = args.get("triggers") or []
     if not isinstance(triggers_raw, list):
-        return ToolResult(False, "triggers 必须是字符串数组。", {"error": "bad_triggers"})
+        return ToolResult(
+            False, "triggers 必须是字符串数组。", {"error": "bad_triggers"}
+        )
     triggers = [str(t).strip() for t in triggers_raw if str(t).strip()]
 
     patterns_raw = args.get("patterns") or []
     if not isinstance(patterns_raw, list):
-        return ToolResult(False, "patterns 必须是字符串数组。", {"error": "bad_patterns"})
+        return ToolResult(
+            False, "patterns 必须是字符串数组。", {"error": "bad_patterns"}
+        )
     patterns: list[str] = []
     import re as _re
+
     for p in patterns_raw:
         s = str(p).strip()
         if not s:
@@ -5113,9 +5397,7 @@ async def _tool_mcp_call(
     ok = bool(result.get("ok", True))
     text = str(result.get("text") or "")
     summary = (
-        text[:300] + ("…" if len(text) > 300 else "")
-        if text
-        else f"({name} 无输出)"
+        text[:300] + ("…" if len(text) > 300 else "") if text else f"({name} 无输出)"
     )
     return ToolResult(
         ok,
@@ -5135,10 +5417,12 @@ async def _tool_mcp_call(
 # ---------------------------------------------------------------------------
 
 #: 不吃 args 的工具（签名只有 ctx）
-_NO_ARG_TOOLS: frozenset[str] = frozenset({
-    "confirm_pending_downloads",
-    "get_library_overview",
-})
+_NO_ARG_TOOLS: frozenset[str] = frozenset(
+    {
+        "confirm_pending_downloads",
+        "get_library_overview",
+    }
+)
 
 _TOOL_HANDLERS: dict[str, Any] = {
     "get_library_overview": _tool_library_overview,

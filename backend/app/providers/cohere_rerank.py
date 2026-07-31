@@ -1,6 +1,5 @@
 # Cohere Rerank API 的异步封装，实现 BaseRerankProvider。
 
-from typing import List, Tuple
 
 import httpx
 
@@ -18,8 +17,8 @@ class CohereRerankProvider(BaseRerankProvider):
         self._model = model
 
     async def rerank(
-        self, query: str, documents: List[str], top_n: int
-    ) -> List[Tuple[int, float]]:
+        self, query: str, documents: list[str], top_n: int
+    ) -> list[tuple[int, float]]:
         if not documents:
             return []
         n = min(top_n, len(documents))
@@ -33,6 +32,7 @@ class CohereRerankProvider(BaseRerankProvider):
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
+
         async def _call():
             async with httpx.AsyncClient(timeout=60.0) as client:
                 r = await client.post(self._RERANK_URL, json=payload, headers=headers)
@@ -41,14 +41,16 @@ class CohereRerankProvider(BaseRerankProvider):
 
         try:
             # rerank 在检索链路上对延迟敏感：只做一次短退避重试，避免瞬时抖动直接丢重排。
-            body = await retry_async(_call, attempts=2, base_delay=0.5, max_delay=4.0, label="rerank:cohere")
+            body = await retry_async(
+                _call, attempts=2, base_delay=0.5, max_delay=4.0, label="rerank:cohere"
+            )
         except httpx.HTTPError as e:
             raise ProviderError(f"Cohere Rerank HTTP 错误: {e}") from e
         except Exception as e:
             raise ProviderError(f"Cohere Rerank 未知错误: {e}") from e
 
         results = body.get("results") or []
-        out: List[Tuple[int, float]] = []
+        out: list[tuple[int, float]] = []
         for item in results:
             idx = int(item["index"])
             score = float(item["relevance_score"])

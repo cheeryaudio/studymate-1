@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import base64
-from typing import Optional
 
 import httpx
 from openai import APIError, AsyncOpenAI, OpenAIError
 
 from app.providers.base import ProviderError
-
 
 _DEFAULT_TIMEOUT = httpx.Timeout(180.0, connect=30.0)
 
@@ -22,8 +20,8 @@ class MultimodalProvider:
     def __init__(
         self,
         *,
-        base_url: Optional[str],
-        api_key: Optional[str],
+        base_url: str | None,
+        api_key: str | None,
         image_model: str,
         vision_model: str,
     ) -> None:
@@ -100,7 +98,9 @@ class MultimodalProvider:
         if isinstance(text, list):
             # 多模态返回可能是 content parts
             text = " ".join(
-                p.get("text", "") for p in text if isinstance(p, dict) and p.get("type") == "text"
+                p.get("text", "")
+                for p in text
+                if isinstance(p, dict) and p.get("type") == "text"
             )
         return (text or "").strip()
 

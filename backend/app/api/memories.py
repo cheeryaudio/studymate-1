@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.memory_store import (
@@ -29,11 +28,11 @@ class MemoryOut(BaseModel):
     tags: list[str] = []
     pinned: bool = False
     confidence: float = 0.8
-    source_conversation_id: Optional[str] = None
+    source_conversation_id: str | None = None
     vectorized: bool = False
-    last_used_at: Optional[datetime] = None
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
+    last_used_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 def _to_out(m: AgentMemory) -> MemoryOut:
@@ -66,18 +65,18 @@ class MemoryCreateBody(BaseModel):
 
 
 class MemoryUpdateBody(BaseModel):
-    content: Optional[str] = None
-    kind: Optional[Literal["fact", "preference", "goal", "note"]] = None
-    tags: Optional[list[str]] = None
-    pinned: Optional[bool] = None
-    confidence: Optional[float] = None
+    content: str | None = None
+    kind: Literal["fact", "preference", "goal", "note"] | None = None
+    tags: list[str] | None = None
+    pinned: bool | None = None
+    confidence: float | None = None
 
 
 @router.get("", response_model=MemoryListResponse)
 async def list_memory_items(
-    kind: Optional[Literal["fact", "preference", "goal", "note"]] = Query(None),
+    kind: Literal["fact", "preference", "goal", "note"] | None = Query(None),
     pinned_only: bool = Query(False),
-    search: Optional[str] = Query(None, description="语义+关键词检索（可选）"),
+    search: str | None = Query(None, description="语义+关键词检索（可选）"),
     limit: int = Query(50, ge=1, le=200),
     session: AsyncSession = Depends(get_db),
 ) -> MemoryListResponse:
@@ -170,4 +169,4 @@ async def delete_memory_item(
     mem = await delete_memory(session, memory_id)
     if mem is None:
         raise HTTPException(status_code=404, detail="记忆不存在")
-    return None
+    return

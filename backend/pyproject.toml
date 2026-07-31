@@ -38,7 +38,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0.0", "pytest-asyncio>=0.23.0"]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    # 集成测试：不起真 uvicorn，直接用 ASGITransport 打 app
+    "httpx>=0.27.0",
+    "black>=24.0",
+    "ruff>=0.6",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -57,3 +64,37 @@ norecursedirs = ["scripts", "alembic", "storage", ".venv", "evals/snapshots"]
 [tool.black]
 line-length = 88
 target-version = ["py311"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+extend-exclude = ["alembic/versions", "storage", "evals/snapshots"]
+
+[tool.ruff.lint]
+# 刻意保守：先把「会真的咬人」的规则打开并保持全绿，而不是一次性开 50 条
+# 然后靠 noqa 淹没。E501 交给 black；B008 是 FastAPI Depends() 的标准写法；
+# BLE001（宽 except）在本项目是有意为之——外部 API/下载链路到处兜底。
+select = ["E", "F", "I", "B", "UP", "RUF", "SIM", "RET"]
+ignore = [
+    "E501",    # 行长由 black 保证
+    "B008",    # Depends()/Query() 作默认值 = FastAPI 惯例
+    "B904",    # raise ... from err，存量太多，单独一轮再收
+    "RUF001",  # 中文全角标点会被判成 ambiguous unicode
+    "RUF002",
+    "RUF003",
+    "SIM105",  # contextlib.suppress 不见得更清楚
+    "SIM108",  # 强制三元表达式反而更难读
+    "RET504",  # 命名中间变量常常是刻意的可读性选择
+    "UP042",   # StrEnum 迁移是行为变更，单独一轮再做
+    "RUF005",  # [*a, b] 与 a + [b] 可读性各有取舍
+    "RUF012",  # arq WorkerSettings / SQLAlchemy 的类属性就是可变默认值
+    "B905",    # zip(strict=) 全量补齐是独立一轮
+    "E402",    # main.py 必须先处理 .env 再 import Settings，顺序是刻意的
+]
+
+[tool.ruff.lint.per-file-ignores]
+# __init__.py 里的"未使用导入"通常是 re-export，且 SQLAlchemy 模型必须被导入
+# 才会注册到 metadata——自动删掉会直接把建表搞没。
+"__init__.py" = ["F401"]
+"app/models/*.py" = ["F401"]
+"tests/*.py" = ["E402"]

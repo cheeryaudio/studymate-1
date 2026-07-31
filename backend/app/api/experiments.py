@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -75,25 +75,25 @@ class ExperimentPlanOut(BaseModel):
     metrics: str = ""
     baselines: str = ""
     risks: str = ""
-    updated_at: Optional[str] = None
+    updated_at: str | None = None
 
 
 class ExperimentPlanUpdateBody(BaseModel):
-    research_question: Optional[str] = None
-    hypothesis: Optional[str] = None
-    variables_independent: Optional[str] = None
-    variables_dependent: Optional[str] = None
-    variables_control: Optional[str] = None
-    method: Optional[str] = None
-    data_sources: Optional[str] = None
-    metrics: Optional[str] = None
-    baselines: Optional[str] = None
-    risks: Optional[str] = None
+    research_question: str | None = None
+    hypothesis: str | None = None
+    variables_independent: str | None = None
+    variables_dependent: str | None = None
+    variables_control: str | None = None
+    method: str | None = None
+    data_sources: str | None = None
+    metrics: str | None = None
+    baselines: str | None = None
+    risks: str | None = None
 
 
 class AiFillBody(BaseModel):
     field: PlanField
-    extra_instruction: Optional[str] = Field(default=None, max_length=500)
+    extra_instruction: str | None = Field(default=None, max_length=500)
 
 
 class AiFillResponse(BaseModel):
@@ -102,9 +102,9 @@ class AiFillResponse(BaseModel):
 
 
 class ExportBody(BaseModel):
-    title: Optional[str] = None
+    title: str | None = None
     # target_doc_id 为空则新建文档；否则追加到指定文档的 method 节（若无则新增）。
-    target_doc_id: Optional[str] = None
+    target_doc_id: str | None = None
 
 
 class ExportResponse(BaseModel):

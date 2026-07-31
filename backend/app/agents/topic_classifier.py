@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,10 +24,10 @@ logger = get_logger(__name__)
 
 @dataclass(frozen=True)
 class ClassificationResult:
-    topic_id: str | None         # 命中的现有 topic
-    proposed_new: str | None     # 新建主题的建议名（allow_new=True 且 LLM 觉得需要时）
-    relevance: float             # 0-1 LLM 置信度
-    reason: str                  # 一句话理由
+    topic_id: str | None  # 命中的现有 topic
+    proposed_new: str | None  # 新建主题的建议名（allow_new=True 且 LLM 觉得需要时）
+    relevance: float  # 0-1 LLM 置信度
+    reason: str  # 一句话理由
 
 
 def _parse_json(text: str) -> dict:
@@ -44,7 +43,7 @@ async def classify_paper(
     paper_id: str,
     *,
     allow_new: bool = True,
-) -> Optional[ClassificationResult]:
+) -> ClassificationResult | None:
     """让 LLM 给一篇论文挑主题。返回 None 表示无法分类（LLM 失败 / 论文缺失）。"""
     paper = await session.get(Paper, paper_id)
     if paper is None:
@@ -58,8 +57,7 @@ async def classify_paper(
     topics_block = "（库内还没有任何 topic）"
     if topics:
         topics_block = "\n".join(
-            f"- {t.slug} | {t.name} | {(t.description or '')[:80]}"
-            for t in topics
+            f"- {t.slug} | {t.name} | {(t.description or '')[:80]}" for t in topics
         )
 
     new_clause = (
@@ -132,7 +130,7 @@ async def apply_classification(
     source: str = "auto",
 ) -> dict:
     """根据 classify_paper 结果落库。返回 {'topic_id', 'topic_name', 'created_new', 'source'}。"""
-    from app.api.topics import _slugify
+    from app.services.topics import slugify
 
     paper = await session.get(Paper, paper_id)
     if paper is None:
@@ -143,7 +141,7 @@ async def apply_classification(
 
     if target_topic_id is None and auto_create_new and result.proposed_new:
         name = result.proposed_new.strip()
-        slug = _slugify(name)
+        slug = slugify(name)
         # 同 slug 已存在则复用
         rs = await session.execute(
             select(Topic).where((Topic.slug == slug) | (Topic.name == name))
@@ -168,7 +166,12 @@ async def apply_classification(
             created_new = True
 
     if target_topic_id is None:
-        return {"topic_id": None, "topic_name": None, "created_new": False, "reason": result.reason}
+        return {
+            "topic_id": None,
+            "topic_name": None,
+            "created_new": False,
+            "reason": result.reason,
+        }
 
     # 检查是否已分类
     rs = await session.execute(

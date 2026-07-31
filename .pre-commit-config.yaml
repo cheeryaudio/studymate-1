@@ -1,0 +1,31 @@
+# 本地提交前的最小护栏。装一次：
+#   pip install pre-commit && pre-commit install
+#
+# 只放「秒级、零配置、不会误伤」的检查；重活（pytest / vite build）留给 CI。
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ['--maxkb=2048']
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        args: [--fix]
+        files: ^backend/(app|tests|evals)/
+      - id: ruff-format
+        # 格式统一交给 black（pyproject 里已配），这里只跑 lint
+        stages: [manual]
+
+  - repo: https://github.com/psf/black
+    rev: 24.10.0
+    hooks:
+      - id: black
+        files: ^backend/(app|tests|evals|scripts)/

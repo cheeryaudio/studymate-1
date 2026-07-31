@@ -171,8 +171,10 @@ async def translate_with_baidu_official_provider(
             "也可将默认引擎改为 Bing 或 Google"
         )
 
-    from_lang = "auto" if not source_lang or source_lang == "auto" else _normalize_target_lang(
-        source_lang, provider="baidu"
+    from_lang = (
+        "auto"
+        if not source_lang or source_lang == "auto"
+        else _normalize_target_lang(source_lang, provider="baidu")
     )
     to_lang = _normalize_target_lang(target_lang, provider="baidu")
     salt = str(random.randint(32768, 65536))
@@ -217,8 +219,10 @@ async def translate_with_baidu_web_provider(
     target_lang: str = "zh",
 ) -> str:
     """尝试百度网页 transapi；新版 SPA 站点常不可用，失败时提示配置官方密钥。"""
-    from_lang = "en" if not source_lang or source_lang == "auto" else _normalize_target_lang(
-        source_lang, provider="baidu"
+    from_lang = (
+        "en"
+        if not source_lang or source_lang == "auto"
+        else _normalize_target_lang(source_lang, provider="baidu")
     )
     to_lang = _normalize_target_lang(target_lang, provider="baidu")
     try:
@@ -266,7 +270,9 @@ async def translate_with_baidu_web_provider(
             payload = res.json()
             if payload.get("errno") == 0 and payload.get("data"):
                 return "\n".join(
-                    row["dst"] for row in payload["data"] if isinstance(row, dict) and row.get("dst")
+                    row["dst"]
+                    for row in payload["data"]
+                    if isinstance(row, dict) and row.get("dst")
                 )
             errmsg = payload.get("errmsg") or payload.get("errShowMsg") or "未知错误"
             raise ProviderError(f"百度网页翻译不可用：{errmsg}")
@@ -288,7 +294,9 @@ async def translate_with_baidu_free_provider(
     if (settings.BAIDU_FANYI_APP_ID or "").strip() and (
         settings.BAIDU_FANYI_SECRET_KEY or ""
     ).strip():
-        return await translate_with_baidu_official_provider(text, source_lang, target_lang)
+        return await translate_with_baidu_official_provider(
+            text, source_lang, target_lang
+        )
     return await translate_with_baidu_web_provider(text, source_lang, target_lang)
 
 
@@ -384,7 +392,9 @@ async def translate_with_free_provider(
     if engine == "baidu":
         return await translate_with_baidu_free_provider(text, source_lang, target_lang)
     if engine == "libretranslate":
-        return await translate_with_libretranslate_provider(text, source_lang, target_lang)
+        return await translate_with_libretranslate_provider(
+            text, source_lang, target_lang
+        )
     raise ProviderError(f"未知免费翻译引擎：{engine}")
 
 

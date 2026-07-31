@@ -175,14 +175,29 @@ async def check_oa_status(
     arXiv 总判 open（arXiv 全是 OA 预印）。
     """
     if arxiv_id and str(arxiv_id).strip():
-        return {"oa_status": "open", "oa_url": None, "host_type": "repository", "license": None}
+        return {
+            "oa_status": "open",
+            "oa_url": None,
+            "host_type": "repository",
+            "license": None,
+        }
 
     if not doi or not str(doi).strip():
-        return {"oa_status": "unknown", "oa_url": None, "host_type": None, "license": None}
+        return {
+            "oa_status": "unknown",
+            "oa_url": None,
+            "host_type": None,
+            "license": None,
+        }
 
     d = re.sub(r"^https?://(dx\.)?doi\.org/", "", str(doi).strip(), flags=re.I).strip()
     if not d:
-        return {"oa_status": "unknown", "oa_url": None, "host_type": None, "license": None}
+        return {
+            "oa_status": "unknown",
+            "oa_url": None,
+            "host_type": None,
+            "license": None,
+        }
 
     url = f"{_UNPAYWALL}/{_quote_doi(d)}"
     params = {"email": "studymate@research.tool"}
@@ -196,10 +211,17 @@ async def check_oa_status(
             return r.json()
 
     try:
-        data = await retry_async(_call, attempts=3, base_delay=1.0, max_delay=8.0, label="unpaywall")
+        data = await retry_async(
+            _call, attempts=3, base_delay=1.0, max_delay=8.0, label="unpaywall"
+        )
     except Exception:
         # 未收录(404)/限流重试后仍失败/网络错误 → 统一按 unknown 处理，不阻断下载流程
-        return {"oa_status": "unknown", "oa_url": None, "host_type": None, "license": None}
+        return {
+            "oa_status": "unknown",
+            "oa_url": None,
+            "host_type": None,
+            "license": None,
+        }
 
     is_oa = bool(data.get("is_oa"))
     loc = data.get("best_oa_location") if is_oa else None
@@ -227,9 +249,7 @@ def _looks_like_bot_challenge(err: Exception) -> bool:
     # httpx/curl_cffi 的 403 + Akamai 特征
     if "403" in msg and ("Forbidden" in msg or "Access Denied" in msg):
         return True
-    if "下载内容不是有效 PDF" in msg and "<" in msg:
-        return True
-    return False
+    return "下载内容不是有效 PDF" in msg and "<" in msg
 
 
 def _quote_doi(doi: str) -> str:
@@ -310,18 +330,24 @@ def _publisher_pdf_guesses(doi: str | None) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     # Wiley: 10.1002/* — pdfdirect 是 Wiley 自家的"直接下载 PDF"端点
     if d.startswith("10.1002/"):
-        out.append(("publisher-wiley", f"https://onlinelibrary.wiley.com/doi/pdfdirect/{d}"))
+        out.append(
+            ("publisher-wiley", f"https://onlinelibrary.wiley.com/doi/pdfdirect/{d}")
+        )
     # Nature: 10.1038/* — DOI 后段就是 article id；nature.com PDF 链接固定
     if d.startswith("10.1038/"):
         article = d.split("/", 1)[1]
-        out.append(("publisher-nature", f"https://www.nature.com/articles/{article}.pdf"))
+        out.append(
+            ("publisher-nature", f"https://www.nature.com/articles/{article}.pdf")
+        )
     # MDPI: 10.3390/* — DOI 后段含 journal+pii；MDPI 用 /pdf 后缀
     if d.startswith("10.3390/"):
         article = d.split("/", 1)[1]
         out.append(("publisher-mdpi", f"https://www.mdpi.com/{article}/pdf"))
     # Frontiers: 10.3389/* — 跳到 frontiersin.org/articles/<doi>/pdf
     if d.startswith("10.3389/"):
-        out.append(("publisher-frontiers", f"https://www.frontiersin.org/articles/{d}/pdf"))
+        out.append(
+            ("publisher-frontiers", f"https://www.frontiersin.org/articles/{d}/pdf")
+        )
     return out
 
 
@@ -345,7 +371,11 @@ class DownloadAgent(BaseAgent):
         percent = None
         if total_bytes and total_bytes > 0:
             percent = min(100.0, downloaded_bytes * 100.0 / total_bytes)
-        previous = (task.output_data or {}).get("download") if isinstance(task.output_data, dict) else None
+        previous = (
+            (task.output_data or {}).get("download")
+            if isinstance(task.output_data, dict)
+            else None
+        )
         if not force and isinstance(previous, dict):
             prev_bytes = int(previous.get("downloaded_bytes") or 0)
             if downloaded_bytes - prev_bytes < 256 * 1024:
@@ -402,7 +432,9 @@ class DownloadAgent(BaseAgent):
         # 兜底：让 playwright 走 PoW 拿到真 PDF
         return default_pdf
 
-    async def _get_pmc_pdf_url(self, _doi: str | None, pubmed_url: str | None) -> str | None:
+    async def _get_pmc_pdf_url(
+        self, _doi: str | None, pubmed_url: str | None
+    ) -> str | None:
         """PubMed → NCBI elink(pmc, linkname=pubmed_pmc) → PMC landing → 真 PDF URL；
         失败返回 None。
 
@@ -457,7 +489,9 @@ class DownloadAgent(BaseAgent):
         """
         if not doi or not str(doi).strip():
             return []
-        d = re.sub(r"^https?://(dx\.)?doi\.org/", "", str(doi).strip(), flags=re.I).strip()
+        d = re.sub(
+            r"^https?://(dx\.)?doi\.org/", "", str(doi).strip(), flags=re.I
+        ).strip()
         if not d:
             return []
         url = f"{_UNPAYWALL}/{_quote_doi(d)}"
@@ -498,7 +532,10 @@ class DownloadAgent(BaseAgent):
         # 第 1 优先：PMC repository（NIH 自家，最友好；但 PoW 兜底走 playwright）
         for loc in locations:
             loc_url = str(loc.get("url") or "")
-            if "pmc.ncbi.nlm.nih.gov" not in loc_url and "ncbi.nlm.nih.gov/pmc" not in loc_url:
+            if (
+                "pmc.ncbi.nlm.nih.gov" not in loc_url
+                and "ncbi.nlm.nih.gov/pmc" not in loc_url
+            ):
                 continue
             pmcid = _extract_pmcid(loc_url)
             if not pmcid:
@@ -522,7 +559,6 @@ class DownloadAgent(BaseAgent):
 
         return out
 
-
     async def _download_pdf(
         self,
         paper_id: str,
@@ -541,7 +577,9 @@ class DownloadAgent(BaseAgent):
         headers = _browser_headers(referer=referer or _origin(pdf_url))
 
         async with AsyncSession(impersonate="chrome", timeout=60.0) as session:
-            r = await session.get(pdf_url, headers=headers, allow_redirects=True, stream=True)
+            r = await session.get(
+                pdf_url, headers=headers, allow_redirects=True, stream=True
+            )
             if r.status_code < 200 or r.status_code >= 300:
                 # 关闭流并报错（curl_cffi 不会自动 raise_for_status）
                 try:
@@ -655,7 +693,9 @@ class DownloadAgent(BaseAgent):
                 #    这一步让 Akamai 把 bm_sv / bm_sz / ak_bmsc cookies set 给浏览器
                 if article_url:
                     try:
-                        await page.goto(article_url, wait_until="domcontentloaded", timeout=30000)
+                        await page.goto(
+                            article_url, wait_until="domcontentloaded", timeout=30000
+                        )
                         # 给 JS 挑战留点时间执行
                         try:
                             await page.wait_for_load_state("networkidle", timeout=8000)
@@ -700,7 +740,9 @@ class DownloadAgent(BaseAgent):
                     if pow_set:
                         self.log("playwright PMC PoW cookie 已设置，开始 fetch PDF")
                     else:
-                        self.log("playwright 等待 PMC PoW cookie 超时（继续尝试 fetch）")
+                        self.log(
+                            "playwright 等待 PMC PoW cookie 超时（继续尝试 fetch）"
+                        )
 
                 # 2) 用 context.request 拉 PDF —— 自动带上刚拿到的 cookies
                 self.log(f"playwright 请求 PDF: {pdf_url}")
@@ -719,7 +761,9 @@ class DownloadAgent(BaseAgent):
                 ct = (resp.headers.get("content-type") or "").lower()
                 if not body or body[:4] != b"%PDF":
                     # 有时第一次还是 interstitial，再试一次（cookies 已激活）
-                    self.log(f"playwright 第一次拿到非 PDF（ct={ct}, head={body[:8]!r}），重试...")
+                    self.log(
+                        f"playwright 第一次拿到非 PDF（ct={ct}, head={body[:8]!r}），重试..."
+                    )
                     await page.wait_for_timeout(2500)
                     resp2 = await context.request.get(
                         pdf_url,
@@ -792,7 +836,11 @@ class DownloadAgent(BaseAgent):
                 aid = aid[:-4]
             if aid:
                 candidates.append(
-                    ("arxiv", f"https://arxiv.org/pdf/{aid}.pdf", f"https://arxiv.org/abs/{aid}")
+                    (
+                        "arxiv",
+                        f"https://arxiv.org/pdf/{aid}.pdf",
+                        f"https://arxiv.org/abs/{aid}",
+                    )
                 )
 
         if source_raw == "pubmed":
@@ -821,7 +869,9 @@ class DownloadAgent(BaseAgent):
         if not candidates:
             paper.status = PaperStatus.rejected
             await self.db.commit()
-            raise RuntimeError("无法找到任何可用的 PDF 链接（已尝试 arXiv / PMC / Unpaywall / URL）")
+            raise RuntimeError(
+                "无法找到任何可用的 PDF 链接（已尝试 arXiv / PMC / Unpaywall / URL）"
+            )
 
         # 文章页 URL —— 失败时附在错误里，前端"打开文章页"按钮用得上
         article_url = str(url).strip() if url else None
@@ -833,7 +883,9 @@ class DownloadAgent(BaseAgent):
         for method, pdf_url, referer in candidates:
             self.log(f"尝试下载 [{method}] {pdf_url}")
             try:
-                path = await self._download_pdf(paper_id, pdf_url, task_id, referer=referer)
+                path = await self._download_pdf(
+                    paper_id, pdf_url, task_id, referer=referer
+                )
             except Exception as e:
                 last_err = e
                 last_method = method
@@ -900,7 +952,9 @@ class DownloadAgent(BaseAgent):
         # 所有候选都失败
         paper.status = PaperStatus.rejected
         await self.db.commit()
-        tried = ", ".join(c[0] for c in candidates) + ("(+playwright)" if saw_bot_challenge else "")
+        tried = ", ".join(c[0] for c in candidates) + (
+            "(+playwright)" if saw_bot_challenge else ""
+        )
         # 把文章 URL 塞到 output_data 里，让前端能给"打开文章页"按钮拿到
         if task_id:
             task = await self.db.get(AgentTask, task_id)
@@ -908,7 +962,8 @@ class DownloadAgent(BaseAgent):
                 task.output_data = {
                     **(task.output_data or {}),
                     "article_url": article_url,
-                    "tried_methods": [c[0] for c in candidates] + (["playwright"] if saw_bot_challenge else []),
+                    "tried_methods": [c[0] for c in candidates]
+                    + (["playwright"] if saw_bot_challenge else []),
                     "bot_challenge": saw_bot_challenge,
                 }
                 await self.db.commit()

@@ -40,6 +40,6 @@ def _fresh_skill_cache() -> None:
 def test_resolve_skill_matches_expected(query: str, expected_skill_id: str) -> None:
     match = resolve_skill(query)
     assert match is not None, f"no skill for: {query!r}"
-    assert match.skill.skill_id == expected_skill_id, (
-        f"query={query!r} expected={expected_skill_id} got={match.skill.skill_id}"
-    )
+    assert (
+        match.skill.skill_id == expected_skill_id
+    ), f"query={query!r} expected={expected_skill_id} got={match.skill.skill_id}"

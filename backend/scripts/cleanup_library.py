@@ -16,6 +16,7 @@
 app.utils.paper_delete.hard_delete_paper（跟前端删除按钮同一条路径，连带清本地目录与
 Qdrant 向量）。带 local_path 的优先于不带的，避免把已下载的 PDF 记录丢掉。
 """
+
 from __future__ import annotations
 
 import argparse

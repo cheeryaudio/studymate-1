@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import shutil
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select, update
@@ -35,9 +35,11 @@ async def mark_paper_failed(paper_id: str, reason: str) -> None:
             if paper is None:
                 return
             paper.status = PaperStatus.rejected
-            paper.updated_at = datetime.now(timezone.utc)
+            paper.updated_at = datetime.now(UTC)
             await db.commit()
-            logger.warning("[pipeline] paper=%s 标记为 rejected：%s", paper_id, reason[:200])
+            logger.warning(
+                "[pipeline] paper=%s 标记为 rejected：%s", paper_id, reason[:200]
+            )
     except Exception as e:
         logger.error("[pipeline] 标记 paper=%s rejected 失败：%s", paper_id, e)
 
@@ -73,7 +75,10 @@ async def hard_delete_paper(session: AsyncSession, paper_id: str) -> dict[str, A
         shutil.rmtree(to_vectorize_dir, ignore_errors=True)
 
     # 优先使用向量化时持久化的精确集合名；旧数据再按 provider/model 或当前设置回退。
-    from app.rag.collection_names import chunks_collection_for, current_chunks_collection
+    from app.rag.collection_names import (
+        chunks_collection_for,
+        current_chunks_collection,
+    )
 
     targets: list[str] = []
     if embed_collection:
@@ -91,7 +96,9 @@ async def hard_delete_paper(session: AsyncSession, paper_id: str) -> dict[str, A
         except Exception as e:
             logger.warning(
                 "[paper_delete] qdrant cleanup failed paper_id=%s collection=%s: %s",
-                pid, coll, e,
+                pid,
+                coll,
+                e,
             )
 
     return {"ok": True, "paper_id": pid, "title": title}

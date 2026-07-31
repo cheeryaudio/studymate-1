@@ -9,6 +9,7 @@ from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, UniqueConstrain
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models.ownership import OwnedMixin
 from app.models.types import JSONColumn
 
 
@@ -20,7 +21,7 @@ class ExtractionStatus(str, enum.Enum):
     partial = "partial"  # 仅表级：部分单元格失败
 
 
-class ExtractionTable(Base):
+class ExtractionTable(Base, OwnedMixin):
     """结构化抽取表（Elicit 式综述矩阵）：一组论文 × 一组用户自定义列。
 
     columns 形如 [{"key": "sample_size", "name": "样本量", "prompt": "该研究的样本量是多少？"}]，
@@ -41,7 +42,7 @@ class ExtractionTable(Base):
         Enum(ExtractionStatus, native_enum=False),
         default=ExtractionStatus.pending,
     )
-    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -73,14 +74,14 @@ class ExtractionCell(Base):
         String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False
     )
     column_key: Mapped[str] = mapped_column(String(64), nullable=False)
-    value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    value: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 证据片段：list[{text, paper_id, score}]，供前端点开单元格回看原文
-    evidence: Mapped[Optional[list]] = mapped_column(JSONColumn, nullable=True)
+    evidence: Mapped[list | None] = mapped_column(JSONColumn, nullable=True)
     status: Mapped[ExtractionStatus] = mapped_column(
         Enum(ExtractionStatus, native_enum=False),
         default=ExtractionStatus.pending,
     )
-    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

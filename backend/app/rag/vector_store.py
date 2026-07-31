@@ -31,7 +31,9 @@ class VectorStore:
             return
         await self._client.create_collection(
             collection_name=self.collection,
-            vectors_config=qm.VectorParams(size=vector_size, distance=qm.Distance.COSINE),
+            vectors_config=qm.VectorParams(
+                size=vector_size, distance=qm.Distance.COSINE
+            ),
         )
         logger.info("已创建 Qdrant collection: %s", self.collection)
 

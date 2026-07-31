@@ -23,5 +23,5 @@ def test_fallback_title_from_message() -> None:
 
 
 def test_sanitize_conversation_title() -> None:
-    assert sanitize_conversation_title('「测试标题」') == "测试标题"
+    assert sanitize_conversation_title("「测试标题」") == "测试标题"
     assert sanitize_conversation_title('"hello"') == "hello"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from app.config import llm_is_ready, get_settings
+from app.config import get_settings, llm_is_ready
 from app.providers import ProviderError, get_llm_provider
 from app.utils.logger import get_logger
 

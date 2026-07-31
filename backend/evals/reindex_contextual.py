@@ -40,17 +40,22 @@ async def main() -> None:
     offset = None
     while True:
         recs, offset = await client.scroll(
-            collection_name=source, limit=512, offset=offset,
-            with_payload=True, with_vectors=False,
+            collection_name=source,
+            limit=512,
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
         )
         for r in recs:
             pl = r.payload or {}
-            points.append({
-                "paper_id": str(pl.get("paper_id", "")),
-                "id": str(pl.get("chunk_id", "")),
-                "text": str(pl.get("text", "")),
-                "page": pl.get("page", 0),
-            })
+            points.append(
+                {
+                    "paper_id": str(pl.get("paper_id", "")),
+                    "id": str(pl.get("chunk_id", "")),
+                    "text": str(pl.get("text", "")),
+                    "page": pl.get("page", 0),
+                }
+            )
         if offset is None:
             break
     await client.close()
@@ -77,10 +82,15 @@ async def main() -> None:
                 batch = chunks[i : i + BATCH]
                 texts = [contextual_embed_text(title, c["text"]) for c in batch]
                 # 网关有 QPM 限流：退避重试(尊重 Retry-After) + 批间限速
-                vectors.extend(await retry_async(
-                    lambda t=texts: embedder.embed(t),
-                    attempts=8, base_delay=2.0, max_delay=60.0, label="reindex-embed",
-                ))
+                vectors.extend(
+                    await retry_async(
+                        lambda t=texts: embedder.embed(t),
+                        attempts=8,
+                        base_delay=2.0,
+                        max_delay=60.0,
+                        label="reindex-embed",
+                    )
+                )
                 await asyncio.sleep(0.8)
             await store.upsert(pid, chunks, vectors)
             total_vecs += len(vectors)

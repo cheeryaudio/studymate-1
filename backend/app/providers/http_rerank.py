@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, List, Tuple
+from typing import Any
 
 import httpx
 
@@ -10,11 +10,11 @@ from app.providers.base import BaseRerankProvider, ProviderError
 from app.utils.retry import retry_async
 
 
-def _parse_rerank_body(body: dict[str, Any]) -> List[Tuple[int, float]]:
+def _parse_rerank_body(body: dict[str, Any]) -> list[tuple[int, float]]:
     """解析多种常见返回：Cohere 风格 results、OpenAI 风格 data、或直接列表。"""
     results = body.get("results")
     if isinstance(results, list) and results:
-        out: List[Tuple[int, float]] = []
+        out: list[tuple[int, float]] = []
         for item in results:
             if not isinstance(item, dict):
                 continue
@@ -32,7 +32,7 @@ def _parse_rerank_body(body: dict[str, Any]) -> List[Tuple[int, float]]:
 
     data = body.get("data")
     if isinstance(data, list) and data:
-        out2: List[Tuple[int, float]] = []
+        out2: list[tuple[int, float]] = []
         for item in data:
             if not isinstance(item, dict):
                 continue
@@ -48,11 +48,13 @@ def _parse_rerank_body(body: dict[str, Any]) -> List[Tuple[int, float]]:
 
     rankings = body.get("rankings")
     if isinstance(rankings, list) and rankings:
-        out3: List[Tuple[int, float]] = []
+        out3: list[tuple[int, float]] = []
         for i, item in enumerate(rankings):
             if isinstance(item, dict):
                 idx = item.get("index", i)
-                score = item.get("relevance_score") or item.get("score") or 1.0 - i * 1e-6
+                score = (
+                    item.get("relevance_score") or item.get("score") or 1.0 - i * 1e-6
+                )
                 out3.append((int(idx), float(score)))
             elif isinstance(item, int):
                 out3.append((item, 1.0 - i * 1e-6))
@@ -82,8 +84,8 @@ class HttpJsonRerankProvider(BaseRerankProvider):
         self._extra = dict(extra_headers or {})
 
     async def rerank(
-        self, query: str, documents: List[str], top_n: int
-    ) -> List[Tuple[int, float]]:
+        self, query: str, documents: list[str], top_n: int
+    ) -> list[tuple[int, float]]:
         if not documents:
             return []
         if top_n <= 0:
@@ -106,6 +108,7 @@ class HttpJsonRerankProvider(BaseRerankProvider):
         }
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
+
         async def _call():
             async with httpx.AsyncClient(timeout=60.0) as client:
                 r = await client.post(url, json=payload, headers=headers)
@@ -113,7 +116,9 @@ class HttpJsonRerankProvider(BaseRerankProvider):
                 return r.json()
 
         try:
-            body = await retry_async(_call, attempts=2, base_delay=0.5, max_delay=4.0, label="rerank:http")
+            body = await retry_async(
+                _call, attempts=2, base_delay=0.5, max_delay=4.0, label="rerank:http"
+            )
         except httpx.HTTPError as e:
             raise ProviderError(f"Rerank HTTP 错误: {e}") from e
         except Exception as e:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -14,7 +14,6 @@ from app.config import get_settings, llm_is_ready
 from app.database import AsyncSessionLocal, get_db
 from app.models.analysis_run import AnalysisKind, AnalysisRun, AnalysisStatus
 from app.providers import get_llm_provider
-from app.providers.base import ProviderError
 from app.rag.library_helpers import enrich_rag_sources, load_vectorized_library_digest
 from app.rag.library_rag import gather_library_rows
 from app.schemas.analysis import AnalysisCreateBody, AnalysisOut
@@ -24,10 +23,16 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 _STANCE_MAP = {
-    "support": "support", "支持": "support",
-    "oppose": "oppose", "反对": "oppose",
-    "neutral": "neutral", "中立": "neutral", "mixed": "neutral",
-    "unclear": "unclear", "未明确": "unclear", "不相关": "unclear",
+    "support": "support",
+    "支持": "support",
+    "oppose": "oppose",
+    "反对": "oppose",
+    "neutral": "neutral",
+    "中立": "neutral",
+    "mixed": "neutral",
+    "unclear": "unclear",
+    "未明确": "unclear",
+    "不相关": "unclear",
 }
 
 
@@ -44,8 +49,11 @@ async def _run_consensus(session: AsyncSession, run: AnalysisRun) -> dict:
     )
     rows = await enrich_rag_sources(session, rows)
     if not rows:
-        return {"meter": {"support": 0, "oppose": 0, "neutral": 0, "unclear": 0},
-                "summary": "本地库未检索到与该问题相关的文献。", "papers": []}
+        return {
+            "meter": {"support": 0, "oppose": 0, "neutral": 0, "unclear": 0},
+            "summary": "本地库未检索到与该问题相关的文献。",
+            "papers": [],
+        }
 
     # 按文献分组上下文
     by_paper: dict[str, dict] = {}
@@ -69,27 +77,35 @@ async def _run_consensus(session: AsyncSession, run: AnalysisRun) -> dict:
     )
     llm = get_llm_provider()
     raw = await llm.chat(
-        [{"role": "system", "content": sys},
-         {"role": "user", "content": f"研究问题：{question}\n\n文献片段：\n{ctx}"}],
+        [
+            {"role": "system", "content": sys},
+            {"role": "user", "content": f"研究问题：{question}\n\n文献片段：\n{ctx}"},
+        ],
         temperature=0.2,
     )
     data = _extract_json(raw)
     title_map = {pid: g["title"] for pid, g in by_paper.items()}
     meter = {"support": 0, "oppose": 0, "neutral": 0, "unclear": 0}
     papers = []
-    for it in (data.get("papers") or []):
+    for it in data.get("papers") or []:
         if not isinstance(it, dict):
             continue
         pid = str(it.get("paper_id") or "")
         stance = _STANCE_MAP.get(str(it.get("stance") or "").strip().lower(), "unclear")
         meter[stance] += 1
-        papers.append({
-            "paper_id": pid,
-            "title": title_map.get(pid, ""),
-            "stance": stance,
-            "reason": str(it.get("reason") or "").strip(),
-        })
-    return {"meter": meter, "summary": str(data.get("summary") or "").strip(), "papers": papers}
+        papers.append(
+            {
+                "paper_id": pid,
+                "title": title_map.get(pid, ""),
+                "stance": stance,
+                "reason": str(it.get("reason") or "").strip(),
+            }
+        )
+    return {
+        "meter": meter,
+        "summary": str(data.get("summary") or "").strip(),
+        "papers": papers,
+    }
 
 
 async def _run_gap(session: AsyncSession, run: AnalysisRun) -> dict:
@@ -102,17 +118,23 @@ async def _run_gap(session: AsyncSession, run: AnalysisRun) -> dict:
         "你在帮研究者发现研究空白（research gap）。基于下面文献库概览，指出 3-6 个"
         "尚未充分研究、值得探索的方向。每个含简短标题 + 2-3 句说明（为何是空白、可做什么）。"
         "只依据概览内容合理推断，不要编造具体论文。只输出 JSON："
-        '{"summary":"一句话总览","gaps":[{"title":"方向标题","detail":"说明"}]}。' + focus_line
+        '{"summary":"一句话总览","gaps":[{"title":"方向标题","detail":"说明"}]}。'
+        + focus_line
     )
     llm = get_llm_provider()
     raw = await llm.chat(
-        [{"role": "system", "content": sys},
-         {"role": "user", "content": f"文献库概览：\n{digest[:12000]}"}],
+        [
+            {"role": "system", "content": sys},
+            {"role": "user", "content": f"文献库概览：\n{digest[:12000]}"},
+        ],
         temperature=0.5,
     )
     data = _extract_json(raw)
     gaps = [
-        {"title": str(g.get("title") or "").strip(), "detail": str(g.get("detail") or "").strip()}
+        {
+            "title": str(g.get("title") or "").strip(),
+            "detail": str(g.get("detail") or "").strip(),
+        }
         for g in (data.get("gaps") or [])
         if isinstance(g, dict) and str(g.get("title") or "").strip()
     ]
@@ -127,12 +149,12 @@ async def perform_analysis(run_id: str) -> None:
         if not llm_is_ready(get_settings()):
             run.status = AnalysisStatus.failed
             run.error_message = "LLM 未就绪"
-            run.updated_at = datetime.now(timezone.utc)
+            run.updated_at = datetime.now(UTC)
             await session.commit()
             return
         run.status = AnalysisStatus.running
         run.error_message = None
-        run.updated_at = datetime.now(timezone.utc)
+        run.updated_at = datetime.now(UTC)
         await session.commit()
         try:
             if run.kind == AnalysisKind.consensus:
@@ -141,13 +163,13 @@ async def perform_analysis(run_id: str) -> None:
                 result = await _run_gap(session, run)
             run.result = result
             run.status = AnalysisStatus.done
-            run.updated_at = datetime.now(timezone.utc)
+            run.updated_at = datetime.now(UTC)
             await session.commit()
             logger.info("[analysis] run=%s kind=%s 完成", run_id, run.kind.value)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             run.status = AnalysisStatus.failed
             run.error_message = str(e)
-            run.updated_at = datetime.now(timezone.utc)
+            run.updated_at = datetime.now(UTC)
             await session.commit()
             logger.warning("[analysis] run=%s 失败：%s", run_id, e)
 
@@ -166,7 +188,9 @@ def _out(run: AnalysisRun) -> AnalysisOut:
 
 
 @router.post("", response_model=AnalysisOut)
-async def create_analysis(body: AnalysisCreateBody, session: AsyncSession = Depends(get_db)):
+async def create_analysis(
+    body: AnalysisCreateBody, session: AsyncSession = Depends(get_db)
+):
     try:
         kind = AnalysisKind(body.kind)
     except ValueError:

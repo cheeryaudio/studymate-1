@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, select
@@ -51,7 +50,9 @@ def _slugify(name: str) -> str:
     return s or "col"
 
 
-def _normalize_columns(specs: list, existing_keys: set[str] | None = None) -> list[dict]:
+def _normalize_columns(
+    specs: list, existing_keys: set[str] | None = None
+) -> list[dict]:
     """把 ColumnSpec 列表规整为 [{key, name, prompt}]，key 缺省按 name 生成且去重。"""
     used = set(existing_keys or set())
     out: list[dict] = []
@@ -89,12 +90,12 @@ async def _extract_value(paper_id: str, column_prompt: str) -> tuple[str, list[d
         rows = await Retriever().retrieve(
             column_prompt, top_k=_TOP_K, filter_paper_ids=[paper_id], min_score=0.0
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("[extract] 检索失败 paper=%s：%s", paper_id, e)
 
     if rows:
         context = "\n\n".join(
-            f"[{i + 1}] {str(r.get('text', ''))}" for i, r in enumerate(rows)
+            f"[{i + 1}] {r.get('text', '')!s}" for i, r in enumerate(rows)
         )
         evidence = [
             {
@@ -130,10 +131,14 @@ async def _ensure_cells(
 ) -> list[ExtractionCell]:
     """为 表的 论文 × 列 笛卡尔积补齐缺失的 pending 单元格，返回全部单元格。"""
     existing = (
-        await session.execute(
-            select(ExtractionCell).where(ExtractionCell.table_id == table.id)
+        (
+            await session.execute(
+                select(ExtractionCell).where(ExtractionCell.table_id == table.id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     have = {(c.paper_id, c.column_key) for c in existing}
     col_keys = [c["key"] for c in (table.columns or [])]
     for pid in table.paper_ids or []:
@@ -162,14 +167,16 @@ async def perform_extraction(table_id: str, *, only_failed: bool = False) -> Non
 
         if not llm_is_ready(get_settings()):
             table.status = ExtractionStatus.failed
-            table.error_message = "LLM 未就绪：请先在设置中配置模型 API Key / Base URL。"
-            table.updated_at = datetime.now(timezone.utc)
+            table.error_message = (
+                "LLM 未就绪：请先在设置中配置模型 API Key / Base URL。"
+            )
+            table.updated_at = datetime.now(UTC)
             await session.commit()
             return
 
         table.status = ExtractionStatus.running
         table.error_message = None
-        table.updated_at = datetime.now(timezone.utc)
+        table.updated_at = datetime.now(UTC)
         await session.commit()
 
         cells = await _ensure_cells(session, table)
@@ -193,7 +200,7 @@ async def perform_extraction(table_id: str, *, only_failed: bool = False) -> Non
                     return cell, value, evidence, None
                 except ProviderError as e:
                     return cell, None, None, f"LLM 调用失败：{e}"
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     return cell, None, None, str(e)
 
         tasks = [asyncio.create_task(_work(c)) for c in targets]
@@ -210,7 +217,7 @@ async def perform_extraction(table_id: str, *, only_failed: bool = False) -> Non
                 cell.evidence = evidence
                 cell.status = ExtractionStatus.done
                 cell.error_message = None
-            cell.updated_at = datetime.now(timezone.utc)
+            cell.updated_at = datetime.now(UTC)
             await session.commit()
 
         if n_failed == 0:
@@ -221,23 +228,31 @@ async def perform_extraction(table_id: str, *, only_failed: bool = False) -> Non
         else:
             table.status = ExtractionStatus.partial
             table.error_message = f"{n_failed}/{len(targets)} 个单元格失败，可重试"
-        table.updated_at = datetime.now(timezone.utc)
+        table.updated_at = datetime.now(UTC)
         await session.commit()
         logger.info(
             "[extract] 抽取表 %s 完成：%s 格，失败 %s",
-            table_id, len(targets), n_failed,
+            table_id,
+            len(targets),
+            n_failed,
         )
 
 
 # ---------------- REST ----------------
 
 
-async def _table_out(session: AsyncSession, table: ExtractionTable) -> ExtractionTableOut:
+async def _table_out(
+    session: AsyncSession, table: ExtractionTable
+) -> ExtractionTableOut:
     cells = (
-        await session.execute(
-            select(ExtractionCell).where(ExtractionCell.table_id == table.id)
+        (
+            await session.execute(
+                select(ExtractionCell).where(ExtractionCell.table_id == table.id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     done = sum(1 for c in cells if c.status == ExtractionStatus.done)
     failed = sum(1 for c in cells if c.status == ExtractionStatus.failed)
     return ExtractionTableOut(
@@ -270,10 +285,14 @@ async def _table_out(session: AsyncSession, table: ExtractionTable) -> Extractio
 @router.get("", response_model=list[ExtractionTableListItem])
 async def list_extractions(session: AsyncSession = Depends(get_db)):
     rows = (
-        await session.execute(
-            select(ExtractionTable).order_by(ExtractionTable.created_at.desc())
+        (
+            await session.execute(
+                select(ExtractionTable).order_by(ExtractionTable.created_at.desc())
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return [
         ExtractionTableListItem(
             id=t.id,
@@ -295,10 +314,10 @@ async def create_extraction(
 ):
     # 校验论文存在
     found = (
-        await session.execute(
-            select(Paper.id).where(Paper.id.in_(body.paper_ids))
-        )
-    ).scalars().all()
+        (await session.execute(select(Paper.id).where(Paper.id.in_(body.paper_ids))))
+        .scalars()
+        .all()
+    )
     found_set = set(found)
     paper_ids = [pid for pid in body.paper_ids if pid in found_set]
     if not paper_ids:
@@ -306,7 +325,9 @@ async def create_extraction(
 
     columns = _normalize_columns(body.columns)
     if not columns:
-        raise HTTPException(status_code=400, detail="至少需要一个有效列（含名称与抽取要求）")
+        raise HTTPException(
+            status_code=400, detail="至少需要一个有效列（含名称与抽取要求）"
+        )
 
     table = ExtractionTable(
         name=body.name.strip() or "未命名抽取表",
@@ -346,7 +367,7 @@ async def add_column(
         raise HTTPException(status_code=400, detail="列名称与抽取要求不能为空")
     table.columns = list(table.columns or []) + new_cols
     table.status = ExtractionStatus.running
-    table.updated_at = datetime.now(timezone.utc)
+    table.updated_at = datetime.now(UTC)
     await session.commit()
 
     from app.queue import enqueue_extraction
@@ -364,7 +385,7 @@ async def rerun_extraction(table_id: str, session: AsyncSession = Depends(get_db
         raise HTTPException(status_code=404, detail="抽取表不存在")
     table.status = ExtractionStatus.running
     table.error_message = None
-    table.updated_at = datetime.now(timezone.utc)
+    table.updated_at = datetime.now(UTC)
     await session.commit()
 
     from app.queue import enqueue_extraction

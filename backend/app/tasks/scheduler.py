@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, exists, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.analyze_agent import AnalyzeAgent
 from app.agents.download_agent import DownloadAgent
@@ -16,6 +15,7 @@ from app.agents.vectorize_agent import VectorizeAgent
 from app.database import AsyncSessionLocal
 from app.models.paper import Paper, PaperStatus
 from app.models.task import AgentTask, TaskStatus, TaskType
+from app.utils.background import spawn
 from app.utils.logger import get_logger
 from app.utils.paper_delete import mark_paper_failed
 from app.utils.retry import is_transient
@@ -40,10 +40,11 @@ async def _reset_to_pending_vectorize(paper_id: str) -> None:
             paper = await db.get(Paper, paper_id)
             if paper is not None:
                 paper.status = PaperStatus.pending_vectorize
-                paper.updated_at = datetime.now(timezone.utc)
+                paper.updated_at = datetime.now(UTC)
                 await db.commit()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("退回 pending_vectorize 失败 paper_id=%s: %s", paper_id, e)
+
 
 _task: asyncio.Task | None = None
 
@@ -81,7 +82,9 @@ async def _run_pending_vectorization() -> None:
                 processed += 1
             except Exception as e:
                 failed += 1
-                logger.warning("scheduler vectorize fail paper_id=%s err=%s", paper_id, e)
+                logger.warning(
+                    "scheduler vectorize fail paper_id=%s err=%s", paper_id, e
+                )
                 return
 
             try:
@@ -103,7 +106,7 @@ async def _run_pending_vectorization() -> None:
     await asyncio.gather(*[_one(pid) for pid in ids], return_exceptions=True)
 
     async with AsyncSessionLocal() as session:
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+        cutoff = datetime.now(UTC) - timedelta(minutes=10)
         stuck_result = await session.execute(
             select(Paper.id).where(
                 Paper.status == PaperStatus.preprocessing,
@@ -114,10 +117,10 @@ async def _run_pending_vectorization() -> None:
     if stuck_ids:
         logger.info("发现 %s 篇卡住的预处理文献，重新触发", len(stuck_ids))
         for pid in stuck_ids:
-            asyncio.create_task(_spawn_bounded(_run_preprocess_and_vectorize_standalone, pid))
+            spawn(_spawn_bounded(_run_preprocess_and_vectorize_standalone, pid))
 
     async with AsyncSessionLocal() as session:
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+        cutoff = datetime.now(UTC) - timedelta(minutes=10)
         stuck_dl_result = await session.execute(
             select(Paper.id).where(
                 Paper.status == PaperStatus.downloading,
@@ -128,11 +131,11 @@ async def _run_pending_vectorization() -> None:
     if stuck_dl_ids:
         logger.info("发现 %s 篇卡住的下载文献，自动重试下载", len(stuck_dl_ids))
         for pid in stuck_dl_ids:
-            asyncio.create_task(_spawn_bounded(_run_stuck_download_recover, pid))
+            spawn(_spawn_bounded(_run_stuck_download_recover, pid))
 
     # 卡住的 analyzing 论文：重跑分析；若仍失败则置 rejected
     async with AsyncSessionLocal() as session:
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+        cutoff = datetime.now(UTC) - timedelta(minutes=10)
         stuck_an_result = await session.execute(
             select(Paper.id).where(
                 Paper.status == PaperStatus.analyzing,
@@ -143,13 +146,13 @@ async def _run_pending_vectorization() -> None:
     if stuck_an_ids:
         logger.info("发现 %s 篇卡住的分析任务，自动重试", len(stuck_an_ids))
         for pid in stuck_an_ids:
-            asyncio.create_task(_spawn_bounded(_run_stuck_analyze_recover, pid))
+            spawn(_spawn_bounded(_run_stuck_analyze_recover, pid))
 
     # 下载完了但从来没启动 analyze（孤儿 downloaded paper）：自动接入流水线。
     # 触发条件：status=downloaded AND updated_at < 5min前 AND 没有 analyze task。
     # 一次最多挑 5 篇避免一轮 tick 同时压上 N 个 LLM 调用打爆 provider。
     async with AsyncSessionLocal() as session:
-        cutoff_dl = datetime.now(timezone.utc) - timedelta(minutes=5)
+        cutoff_dl = datetime.now(UTC) - timedelta(minutes=5)
         orphan_dl_result = await session.execute(
             select(Paper.id)
             .where(
@@ -169,7 +172,7 @@ async def _run_pending_vectorization() -> None:
             len(orphan_dl_ids),
         )
         for pid in orphan_dl_ids:
-            asyncio.create_task(_spawn_bounded(_run_orphan_downloaded_analyze, pid))
+            spawn(_spawn_bounded(_run_orphan_downloaded_analyze, pid))
 
     await _cleanup_stale_tasks()
 
@@ -213,7 +216,8 @@ async def _run_preprocess_and_vectorize_standalone(paper_id: str) -> None:
         if is_transient(e):
             logger.warning(
                 "向量化瞬时失败 paper_id=%s，退回 pending_vectorize 待下轮重试: %s",
-                paper_id, e,
+                paper_id,
+                e,
             )
             await _reset_to_pending_vectorize(paper_id)
         else:
@@ -263,7 +267,7 @@ async def _run_stuck_download_recover(paper_id: str) -> None:
             paper2 = await db2.get(Paper, paper_id)
             if paper2:
                 paper2.status = PaperStatus.rejected
-                paper2.updated_at = datetime.now(timezone.utc)
+                paper2.updated_at = datetime.now(UTC)
                 await db2.commit()
         return
 
@@ -283,7 +287,7 @@ async def _run_stuck_download_recover(paper_id: str) -> None:
                 paper.status = (
                     PaperStatus.pending_review if score >= 0.6 else PaperStatus.rejected
                 )
-                paper.updated_at = datetime.now(timezone.utc)
+                paper.updated_at = datetime.now(UTC)
                 await db.commit()
             logger.info(
                 "[analyze] 自动修复分析完成 paper_id=%s score=%.2f", paper_id, score
@@ -294,7 +298,7 @@ async def _run_stuck_download_recover(paper_id: str) -> None:
             paper2 = await db2.get(Paper, paper_id)
             if paper2:
                 paper2.status = PaperStatus.rejected
-                paper2.updated_at = datetime.now(timezone.utc)
+                paper2.updated_at = datetime.now(UTC)
                 await db2.commit()
 
 
@@ -309,7 +313,7 @@ async def _run_orphan_downloaded_analyze(paper_id: str) -> None:
             if paper is None or paper.status != PaperStatus.downloaded:
                 return
             paper.status = PaperStatus.analyzing
-            paper.updated_at = datetime.now(timezone.utc)
+            paper.updated_at = datetime.now(UTC)
             await db.commit()
 
             analyze_agent = AnalyzeAgent(db)
@@ -326,11 +330,13 @@ async def _run_orphan_downloaded_analyze(paper_id: str) -> None:
                 p.status = (
                     PaperStatus.pending_review if score >= 0.6 else PaperStatus.rejected
                 )
-                p.updated_at = datetime.now(timezone.utc)
+                p.updated_at = datetime.now(UTC)
                 await db.commit()
             logger.info(
                 "[analyze orphan] 自动分析完成 paper_id=%s score=%.2f → %s",
-                paper_id, score, p.status.value if p else "?",
+                paper_id,
+                score,
+                p.status.value if p else "?",
             )
     except Exception as e:
         logger.warning("[analyze orphan] 失败 paper_id=%s: %s", paper_id, e)
@@ -339,7 +345,7 @@ async def _run_orphan_downloaded_analyze(paper_id: str) -> None:
             p2 = await db2.get(Paper, paper_id)
             if p2 and p2.status == PaperStatus.analyzing:
                 p2.status = PaperStatus.downloaded
-                p2.updated_at = datetime.now(timezone.utc)
+                p2.updated_at = datetime.now(UTC)
                 await db2.commit()
 
 
@@ -354,7 +360,7 @@ async def _run_stuck_analyze_recover(paper_id: str) -> None:
                 return  # 已经被其他流程改了，不重复处理
             # 把 paper 状态拉回 downloaded 让 analyze 重新评分
             paper.status = PaperStatus.downloaded
-            paper.updated_at = datetime.now(timezone.utc)
+            paper.updated_at = datetime.now(UTC)
             await db.commit()
     except Exception as e:
         logger.warning("[analyze recover] 重置状态失败 paper_id=%s: %s", paper_id, e)
@@ -366,7 +372,7 @@ async def _run_stuck_analyze_recover(paper_id: str) -> None:
             if paper is None:
                 return
             paper.status = PaperStatus.analyzing
-            paper.updated_at = datetime.now(timezone.utc)
+            paper.updated_at = datetime.now(UTC)
             await db.commit()
 
             analyze_agent = AnalyzeAgent(db)
@@ -383,7 +389,7 @@ async def _run_stuck_analyze_recover(paper_id: str) -> None:
                 paper2.status = (
                     PaperStatus.pending_review if score >= 0.6 else PaperStatus.rejected
                 )
-                paper2.updated_at = datetime.now(timezone.utc)
+                paper2.updated_at = datetime.now(UTC)
                 await db.commit()
             logger.info(
                 "[analyze recover] 自动修复完成 paper_id=%s score=%.2f", paper_id, score
@@ -394,7 +400,7 @@ async def _run_stuck_analyze_recover(paper_id: str) -> None:
             paper2 = await db2.get(Paper, paper_id)
             if paper2:
                 paper2.status = PaperStatus.rejected
-                paper2.updated_at = datetime.now(timezone.utc)
+                paper2.updated_at = datetime.now(UTC)
                 await db2.commit()
 
 
@@ -411,7 +417,7 @@ _TASK_TIMEOUT_MINUTES: dict[TaskType, int] = {
 
 async def _cleanup_stale_tasks() -> None:
     """所有 task 类型超时检查：任何 running 状态、started_at 超过其类型阈值的任务都被标记 failed。"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     async with AsyncSessionLocal() as db:
         all_failed = 0
         for task_type, minutes in _TASK_TIMEOUT_MINUTES.items():

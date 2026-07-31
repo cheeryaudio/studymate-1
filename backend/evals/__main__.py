@@ -5,6 +5,7 @@ Env：
   EVAL_FILTER=basic-,parallel-              逗号分隔的 case_id 前缀过滤；省略=全跑
   EVAL_FAIL_FAST=1                          首个 fail 即停
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -69,7 +70,11 @@ async def main() -> int:
 
     ok, msg = await health_check()
     if not ok:
-        print(_color(f"\n[FATAL] {msg}\n请先 docker compose up -d backend 再跑评估。", "31"))
+        print(
+            _color(
+                f"\n[FATAL] {msg}\n请先 docker compose up -d backend 再跑评估。", "31"
+            )
+        )
         return 2
     print(f"  • {msg}")
 
@@ -78,7 +83,11 @@ async def main() -> int:
     print(
         f"  • Multimodal: "
         f"{'ready' if env.get('multimodal_ready') else 'not configured'}"
-        + (f" ({env.get('multimodal_vision_model')})" if env.get("multimodal_vision_model") else "")
+        + (
+            f" ({env.get('multimodal_vision_model')})"
+            if env.get("multimodal_vision_model")
+            else ""
+        )
     )
     if env.get("probe_error"):
         print(f"  • probe error: {env['probe_error']}")

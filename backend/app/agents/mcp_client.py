@@ -12,6 +12,7 @@
 
 任何启动/调用错误都吞到 logger.warning，不让 MCP 故障影响主对话。
 """
+
 from __future__ import annotations
 
 import json
@@ -29,8 +30,8 @@ logger = logging.getLogger(__name__)
 
 def _config_path() -> Path:
     """优先用 MCP_CONFIG_PATH 环境变量；否则按下面顺序找：
-      1. STORAGE_BASE_PATH/mcp.json  （推荐：docker volume 持久化 + 用户在 host 编辑）
-      2. backend/mcp.json            （开发期，源码同级；容器化部署没挂源码就找不到）
+    1. STORAGE_BASE_PATH/mcp.json  （推荐：docker volume 持久化 + 用户在 host 编辑）
+    2. backend/mcp.json            （开发期，源码同级；容器化部署没挂源码就找不到）
     """
     env = os.environ.get("MCP_CONFIG_PATH", "").strip()
     if env:
@@ -154,13 +155,17 @@ class MCPManager:
             if not _is_valid_tool_name(namespaced):
                 logger.warning(
                     "[mcp] 跳过工具 %s.%s：合成名 %s 不符合 OpenAI 命名规则",
-                    name, t.name, namespaced,
+                    name,
+                    t.name,
+                    namespaced,
                 )
                 continue
             schema = t.inputSchema or {"type": "object", "properties": {}}
             description = (t.description or "").strip()
             # 在描述前缀里标记 MCP 来源，让 LLM 知道这是外部工具
-            tagged_desc = f"[MCP · {name}] {description}" if description else f"[MCP · {name}]"
+            tagged_desc = (
+                f"[MCP · {name}] {description}" if description else f"[MCP · {name}]"
+            )
             self._tools.append(
                 {
                     "name": namespaced,

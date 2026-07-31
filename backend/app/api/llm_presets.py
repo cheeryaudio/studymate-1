@@ -15,7 +15,11 @@ from app.database import get_db
 from app.models.llm_preset import LLMPreset
 from app.models.user import User
 from app.provider_table import LLM_PROVIDERS
-from app.providers.active_llm import preset_to_active, resolve_active_base, set_active_llm
+from app.providers.active_llm import (
+    preset_to_active,
+    resolve_active_base,
+    set_active_llm,
+)
 from app.providers.base import ProviderError
 from app.providers.openai_compat import OpenAICompatLLMProvider
 from app.schemas.config import (
@@ -42,10 +46,14 @@ def _validate(provider: str, base_url: str, connection_mode: str) -> None:
     """与 config_api._validate_provider_update(llm) 同一套规则。"""
     p = (provider or "").strip().lower()
     if p not in LLM_PROVIDERS:
-        raise HTTPException(400, detail=f"LLM 供应商须为: {', '.join(sorted(LLM_PROVIDERS))}")
+        raise HTTPException(
+            400, detail=f"LLM 供应商须为: {', '.join(sorted(LLM_PROVIDERS))}"
+        )
     base = (base_url or "").strip()
     if connection_mode == "custom_gateway" and not base:
-        raise HTTPException(400, detail="「自定义网关 / Token 套餐」模式必须填写 Base URL")
+        raise HTTPException(
+            400, detail="「自定义网关 / Token 套餐」模式必须填写 Base URL"
+        )
     if p == "ollama" and not base:
         raise HTTPException(
             400,
@@ -166,7 +174,9 @@ async def update_preset(
     if body.api_key is not None:
         preset.api_key = body.api_key.strip() or None
 
-    _validate(preset.provider, preset.base_url or "", preset.connection_mode or "official_api")
+    _validate(
+        preset.provider, preset.base_url or "", preset.connection_mode or "official_api"
+    )
     await session.commit()
     await session.refresh(preset)
 
@@ -234,6 +244,6 @@ async def test_preset(
         return ConfigTestResponse(success=True, latency_ms=_latency())
     except ProviderError as e:
         return ConfigTestResponse(success=False, latency_ms=_latency(), error=str(e))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("[llm-presets] 测试预设 %s 失败：%s", preset_id, e)
         return ConfigTestResponse(success=False, latency_ms=_latency(), error=str(e))

@@ -9,7 +9,6 @@ import httpx
 from app.utils.logger import get_logger
 from app.utils.openalex.client import (
     SELECT,
-    SELECT_LIGHT,
     clean_doi,
     get_json,
     short_id,
@@ -103,7 +102,7 @@ async def fetch_by_ids(client: httpx.AsyncClient, ids: list[str]) -> list[dict]:
             seen.add(sid)
             short.append(sid)
     for i in range(0, len(short), 50):
-        batch = short[i:i + 50]
+        batch = short[i : i + 50]
         data = await get_json(
             client,
             "/works",
@@ -154,15 +153,25 @@ async def resolve_seed(
     if openalex_id:
         works = await fetch_by_ids(client, [openalex_id])
         if works:
-            return {"work": works[0], "confidence": 1.0, "method": "explicit", "candidates": []}
+            return {
+                "work": works[0],
+                "confidence": 1.0,
+                "method": "explicit",
+                "candidates": [],
+            }
 
     doi = clean_doi(doi)
     if doi:
         try:
             work = await get_json(client, f"/works/doi:{doi}", {"select": SELECT})
             if work and work.get("id"):
-                return {"work": work, "confidence": 1.0, "method": "doi", "candidates": []}
-        except Exception as e:  # noqa: BLE001
+                return {
+                    "work": work,
+                    "confidence": 1.0,
+                    "method": "doi",
+                    "candidates": [],
+                }
+        except Exception as e:
             logger.info("[openalex] DOI 解析失败(%s)，回退标题搜索", e)
 
     if not (title or "").strip():
@@ -198,7 +207,9 @@ async def resolve_seed(
     if best_score < TITLE_MATCH_MIN:
         logger.info(
             "[openalex] 标题匹配置信度过低 %.2f（本地: %s / 命中: %s）",
-            best_score, (title or "")[:60], (best.get("title") or "")[:60],
+            best_score,
+            (title or "")[:60],
+            (best.get("title") or "")[:60],
         )
         # 仍然返回最佳候选，但把低置信度如实告诉前端
     return {

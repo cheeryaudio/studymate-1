@@ -2,7 +2,7 @@
 # Builtin skills are read-only; user skills live in storage/skills/ and can be edited freely.
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -105,7 +105,9 @@ def create_skill(body: SkillUpsertBody) -> SkillOut:
     # 不允许覆盖同名 builtin（避免误操作）；用户得换一个 id
     for s in list_agent_skills():
         if s.skill_id == sid and s.source == "user":
-            raise HTTPException(status_code=409, detail="该 skill_id 已存在；用 PATCH 更新")
+            raise HTTPException(
+                status_code=409, detail="该 skill_id 已存在；用 PATCH 更新"
+            )
     md = render_skill_markdown(
         name=body.name,
         description=body.description,
@@ -126,7 +128,7 @@ def update_skill(skill_id: str, body: SkillUpsertBody) -> SkillOut:
     sid = skill_id.strip()
     if body.skill_id and body.skill_id.strip() != sid:
         raise HTTPException(status_code=400, detail="URL 与 body 的 skill_id 不一致")
-    current: Optional[AgentSkill] = None
+    current: AgentSkill | None = None
     for s in list_agent_skills():
         if s.skill_id == sid:
             current = s
@@ -134,7 +136,9 @@ def update_skill(skill_id: str, body: SkillUpsertBody) -> SkillOut:
     if current is None:
         raise HTTPException(status_code=404, detail="技能不存在")
     if current.source == "builtin":
-        raise HTTPException(status_code=403, detail="内置 skill 只读；可创建一个新 skill_id 来覆盖")
+        raise HTTPException(
+            status_code=403, detail="内置 skill 只读；可创建一个新 skill_id 来覆盖"
+        )
     md = render_skill_markdown(
         name=body.name,
         description=body.description,
@@ -159,7 +163,9 @@ def upsert_skill_raw(body: SkillRawUpsertBody) -> SkillOut:
         raise HTTPException(status_code=400, detail=str(e)) from e
     for s in list_agent_skills():
         if s.skill_id == sid and s.source == "builtin":
-            raise HTTPException(status_code=403, detail="内置 skill 只读；请改用新 skill_id")
+            raise HTTPException(
+                status_code=403, detail="内置 skill 只读；请改用新 skill_id"
+            )
     save_user_skill(sid, body.raw_markdown)
     return get_skill(sid)
 
@@ -174,5 +180,5 @@ def remove_skill(skill_id: str) -> None:
             ok = delete_user_skill(sid)
             if not ok:
                 raise HTTPException(status_code=404, detail="技能目录不存在")
-            return None
+            return
     raise HTTPException(status_code=404, detail="技能不存在")

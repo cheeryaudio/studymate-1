@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -11,11 +10,11 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_db
 from app.auth import get_current_user
-from app.models.user import User
+from app.database import get_db
 from app.models.conversation import Conversation
 from app.models.paper import Paper
+from app.models.user import User
 from app.models.workspace import Workspace, WorkspacePaper
 
 router = APIRouter()
@@ -30,7 +29,7 @@ class WorkspacePaperOut(BaseModel):
     status: str
     role: str
     note: str
-    added_at: Optional[str] = None
+    added_at: str | None = None
 
 
 class WorkspaceOut(BaseModel):
@@ -38,10 +37,10 @@ class WorkspaceOut(BaseModel):
     name: str
     description: str = ""
     research_question: str = ""
-    chat_conversation_id: Optional[str] = None
+    chat_conversation_id: str | None = None
     paper_count: int = 0
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 class WorkspaceDetail(WorkspaceOut):
@@ -60,9 +59,9 @@ class WorkspaceCreateBody(BaseModel):
 
 
 class WorkspaceUpdateBody(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    research_question: Optional[str] = None
+    name: str | None = None
+    description: str | None = None
+    research_question: str | None = None
 
 
 class WorkspacePaperAttachBody(BaseModel):
@@ -72,8 +71,8 @@ class WorkspacePaperAttachBody(BaseModel):
 
 
 class WorkspacePaperUpdateBody(BaseModel):
-    role: Optional[str] = None
-    note: Optional[str] = None
+    role: str | None = None
+    note: str | None = None
 
 
 async def _paper_count(session: AsyncSession, workspace_id: str) -> int:
@@ -114,7 +113,11 @@ async def _load_workspace_papers(
             WorkspacePaperOut(
                 paper_id=paper.id,
                 title=paper.title or "",
-                status=paper.status.value if hasattr(paper.status, "value") else str(paper.status),
+                status=(
+                    paper.status.value
+                    if hasattr(paper.status, "value")
+                    else str(paper.status)
+                ),
                 role=role,
                 note=note or "",
                 added_at=added_at.isoformat() if added_at else None,
@@ -210,7 +213,7 @@ async def delete_workspace(
     # 关联的 conversation 解除引用即可，不删除（用户的对话历史保留）
     await session.delete(w)
     await session.commit()
-    return None
+    return
 
 
 @router.post("/{workspace_id}/ensure-chat", response_model=WorkspaceDetail)
