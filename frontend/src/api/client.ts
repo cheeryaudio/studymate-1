@@ -21,6 +21,7 @@ import type {
   PaperArtifact,
   AnalysisRun,
   CitationGraph,
+  CitationBatchAddOut,
   ExtractionTable,
   ExtractionTableListItem,
   ProvidersStatus,
@@ -1612,14 +1613,27 @@ export const podcastApi = {
   },
 };
 
+export interface CitationGraphQuery {
+  ref_limit?: number;
+  cite_limit?: number;
+  rel_limit?: number;
+  similarity_top_k?: number;
+  /** 标题匹配不准时手动指定种子 */
+  seed_openalex_id?: string | null;
+  /** 额外展开的 OpenAlex ID（双击节点"展开"），后端在合并全集上重算相似度 */
+  expand?: string[];
+}
+
 export const citationGraphApi = {
-  async get(
-    paperId: string,
-    opts?: { ref_limit?: number; cite_limit?: number; rel_limit?: number },
-  ): Promise<CitationGraph> {
+  async get(paperId: string, opts?: CitationGraphQuery): Promise<CitationGraph> {
     const { data } = await axiosInstance.get<CitationGraph>(
       `/api/citation-graph/${encodeURIComponent(paperId)}`,
-      { params: opts, timeout: 90_000 },
+      {
+        params: opts,
+        // expand 是可重复 query 参数：expand=W1&expand=W2
+        paramsSerializer: { indexes: null },
+        timeout: 120_000,
+      },
     );
     return data;
   },
@@ -1631,6 +1645,22 @@ export const citationGraphApi = {
     authors?: string[];
   }): Promise<{ paper_id: string; task_id: string; status: string }> {
     const { data } = await axiosInstance.post('/api/citation-graph/add', node);
+    return data;
+  },
+  async addBatch(
+    items: Array<{
+      title: string;
+      doi?: string | null;
+      openalex_id?: string;
+      year?: number | null;
+      authors?: string[];
+    }>,
+  ): Promise<CitationBatchAddOut> {
+    const { data } = await axiosInstance.post<CitationBatchAddOut>(
+      '/api/citation-graph/add-batch',
+      { items },
+      { timeout: 180_000 },
+    );
     return data;
   },
 };

@@ -1,5 +1,5 @@
-# 引文网络图谱 REST（P1-3）：拉某篇论文的 OpenAlex 引文/被引/相似工作，标注库内外，
-# 库外节点可一键加入文献库（复用既有下载链路）。
+# 引文网络图谱 REST：以本地文献为种子拉 OpenAlex 网络（参考/被引/相似 + 节点间相似度边），
+# 标注库内外，库外节点可单个或批量加入文献库（复用既有下载链路）。
 from __future__ import annotations
 
 import json
@@ -11,20 +11,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.tasks import queue_download_task
 from app.database import get_db
 from app.models.paper import Paper, PaperSource, PaperStatus
-from app.rag.paper_identity import find_existing_paper_any_status
 from app.queue import enqueue_download
 from app.rag.paper_identity import (
     active_library_papers,
+    find_existing_paper_any_status,
     identity_keys,
     paper_identity_keys,
 )
 from app.schemas.citation_graph import (
     AddCitationBody,
     AddCitationOut,
+    BatchAddBody,
+    BatchAddOut,
+    BatchAddResult,
     CitationGraphOut,
 )
 from app.utils.logger import get_logger
-from app.utils.openalex import fetch_citation_graph
+from app.utils.openalex import build_citation_graph
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -52,7 +55,10 @@ async def get_citation_graph(
     paper_id: str,
     ref_limit: int = Query(25, ge=1, le=50),
     cite_limit: int = Query(25, ge=1, le=50),
-    rel_limit: int = Query(20, ge=0, le=50),
+    rel_limit: int = Query(10, ge=0, le=50),
+    similarity_top_k: int = Query(4, ge=0, le=10),
+    seed_openalex_id: str | None = Query(None, description="手动指定种子（标题匹配不准时）"),
+    expand: list[str] = Query(default=[], description="额外展开的 OpenAlex ID，可重复"),
     session: AsyncSession = Depends(get_db),
 ):
     paper = await session.get(Paper, paper_id)
@@ -60,12 +66,15 @@ async def get_citation_graph(
         raise HTTPException(status_code=404, detail="文献不存在")
 
     try:
-        graph = await fetch_citation_graph(
+        graph = await build_citation_graph(
             doi=paper.doi,
             title=paper.title,
+            seed_openalex_id=seed_openalex_id,
+            extra_seed_ids=expand,
             ref_limit=ref_limit,
             cite_limit=cite_limit,
             rel_limit=rel_limit,
+            similarity_top_k=similarity_top_k,
         )
     except Exception as e:  # noqa: BLE001
         logger.warning("[citation_graph] OpenAlex 拉取失败 paper=%s: %s", paper_id, e)
@@ -78,7 +87,7 @@ async def get_citation_graph(
         )
 
     key_map = await _library_key_map(session)
-    # 种子就是本地这篇
+    # 主种子就是本地这篇
     seed = _mark(graph["seed"], key_map)
     seed["in_library"] = True
     seed["paper_id"] = paper_id
@@ -86,16 +95,17 @@ async def get_citation_graph(
     return CitationGraphOut(
         seed_id=graph["seed_id"],
         seed=seed,
+        seed_ids=graph["seed_ids"],
         nodes=nodes,
         edges=graph["edges"],
+        seed_confidence=graph["seed_confidence"],
+        seed_resolved_by=graph["seed_resolved_by"],
+        seed_candidates=graph["seed_candidates"],
     )
 
 
-@router.post("/add", response_model=AddCitationOut)
-async def add_citation_to_library(
-    body: AddCitationBody, session: AsyncSession = Depends(get_db)
-):
-    """把图谱里的库外节点加入文献库并发起下载（复用 download 链路）。"""
+async def _add_one(session: AsyncSession, body: AddCitationBody) -> tuple[str, str]:
+    """入库 + 排下载任务。返回 (paper_id, task_id)；失败抛 HTTPException。"""
     title = (body.title or "").strip()
     if not title and not body.doi:
         raise HTTPException(status_code=400, detail="缺少标题与 DOI，无法入库")
@@ -105,22 +115,19 @@ async def add_citation_to_library(
     # 判重先于 INSERT：原来先插一行再靠 queue_download_task 抛 409 回滚，
     # 而它的判据不含 rejected —— 之前被判不相关的论文能从引文图谱里再入一遍，
     # 文献库就出现两条同名记录。
-    dup = await find_existing_paper_any_status(
-        session, {"title": title, "doi": doi}
-    )
+    dup = await find_existing_paper_any_status(session, {"title": title, "doi": doi})
     if dup is not None:
         raise HTTPException(
             status_code=409,
             detail=f"该文献已在库中（状态 {dup.status.value}），未重复入库",
         )
 
-    url = f"https://doi.org/{doi}" if doi else None
     paper = Paper(
         id=str(uuid.uuid4()),
         title=title or "(无标题)",
         authors=json.dumps(body.authors, ensure_ascii=False) if body.authors else None,
         doi=doi,
-        url=url,
+        url=f"https://doi.org/{doi}" if doi else None,
         source=PaperSource.openalex,
         status=PaperStatus.found,
     )
@@ -134,4 +141,54 @@ async def add_citation_to_library(
         raise
     await session.commit()
     await enqueue_download(task_id)
-    return AddCitationOut(paper_id=paper.id, task_id=task_id, status="downloading")
+    return paper.id, task_id
+
+
+@router.post("/add", response_model=AddCitationOut)
+async def add_citation_to_library(
+    body: AddCitationBody, session: AsyncSession = Depends(get_db)
+):
+    """把图谱里的库外节点加入文献库并发起下载（复用 download 链路）。"""
+    paper_id, task_id = await _add_one(session, body)
+    return AddCitationOut(paper_id=paper_id, task_id=task_id, status="downloading")
+
+
+@router.post("/add-batch", response_model=BatchAddOut)
+async def add_citations_batch(
+    body: BatchAddBody, session: AsyncSession = Depends(get_db)
+):
+    """框选/多选后一次性入库。单条失败不影响其余，逐条回报原因。"""
+    if not body.items:
+        raise HTTPException(status_code=400, detail="没有要加入的文献")
+    if len(body.items) > 50:
+        raise HTTPException(status_code=400, detail="一次最多加入 50 篇")
+
+    results: list[BatchAddResult] = []
+    for item in body.items:
+        try:
+            paper_id, task_id = await _add_one(session, item)
+            results.append(
+                BatchAddResult(
+                    openalex_id=item.openalex_id, title=item.title, ok=True,
+                    paper_id=paper_id, task_id=task_id,
+                )
+            )
+        except HTTPException as e:
+            await session.rollback()
+            results.append(
+                BatchAddResult(
+                    openalex_id=item.openalex_id, title=item.title, ok=False,
+                    error=str(e.detail),
+                )
+            )
+        except Exception as e:  # noqa: BLE001
+            await session.rollback()
+            logger.warning("[citation_graph] 批量入库失败 %s: %s", item.title[:60], e)
+            results.append(
+                BatchAddResult(
+                    openalex_id=item.openalex_id, title=item.title, ok=False, error=str(e),
+                )
+            )
+
+    added = sum(1 for r in results if r.ok)
+    return BatchAddOut(added=added, failed=len(results) - added, results=results)

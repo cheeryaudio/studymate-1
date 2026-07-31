@@ -678,22 +678,68 @@ export interface CitationNode {
   authors: string[];
   doi?: string | null;
   cited_by_count: number;
+  /** 主关系；一个节点可能同时是 A 的参考、B 的被引，全部记在 relations */
   relation: CitationRelation;
+  relations?: string[];
   in_library: boolean;
   paper_id?: string | null;
+  /** 主种子或用户展开出来的种子 */
+  is_seed?: boolean;
+  venue?: string | null;
+  abstract?: string | null;
+  /** 开放获取全文/PDF 直链 */
+  oa_url?: string | null;
+  work_type?: string | null;
+  ref_count?: number;
 }
+
+/** similar = 节点间内容相似（文献耦合 + 共被引），其余为真实引用关系 */
+export type CitationEdgeType = 'reference' | 'citation' | 'related' | 'similar';
 
 export interface CitationEdge {
   source: string;
   target: string;
-  type: string;
+  type: CitationEdgeType | string;
+  weight?: number;
+  coupling?: number | null;
+  cocitation?: number | null;
+}
+
+export interface SeedCandidate {
+  openalex_id: string;
+  title: string;
+  year?: number | null;
+  authors: string[];
+  doi?: string | null;
+  cited_by_count: number;
+  score: number;
 }
 
 export interface CitationGraph {
   seed_id: string;
   seed: CitationNode;
+  seed_ids?: string[];
   nodes: CitationNode[];
   edges: CitationEdge[];
+  /** 种子解析可信度：DOI 命中 = 1.0；标题回退为相似度 */
+  seed_confidence?: number;
+  seed_resolved_by?: 'explicit' | 'doi' | 'title' | 'none';
+  seed_candidates?: SeedCandidate[];
+}
+
+export interface CitationBatchAddResult {
+  openalex_id?: string | null;
+  title: string;
+  ok: boolean;
+  paper_id?: string | null;
+  task_id?: string | null;
+  error?: string | null;
+}
+
+export interface CitationBatchAddOut {
+  added: number;
+  failed: number;
+  results: CitationBatchAddResult[];
 }
 
 // ---------------- 结构化抽取表 ----------------
