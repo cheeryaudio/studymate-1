@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { chatApi, documentsApi, mediaApi, workspacesApi } from '../api/client';
+import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 import { C } from '../theme/colors';
 import { StudyMateLogo } from './StudyMateLogo';
@@ -245,8 +246,14 @@ export function WorkspaceChatDock({
   };
 
   const onClearLocal = () => {
-    if (!window.confirm('清空本地显示？（不会删除服务器上的对话历史）')) return;
-    setTurns([]);
+    void (async () => {
+      const ok = await confirmDialog({
+        title: '清空本地显示',
+        message: '只清空当前面板里的显示，服务器上的对话历史不受影响。',
+        confirmText: '清空',
+      });
+      if (ok) setTurns([]);
+    })();
   };
 
   if (!open) {

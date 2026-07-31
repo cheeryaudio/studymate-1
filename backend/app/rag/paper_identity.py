@@ -88,6 +88,35 @@ async def active_library_papers(
     return list(result.scalars().all())
 
 
+#: 含 rejected 的「库里已经有这条记录」判定用状态。
+#:
+#: ACTIVE_LIBRARY_STATUSES 刻意不含 rejected（相关性门控判定不相关的论文不该进检索），
+#: 但它同时被当成「是否已入库」的判据，于是同一篇被 rejected 过的论文可以再插一行 ——
+#: 文献库里就出现一模一样的两条（一条已拒绝、一条待确认）。判重要用这个更宽的集合，
+#: 过滤检索结果才用 ACTIVE_LIBRARY_STATUSES。
+DEDUP_LIBRARY_STATUSES = ACTIVE_LIBRARY_STATUSES + (PaperStatus.rejected,)
+
+
+async def find_existing_paper_any_status(
+    session: AsyncSession,
+    meta: Mapping[str, Any],
+    *,
+    exclude_paper_id: str | None = None,
+) -> Paper | None:
+    """判重专用：把 rejected 也算「已存在」，避免同一篇重复入库。"""
+    keys = identity_keys(meta)
+    if not keys:
+        return None
+    stmt = select(Paper).where(Paper.status.in_(DEDUP_LIBRARY_STATUSES))
+    if exclude_paper_id:
+        stmt = stmt.where(Paper.id != exclude_paper_id)
+    result = await session.execute(stmt)
+    for paper in result.scalars().all():
+        if keys & paper_identity_keys(paper):
+            return paper
+    return None
+
+
 async def find_existing_paper(
     session: AsyncSession,
     meta: Mapping[str, Any],

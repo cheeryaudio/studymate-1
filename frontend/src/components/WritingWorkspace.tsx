@@ -13,6 +13,7 @@ import type { DockContext } from './WorkspaceChatDock';
 import { Badge } from './ui/Badge';
 import { Skeleton } from './ui/Skeleton';
 import { documentsApi } from '../api/client';
+import { confirmDialog, promptDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 import { C } from '../theme/colors';
 import type {
@@ -141,8 +142,14 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
     }
   };
 
-  const onDeleteDoc = (id: string) => {
-    if (!window.confirm('删除这篇文档？章节内容与引用列表都会清空，不可恢复。')) return;
+  const onDeleteDoc = async (id: string) => {
+    const ok = await confirmDialog({
+      title: '删除文档',
+      message: '章节内容与引用列表都会清空，不可恢复。',
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
     setDeletingDocId(id);
     window.setTimeout(() => {
       void (async () => {
@@ -178,12 +185,15 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
 
   const onRename = async () => {
     if (!activeDoc) return;
-    const next = window.prompt('文档标题', activeDoc.title);
+    const next = await promptDialog({
+      title: '重命名文档',
+      label: '文档标题',
+      defaultValue: activeDoc.title,
+      validate: (v) => (v ? null : '标题不能为空'),
+    });
     if (next === null) return;
-    const t = next.trim();
-    if (!t) return;
     try {
-      const doc = await documentsApi.updateMeta(activeDoc.id, { title: t });
+      const doc = await documentsApi.updateMeta(activeDoc.id, { title: next });
       setActiveDoc(doc);
       await refreshList();
     } catch {
@@ -760,17 +770,33 @@ function FormatToolbar(props: { editor: Editor | null }) {
         if (!editor) return;
         const { from, to, empty } = editor.state.selection;
         const seed = empty ? '' : editor.state.doc.textBetween(from, to, ' ');
-        const latex = window.prompt('插入行内公式（LaTeX，例：x^2 + y^2）', seed);
-        if (latex == null || !latex.trim()) return;
-        editor.chain().focus().insertContent({ type: 'mathInline', attrs: { latex } }).run();
+        void (async () => {
+          const latex = await promptDialog({
+            title: '插入行内公式',
+            label: 'LaTeX',
+            defaultValue: seed,
+            placeholder: '例：x^2 + y^2',
+            validate: (v) => (v ? null : '公式不能为空'),
+          });
+          if (latex == null) return;
+          editor.chain().focus().insertContent({ type: 'mathInline', attrs: { latex } }).run();
+        })();
       })}
       {btn('math-block', '∑ 公式块', false, () => {
         if (!editor) return;
         const { from, to, empty } = editor.state.selection;
         const seed = empty ? '' : editor.state.doc.textBetween(from, to, ' ');
-        const latex = window.prompt('插入公式块（LaTeX，例：\\sum_{i=1}^n x_i）', seed);
-        if (latex == null || !latex.trim()) return;
-        editor.chain().focus().insertContent({ type: 'mathBlock', attrs: { latex } }).run();
+        void (async () => {
+          const latex = await promptDialog({
+            title: '插入公式块',
+            label: 'LaTeX',
+            defaultValue: seed,
+            placeholder: '例：\\sum_{i=1}^n x_i',
+            validate: (v) => (v ? null : '公式不能为空'),
+          });
+          if (latex == null) return;
+          editor.chain().focus().insertContent({ type: 'mathBlock', attrs: { latex } }).run();
+        })();
       })}
     </div>
   );
@@ -1252,8 +1278,13 @@ function ReferencesSection(props: {
                 type="button"
                 className="paper-print-hide"
                 onClick={async () => {
-                  if (!window.confirm(`移除引用 [${c.number}] ?\n这不会从正文里自动删除标号 — 请手动调整。`))
-                    return;
+                  const ok = await confirmDialog({
+                    title: `移除引用 [${c.number}]`,
+                    message: '这不会自动删除正文里的标号，请手动调整。',
+                    confirmText: '移除',
+                    danger: true,
+                  });
+                  if (!ok) return;
                   const updated = await documentsApi.removeCitation(doc.id, c.id);
                   onDocChange(updated);
                 }}

@@ -22,6 +22,7 @@ const WritingWorkspace = lazy(() =>
 );
 import { SegmentedTabs } from '../components/ui/SegmentedTabs';
 import { useChatStore } from '../stores/chatStore';
+import { confirmDialog, promptDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 import { C } from '../theme/colors';
 import type { Paper, WorkspaceDetail, WorkspacePaper, WorkspacePaperRole } from '../types';
@@ -152,7 +153,12 @@ export function WorkspaceDetailPage() {
 
   const onDetach = async (paperId: string) => {
     if (!workspaceId) return;
-    if (!window.confirm('从此工作区移除该论文？（不会删除论文本身）')) return;
+    const ok = await confirmDialog({
+      title: '移出工作区',
+      message: '仅解除与该工作区的关联，不会删除论文本身。',
+      confirmText: '移出',
+    });
+    if (!ok) return;
     try {
       const detail = await workspacesApi.detachPaper(workspaceId, paperId);
       setWs(detail);
@@ -173,15 +179,15 @@ export function WorkspaceDetailPage() {
 
   const onRename = async () => {
     if (!ws) return;
-    const next = window.prompt('工作区名称', ws.name);
+    const next = await promptDialog({
+      title: '重命名工作区',
+      label: '工作区名称',
+      defaultValue: ws.name,
+      validate: (v) => (v ? null : '名称不能为空'),
+    });
     if (next === null) return;
-    const t = next.trim();
-    if (!t) {
-      toast.error('名称不能为空');
-      return;
-    }
     try {
-      const detail = await workspacesApi.update(ws.id, { name: t });
+      const detail = await workspacesApi.update(ws.id, { name: next });
       setWs(detail);
       toast.success('已更新');
     } catch {
@@ -191,10 +197,15 @@ export function WorkspaceDetailPage() {
 
   const onEditQuestion = async () => {
     if (!ws) return;
-    const next = window.prompt('研究问题', ws.research_question || '');
+    const next = await promptDialog({
+      title: '编辑研究问题',
+      label: '研究问题',
+      defaultValue: ws.research_question || '',
+      placeholder: '这个工作区要回答什么问题？',
+    });
     if (next === null) return;
     try {
-      const detail = await workspacesApi.update(ws.id, { research_question: next.trim() });
+      const detail = await workspacesApi.update(ws.id, { research_question: next });
       setWs(detail);
     } catch {
       /* 拦截器已提示 */

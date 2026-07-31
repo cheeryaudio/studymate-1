@@ -5,6 +5,7 @@ import { lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 
 import { ToastContainer } from './components/ToastContainer';
+import { DialogHost } from './components/ui/DialogHost';
 import { Layout } from './components/Layout';
 import { LazyBoundary } from './components/LazyBoundary';
 import { LoginPage } from './pages/LoginPage';
@@ -44,6 +45,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <ToastContainer />
+      <DialogHost />
       <Routes>
         <Route path="/login" element={token ? <Navigate to="/chat" replace /> : <LoginPage />} />
         <Route path="/" element={token ? <Layout /> : <Navigate to="/login" replace />}>

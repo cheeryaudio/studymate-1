@@ -254,56 +254,19 @@ export function GraphPage() {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {/* 单条工具栏：原本「对话快捷入口」和「筛选」各占一行，
+          两条 56px 横条把画布往下压掉一百多像素，且两行按钮视觉权重分不出主次。 */}
       <div
         style={{
           flexShrink: 0,
-          padding: '10px 20px',
-          background: C.card,
-          borderBottom: `1px solid ${C.border}`,
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 10,
-          fontSize: 12,
-          color: C.muted,
-        }}
-      >
-        <button
-          type="button"
-          style={chatShortcutBtn()}
-          onClick={() => {
-            setChatIntent('为全部已向量化文献抽取知识图谱', 'agent');
-            navigate('/chat');
-          }}
-        >
-          抽取全库图谱
-        </button>
-        {selectedPaperId ? (
-          <button
-            type="button"
-            style={chatShortcutBtn()}
-            onClick={() => {
-              setChatIntent(`为文献《${selectedTitle}》抽取知识图谱`, 'agent');
-              navigate('/chat');
-            }}
-          >
-            对话：本篇抽图谱
-          </button>
-        ) : null}
-        <button type="button" style={chatShortcutBtn()} onClick={() => navigate('/chat')}>
-          打开对话
-        </button>
-      </div>
-      <div
-        style={{
-          height: 56,
-          flexShrink: 0,
+          minHeight: 52,
           background: `var(--bg-secondary, ${C.panel})`,
           borderBottom: `1px solid var(--border, ${C.border})`,
-          padding: '0 20px',
+          padding: '8px 44px 8px 20px',
           display: 'flex',
           alignItems: 'center',
-          gap: 16,
+          flexWrap: 'wrap',
+          gap: 14,
         }}
       >
         <div style={{ display: 'flex', gap: 8 }}>
@@ -342,6 +305,7 @@ export function GraphPage() {
         </label>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {/* 类型开关兼作图例：此前画布上只有彩色节点、没有任何颜色对照 */}
           {ENTITY_TYPES.map((tp) => (
             <label key={tp} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
               <input
@@ -349,15 +313,50 @@ export function GraphPage() {
                 checked={selectedTypes.has(tp)}
                 onChange={() => toggleType(tp)}
               />
+              <span
+                aria-hidden
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 999,
+                  flexShrink: 0,
+                  background: TYPE_COLORS[tp] || C.slate,
+                  opacity: selectedTypes.has(tp) ? 1 : 0.35,
+                }}
+              />
               {tp}
             </label>
           ))}
         </div>
 
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ fontSize: 12, color: C.muted }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 12, color: C.muted, whiteSpace: 'nowrap' }}>
             节点 {nodesCount} / 边 {linksCount}
           </span>
+          <button
+            type="button"
+            style={chatShortcutBtn()}
+            title="在对话中为全库抽取图谱"
+            onClick={() => {
+              setChatIntent('为全部已向量化文献抽取知识图谱', 'agent');
+              navigate('/chat');
+            }}
+          >
+            抽取全库
+          </button>
+          {selectedPaperId ? (
+            <button
+              type="button"
+              style={chatShortcutBtn()}
+              title="在对话中为当前文献抽取图谱"
+              onClick={() => {
+                setChatIntent(`为文献《${selectedTitle}》抽取知识图谱`, 'agent');
+                navigate('/chat');
+              }}
+            >
+              抽取本篇
+            </button>
+          ) : null}
           <button
             type="button"
             title="强制重建图谱"

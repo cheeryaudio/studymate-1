@@ -3,9 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Lightbulb, Loader2 } from 'lucide-react';
 
 import { analysisApi } from '../api/client';
+import { Button, Input, PageHeader, PageShell, SegmentedTabs } from '../components/ui';
 import { toast } from '../stores/toastStore';
 import type { AnalysisKind, AnalysisRun, ConsensusResult, GapResult, Stance } from '../types';
 import { C } from '../theme/colors';
+import { S } from '../theme/tokens';
 
 const STANCE: Record<Stance, { label: string; color: string }> = {
   support: { label: '支持', color: '#10b981' },
@@ -52,26 +54,45 @@ export function AnalysisPage() {
   const running = busy || run?.status === 'running' || run?.status === 'pending';
 
   return (
-    <div style={{ padding: '20px 24px', maxWidth: 880, margin: '0 auto' }}>
-      <h1 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 4px' }}>研究分析</h1>
-      <p style={{ color: C.muted, fontSize: 13, margin: '0 0 16px' }}>基于本地文献库做观点共识度量或研究空白检测。</p>
+    <PageShell width="form">
+      <PageHeader
+        icon={<BarChart3 size={19} strokeWidth={2} />}
+        title="研究分析"
+        description="基于本地文献库做观点共识度量或研究空白检测。"
+        toolbar={
+          <SegmentedTabs
+            value={kind}
+            onChange={(k) => {
+              setKind(k);
+              setRun(null);
+            }}
+            items={[
+              { key: 'consensus', label: '观点共识', icon: <BarChart3 size={14} /> },
+              { key: 'gap', label: '研究空白', icon: <Lightbulb size={14} /> },
+            ]}
+          />
+        }
+      />
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-        <Tab active={kind === 'consensus'} onClick={() => { setKind('consensus'); setRun(null); }} Icon={BarChart3} label="观点共识" />
-        <Tab active={kind === 'gap'} onClick={() => { setKind('gap'); setRun(null); }} Icon={Lightbulb} label="研究空白" />
-      </div>
-
-      <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
-        <input
+      {/* 输入行撑满内容宽度：原先输入框被固定成窄条，长研究问题看不全 */}
+      <div style={{ display: 'flex', gap: S.sm, marginBottom: S.xl }}>
+        <Input
+          block
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !running) generate(); }}
           placeholder={kind === 'consensus' ? '研究问题，如：间歇性禁食能改善代谢健康吗？' : '可选：聚焦主题（留空则分析全库）'}
-          style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: `1px solid ${C.border}`, background: C.panel, color: C.text, fontSize: 13, outline: 'none' }}
+          style={{ flex: 1, padding: '10px 12px' }}
         />
-        <button onClick={generate} disabled={running} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '10px 18px', borderRadius: 8, border: 'none', background: C.accentBtn, color: C.accentBtnText, fontWeight: 600, fontSize: 13, cursor: running ? 'default' : 'pointer', opacity: running ? 0.6 : 1 }}>
-          {running ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> : null} 分析
-        </button>
+        <Button
+          variant="primary"
+          size="lg"
+          onClick={generate}
+          busy={running}
+          icon={running ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> : null}
+        >
+          分析
+        </Button>
       </div>
 
       {running && <div style={{ color: C.muted, fontSize: 13 }}>正在分析（约 20-40 秒）…</div>}
@@ -81,15 +102,7 @@ export function AnalysisPage() {
           ? <ConsensusView r={run.result as ConsensusResult} />
           : <GapView r={run.result as GapResult} />
       )}
-    </div>
-  );
-}
-
-function Tab({ active, onClick, Icon, label }: { active: boolean; onClick: () => void; Icon: typeof BarChart3; label: string }) {
-  return (
-    <button onClick={onClick} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 999, border: `1px solid ${active ? C.accent : C.border}`, background: active ? C.card : 'transparent', color: active ? C.text : C.muted, fontSize: 13, fontWeight: active ? 600 : 400, cursor: 'pointer' }}>
-      <Icon size={15} /> {label}
-    </button>
+    </PageShell>
   );
 }
 

@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { getApiBaseUrl, mediaApi } from '../api/client';
 import { SlideOutOnDelete } from './SlideOutOnDelete';
+import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 import type { DockContext } from './WorkspaceChatDock';
 import { C } from '../theme/colors';
@@ -227,7 +228,13 @@ export function MultimediaWorkspace({ workspaceId, onContextChange }: Multimedia
 
   const onDeleteAsset = async () => {
     if (!activeAsset) return;
-    if (!window.confirm('删除此资产以及所有版本（含磁盘文件）？此操作不可恢复。')) return;
+    const ok = await confirmDialog({
+      title: '删除资产',
+      message: '将删除该资产及其所有版本（含磁盘文件），不可恢复。',
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
     const id = activeAsset.id;
     setDeletingAssetId(id);
     window.setTimeout(() => {

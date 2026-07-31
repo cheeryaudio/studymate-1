@@ -19,13 +19,16 @@ RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} uv
 COPY pyproject.toml ./
 COPY app ./app
 COPY evals ./evals
+# 测试随镜像一起进去：此前镜像不含 tests 也不含 pytest，
+# `docker exec ... pytest` 必然失败，等于后端测试在部署环境里跑不了。
+COPY tests ./tests
 COPY mcp.example.json ./
 # Alembic 迁移（启动时 init_db 会 alembic upgrade/stamp head）+ 一次性脚本
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY scripts ./scripts
 
-RUN uv pip install --system --index-url ${PIP_INDEX_URL} -e .
+RUN uv pip install --system --index-url ${PIP_INDEX_URL} -e ".[dev]"
 
 # Playwright Chromium：用作 PDF 下载兜底，绕过 Akamai JS Interstitial / Cookie Wall。
 # 一次性装好二进制 + 它要的系统依赖（libnss / libatk / fonts 等）。

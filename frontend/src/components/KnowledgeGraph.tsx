@@ -420,8 +420,10 @@ export function KnowledgeGraph({
             color: C.textSecondary,
             fontSize: 12,
             background: 'rgba(0,0,0,0.75)',
-            padding: '4px 8px',
-            borderRadius: 6,
+            border: `1px solid ${C.border}`,
+            padding: '4px 9px',
+            borderRadius: 999,
+            backdropFilter: 'blur(6px)',
           }}
         >
           节点较多，建议提高重要性阈值

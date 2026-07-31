@@ -6,6 +6,7 @@ import {
   Briefcase,
   Library,
   Lightbulb,
+  LogOut,
   Network,
   BrainCircuit,
   Wrench,
@@ -26,8 +27,47 @@ import { StudyMateLogo } from './StudyMateLogo';
 import { useAuthStore } from '../stores/authStore';
 import { TaskActivitySidebar } from './TaskActivitySidebar';
 import { useChatStore } from '../stores/chatStore';
+import { confirmDialog, promptDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 import { C } from '../theme/colors';
+import { F, R, S, T } from '../theme/tokens';
+
+/**
+ * 导航分组。此前 10 个入口平铺一列，找「抽取表」和找「设置」的视觉成本一样，
+ * 且「退出登录」夹在导航和会话之间。现在按使用阶段分三组，账号操作沉到栏底。
+ */
+const NAV_GROUPS: { label: string; items: [string, string, LucideIcon][] }[] = [
+  {
+    label: '工作台',
+    items: [
+      ['/chat', '对话', MessageSquare],
+      ['/research', '研究任务', Briefcase],
+    ],
+  },
+  {
+    label: '文献',
+    items: [
+      ['/papers', '文献库', Library],
+      ['/extractions', '抽取表', Table2],
+      ['/topics', '研究主题', Lightbulb],
+    ],
+  },
+  {
+    label: '洞察',
+    items: [
+      ['/analysis', '研究分析', BarChart3],
+      ['/graph', '知识图谱', Network],
+      ['/memory', '长期记忆', BrainCircuit],
+    ],
+  },
+  {
+    label: '系统',
+    items: [
+      ['/skills', '技能', Wrench],
+      ['/settings', '设置', Settings],
+    ],
+  },
+];
 
 export type LayoutShellContextValue = {
   setRightPanel: (node: React.ReactNode | null) => void;
@@ -36,6 +76,16 @@ export type LayoutShellContextValue = {
 };
 
 const LayoutShellContext = createContext<LayoutShellContextValue | null>(null);
+
+/** 导航分组小标题 */
+const groupLabel: React.CSSProperties = {
+  padding: `${S.xs}px ${S.md}px`,
+  fontSize: F.micro - 1,
+  fontWeight: 600,
+  letterSpacing: '0.09em',
+  textTransform: 'uppercase',
+  color: C.placeholder,
+};
 
 export function useLayoutShell(): LayoutShellContextValue {
   const v = useContext(LayoutShellContext);
@@ -84,16 +134,16 @@ export function Layout() {
   }, [loadConversations]);
 
   const onRename = (c: Conversation) => {
-    const next = window.prompt('会话名称', c.title);
-    if (next === null) return;
-    const t = next.trim();
-    if (!t) {
-      toast.error('名称不能为空');
-      return;
-    }
     void (async () => {
+      const next = await promptDialog({
+        title: '重命名会话',
+        label: '会话名称',
+        defaultValue: c.title,
+        validate: (v) => (v ? null : '名称不能为空'),
+      });
+      if (next === null) return;
       try {
-        await updateConversationTitle(c.id, t);
+        await updateConversationTitle(c.id, next);
         toast.success('已重命名');
       } catch {
         toast.error('重命名失败');
@@ -102,7 +152,19 @@ export function Layout() {
   };
 
   const onDelete = (c: Conversation) => {
-    if (!window.confirm(`确定删除会话「${c.title}」？将同时删除其中的消息。`)) return;
+    void (async () => {
+      const ok = await confirmDialog({
+        title: '删除会话',
+        message: `将删除「${c.title}」及其中的全部消息，无法恢复。`,
+        confirmText: '删除',
+        danger: true,
+      });
+      if (!ok) return;
+      doDelete(c);
+    })();
+  };
+
+  const doDelete = (c: Conversation) => {
     setDeletingConvId(c.id);
     // 等动画结束再真删。350ms 跟 .sm-row-deleting / sm-arrow-lead-left 时长一致
     window.setTimeout(() => {
@@ -128,8 +190,8 @@ export function Layout() {
           display: 'flex',
           alignItems: 'center',
           gap: 10,
-          padding: '9px 12px',
-          borderRadius: 10,
+          padding: '7px 12px',
+          borderRadius: R.lg,
           textDecoration: 'none',
           color: isActive ? C.text : C.muted,
           background: isActive ? 'rgba(255,255,255,0.06)' : 'transparent',
@@ -232,88 +294,79 @@ export function Layout() {
               </div>
             </div>
           </div>
-          <nav style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {navItem('/chat', '对话', MessageSquare)}
-            {navItem('/research', '研究任务', Briefcase)}
-            {navItem('/papers', '文献库', Library)}
-            {navItem('/extractions', '抽取表', Table2)}
-            {navItem('/analysis', '研究分析', BarChart3)}
-            {navItem('/topics', '研究主题', Lightbulb)}
-            {navItem('/graph', '知识图谱', Network)}
-            {navItem('/memory', '长期记忆', BrainCircuit)}
-            {navItem('/skills', '技能', Wrench)}
-            {navItem('/settings', '设置', Settings)}
+          <nav
+            style={{
+              padding: `${S.sm}px ${S.sm}px 0`,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: S.md,
+              flexShrink: 0,
+            }}
+          >
+            {NAV_GROUPS.map((group) => (
+              <div key={group.label} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <div style={groupLabel}>{group.label}</div>
+                {group.items.map(([to, label, Icon]) => navItem(to, label, Icon))}
+              </div>
+            ))}
+          </nav>
+
+          {/* 会话区：占据剩余高度并独立滚动，标题栏带「新对话」图标按钮 */}
+          <div
+            style={{
+              marginTop: S.lg,
+              padding: `0 ${S.md}px ${S.xs}px`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexShrink: 0,
+            }}
+          >
+            <span style={{ ...groupLabel, padding: 0 }}>会话</span>
             <button
               type="button"
+              aria-label="新建对话"
+              title="新对话"
               onClick={() => {
-                useAuthStore.getState().logout();
-                navigate('/login', { replace: true });
+                void (async () => {
+                  await createConversation();
+                  if (!location.pathname.startsWith('/chat')) {
+                    navigate('/chat');
+                  }
+                })();
               }}
-              title={username ? `当前登录：${username}` : '退出登录'}
               style={{
-                marginTop: 6,
-                padding: '8px 10px',
-                border: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '3px 7px',
+                borderRadius: R.sm,
+                border: `1px solid ${C.border}`,
                 background: 'transparent',
                 color: C.muted,
                 cursor: 'pointer',
-                fontSize: 13,
-                textAlign: 'left',
-                borderRadius: 8,
+                fontSize: F.micro,
+                transition: `color ${T.fast}, background ${T.fast}`,
               }}
             >
-              退出登录{username ? `（${username}）` : ''}
+              <Plus size={12} strokeWidth={2.2} />
+              新对话
             </button>
-          </nav>
-          <div
-            style={{
-              padding: '8px 12px',
-              fontSize: 11,
-              textTransform: 'uppercase',
-              letterSpacing: 0.06,
-              color: C.muted,
-            }}
-          >
-            会话
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              void (async () => {
-                await createConversation();
-                if (!location.pathname.startsWith('/chat')) {
-                  navigate('/chat');
-                }
-              })();
-            }}
-            style={{
-              margin: '0 12px 8px',
-              padding: '8px 12px',
-              borderRadius: 8,
-              border: `1px solid ${C.border}`,
-              background: C.card,
-              color: C.text,
-              cursor: 'pointer',
-              fontSize: 13,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              fontWeight: 500,
-            }}
-          >
-            <Plus size={14} strokeWidth={2.2} />
-            新对话
-          </button>
           <div
             style={{
               flex: 1,
               overflowY: 'auto',
-              padding: '0 8px 12px',
+              padding: `0 ${S.sm}px ${S.sm}px`,
               minHeight: 0,
               position: 'relative',
             }}
           >
+            {conversations.length === 0 ? (
+              <div style={{ padding: `${S.md}px ${S.md}px`, fontSize: F.small, color: C.placeholder }}>
+                还没有会话，点右上「新对话」开始。
+              </div>
+            ) : null}
             {conversations.map((c) => (
               <ChatConversationRow
                 key={c.id}
@@ -331,6 +384,63 @@ export function Layout() {
                 onDelete={onDelete}
               />
             ))}
+          </div>
+
+          {/* 账号条固定栏底：退出登录原本夹在导航和会话之间，位置无从属关系 */}
+          <div
+            style={{
+              flexShrink: 0,
+              borderTop: `1px solid ${C.border}`,
+              padding: `${S.sm}px ${S.md}px`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: S.sm,
+            }}
+          >
+            <span
+              style={{
+                fontSize: F.small,
+                color: C.muted,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={username ? `当前登录：${username}` : undefined}
+            >
+              {username ?? '未登录'}
+            </span>
+            <button
+              type="button"
+              aria-label="退出登录"
+              title="退出登录"
+              onClick={() => {
+                void (async () => {
+                  const ok = await confirmDialog({
+                    title: '退出登录',
+                    message: '下次进入需要重新输入账号密码。',
+                    confirmText: '退出',
+                  });
+                  if (!ok) return;
+                  useAuthStore.getState().logout();
+                  navigate('/login', { replace: true });
+                })();
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 26,
+                height: 26,
+                border: 'none',
+                borderRadius: R.sm,
+                background: 'transparent',
+                color: C.muted,
+                cursor: 'pointer',
+              }}
+            >
+              <LogOut size={14} strokeWidth={1.9} />
+            </button>
           </div>
         </aside>
 

@@ -65,7 +65,7 @@ export function LoginPage() {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'center', marginBottom: 4 }}>
           <StudyMateLogo size={28} />
-          <span style={{ fontSize: 18, fontWeight: 700, color: C.text }}>StudyMate</span>
+          <span style={{ fontSize: 18, fontWeight: 700, color: C.text, letterSpacing: "0.08em" }}>ATLAS</span>
         </div>
         <input
           value={username}

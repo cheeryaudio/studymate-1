@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Library } from 'lucide-react';
 
 import { papersApi, tasksApi } from '../api/client';
 import PdfModal from '../components/PdfModal';
@@ -18,6 +19,7 @@ import { librarySearchChatPrompt, paperChatPrompt } from '../utils/paperChatProm
 
 import { C } from '../theme/colors';
 import { Badge, type BadgeTone } from '../components/ui/Badge';
+import { Button, PageHeader, PageShell } from '../components/ui';
 import { Skeleton } from '../components/ui/Skeleton';
 
 type BusyKey = 'download' | 'analyze' | 'vectorize' | 'preprocess';
@@ -185,7 +187,7 @@ export function PapersPage() {
   };
 
   return (
-    <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+    <PageShell width="wide" fill>
       {pdfPaper ? <PdfModal paper={pdfPaper} onClose={() => setPdfPaper(null)} /> : null}
       {showImport ? (
         <ImportPapersModal
@@ -196,46 +198,21 @@ export function PapersPage() {
           }}
         />
       ) : null}
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-        <div>
-          <h1 style={{ fontSize: 20, fontWeight: 600, color: C.text, margin: '0 0 8px' }}>文献库</h1>
-          <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
-            检索与深度分析请优先在对话中进行；本页用于浏览与高级手动任务。
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          onClick={goLibraryChat}
-          style={{
-            border: `1px solid ${C.accent}`,
-            borderRadius: 10,
-            background: 'transparent',
-            color: C.accent,
-            cursor: 'pointer',
-            padding: '10px 14px',
-            fontWeight: 600,
-          }}
-        >
-          在对话中检索
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowImport(true)}
-          style={{
-            border: 'none',
-            borderRadius: 10,
-            background: C.accentBtn,
-            color: C.accentBtnText,
-            cursor: 'pointer',
-            padding: '10px 14px',
-            fontWeight: 600,
-          }}
-        >
-          导入文献
-        </button>
-        </div>
-      </div>
+      <PageHeader
+        icon={<Library size={19} strokeWidth={2} />}
+        title="文献库"
+        description="检索与深度分析请优先在对话中进行；本页用于浏览与高级手动任务。"
+        actions={
+          <>
+            <Button size="lg" onClick={goLibraryChat}>
+              在对话中检索
+            </Button>
+            <Button size="lg" variant="primary" onClick={() => setShowImport(true)}>
+              导入文献
+            </Button>
+          </>
+        }
+      />
       {preprocessingCount > 0 && (
         <div
           style={{
@@ -428,7 +405,9 @@ export function PapersPage() {
               <SlideOutOnDelete
                 key={p.id}
                 deleting={deletingPaperId === p.id}
+                style={{ height: '100%' }}
               >
+              {/* 卡片撑满栅格行高：此前每张卡按内容自然高度，同一行三张卡高低不齐 */}
               <article
                 style={{
                   background: C.panel,
@@ -438,59 +417,48 @@ export function PapersPage() {
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 8,
+                  height: '100%',
+                  boxSizing: 'border-box',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-                  <div style={{ display: 'flex', gap: 8, flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
-                    <h2
-                      style={{
-                        margin: 0,
-                        fontSize: 15,
-                        fontWeight: 600,
-                        color: C.text,
-                        lineHeight: 1.35,
-                        flex: 1,
-                        minWidth: 0,
-                      }}
-                    >
-                      {p.title || '(无标题)'}
-                    </h2>
-                    {p.local_path != null && String(p.local_path).trim() ? (
-                      <>
-                        <button
-                          type="button"
-                          title="阅读与翻译"
-                          onClick={() => navigate(`/papers/${encodeURIComponent(p.id)}/read`)}
-                          style={{
-                            ...iconBtn(C.ok),
-                            flexShrink: 0,
-                          }}
-                        >
-                          阅读
-                        </button>
-                        <button
-                          type="button"
-                          title="预览 PDF"
-                          onClick={() => setPdfPaper(p)}
-                          style={{
-                            ...iconBtn(C.accent),
-                            flexShrink: 0,
-                          }}
-                        >
-                          PDF
-                        </button>
-                      </>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    title="删除（软删除）"
-                    onClick={() => triggerDeletePaper(p.id)}
-                    style={{ ...iconBtn(C.muted), flexShrink: 0 }}
-                  >
-                    删除
-                  </button>
+                {/* 标题独占整行并夹到 3 行：原先「阅读/PDF/删除」挤在标题右侧，
+                    把标题压成 5 行竖条，且有无 PDF 的卡片标题宽度还不一样 */}
+                <h2
+                  style={{
+                    margin: 0,
+                    fontSize: 15,
+                    fontWeight: 600,
+                    color: C.text,
+                    lineHeight: 1.4,
+                    display: '-webkit-box',
+                    WebkitLineClamp: 3,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden',
+                  }}
+                  title={p.title || '(无标题)'}
+                >
+                  {p.title || '(无标题)'}
+                </h2>
+                <div style={{ fontSize: 12, color: C.muted }}>
+                  {(p.authors || []).slice(0, 3).join(' · ')}
+                  {(p.authors || []).length > 3 ? ' …' : ''}
                 </div>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Badge>{sourceLabel(p.source)}</Badge>
+                  <Badge tone={statusTone(p.status)}>{statusLabel(p.status)}</Badge>
+                  {p.relevance_score != null && (
+                    <Badge tone="accent" title="相关性评分">
+                      相关性 {p.relevance_score.toFixed(2)}
+                    </Badge>
+                  )}
+                </div>
+                <PaperTopicsRow
+                  paperId={p.id}
+                  allTopics={allTopics}
+                  topics={paperTopicsMap[p.id] || []}
+                  onAssign={(topicId) => void assignPaperTopic(topicId, p.id)}
+                  onUnassign={(topicId) => void unassignPaperTopic(topicId, p.id)}
+                />
                 <PaperActions
                   paper={p}
                   busy={busy[p.id]}
@@ -507,41 +475,63 @@ export function PapersPage() {
                     void submitPaperTask(p.id, 'preprocess', () => papersApi.triggerPreprocess(p.id))
                   }
                 />
-                <PaperTopicsRow
-                  paperId={p.id}
-                  allTopics={allTopics}
-                  topics={paperTopicsMap[p.id] || []}
-                  onAssign={(topicId) => void assignPaperTopic(topicId, p.id)}
-                  onUnassign={(topicId) => void unassignPaperTopic(topicId, p.id)}
-                />
-                <div style={{ fontSize: 12, color: C.muted }}>
-                  {(p.authors || []).slice(0, 3).join(' · ')}
-                  {(p.authors || []).length > 3 ? ' …' : ''}
-                </div>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Badge>{sourceLabel(p.source)}</Badge>
-                  <Badge tone={statusTone(p.status)}>{statusLabel(p.status)}</Badge>
-                  {p.relevance_score != null && (
-                    <Badge tone="accent" title="相关性评分">
-                      相关性 {p.relevance_score.toFixed(2)}
-                    </Badge>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => toggleEx(p.id)}
+                {/* 操作条沉到卡片底部并右对齐，标题区不再被按钮挤压 */}
+                <div
                   style={{
-                    alignSelf: 'flex-start',
-                    border: 'none',
-                    background: 'transparent',
-                    color: C.accent,
-                    cursor: 'pointer',
-                    fontSize: 12,
-                    padding: 0,
+                    marginTop: 'auto',
+                    paddingTop: 8,
+                    borderTop: `1px solid ${C.border}`,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
                   }}
                 >
-                  {expanded[p.id] ? '收起摘要' : '展开摘要'}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleEx(p.id)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: C.accent,
+                      cursor: 'pointer',
+                      fontSize: 12,
+                      padding: 0,
+                    }}
+                  >
+                    {expanded[p.id] ? '收起摘要' : '展开摘要'}
+                  </button>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    {p.local_path != null && String(p.local_path).trim() ? (
+                      <>
+                        <button
+                          type="button"
+                          title="阅读与翻译"
+                          onClick={() => navigate(`/papers/${encodeURIComponent(p.id)}/read`)}
+                          style={iconBtn(C.ok)}
+                        >
+                          阅读
+                        </button>
+                        <button
+                          type="button"
+                          title="预览 PDF"
+                          onClick={() => setPdfPaper(p)}
+                          style={iconBtn(C.accent)}
+                        >
+                          PDF
+                        </button>
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      title="删除（软删除）"
+                      onClick={() => triggerDeletePaper(p.id)}
+                      style={iconBtn(C.muted)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
                 {expanded[p.id] && (
                   <p
                     style={{
@@ -595,7 +585,7 @@ export function PapersPage() {
           下一页
         </button>
       </div>
-    </div>
+    </PageShell>
   );
 }
 

@@ -1,13 +1,16 @@
 // Skill 管理：内置只读、用户可创建/编辑/删除；支持原始 SKILL.md 模式。
 import { useEffect, useMemo, useState } from 'react';
+import { Plus, Wrench } from 'lucide-react';
 
 import { SlideOutOnDelete } from '../components/SlideOutOnDelete';
 import { useLayoutShell } from '../components/Layout';
 import { useSkillStore } from '../stores/skillStore';
 import type { SkillSourceFilter } from '../stores/skillStore';
 import type { FinishFrom, PlaybookStep, Skill } from '../api/skillApi';
+import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 
+import { Button, PageHeader, PageShell } from '../components/ui';
 import { C } from '../theme/colors';
 
 const SOURCE_TABS: { key: SkillSourceFilter; label: string }[] = [
@@ -163,12 +166,18 @@ export function SkillsPage() {
     }
   };
 
-  const doDelete = (s: Skill) => {
+  const doDelete = async (s: Skill) => {
     if (s.source === 'builtin') {
       toast.error('内置 skill 不可删除');
       return;
     }
-    if (!window.confirm(`删除 skill「${s.name}」（${s.skill_id}）？不可恢复。`)) return;
+    const ok = await confirmDialog({
+      title: '删除技能',
+      message: `将删除「${s.name}」（${s.skill_id}），不可恢复。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
     const sid = s.skill_id;
     setDeletingSkillId(sid);
     if (openId === sid) cancel();
@@ -184,23 +193,22 @@ export function SkillsPage() {
   };
 
   return (
-    <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-        <div>
-          <h1 style={{ fontSize: 20, fontWeight: 600, color: C.text, margin: '0 0 8px' }}>技能</h1>
-          <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
-            管理 Allen 可用的预设流程。
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" onClick={() => void pushReload()} style={btnGhost}>
-            刷新缓存
-          </button>
-          <button type="button" onClick={openCreate} style={btnPrimary}>
-            + 新建
-          </button>
-        </div>
-      </div>
+    <PageShell width="wide" fill>
+      <PageHeader
+        icon={<Wrench size={19} strokeWidth={2} />}
+        title="技能"
+        description="管理 Allen 可用的预设流程。"
+        actions={
+          <>
+            <Button size="lg" variant="ghost" onClick={() => void pushReload()}>
+              刷新缓存
+            </Button>
+            <Button size="lg" variant="primary" icon={<Plus size={14} />} onClick={openCreate}>
+              新建
+            </Button>
+          </>
+        }
+      />
 
       {/* 筛选 */}
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}>
@@ -324,7 +332,7 @@ export function SkillsPage() {
           )}
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }
 

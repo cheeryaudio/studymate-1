@@ -1,13 +1,16 @@
 // 长期记忆：列表 / 筛选 / 创建 / 行内编辑 / 固定 / 删除。
 import { useEffect, useMemo, useState } from 'react';
+import { BrainCircuit, Plus } from 'lucide-react';
 
 import { useLayoutShell } from '../components/Layout';
 import { SlideOutOnDelete } from '../components/SlideOutOnDelete';
 import { useMemoryStore } from '../stores/memoryStore';
 import type { MemoryKindFilter } from '../stores/memoryStore';
 import type { Memory, MemoryKind } from '../api/memoryApi';
+import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 
+import { Button, PageHeader, PageShell } from '../components/ui';
 import { C } from '../theme/colors';
 
 const KIND_TABS: { key: MemoryKindFilter; label: string }[] = [
@@ -143,8 +146,14 @@ export function MemoryPage() {
     }
   };
 
-  const doDelete = (m: Memory) => {
-    if (!window.confirm(`确定删除该条记忆？\n[${KIND_LABEL[m.kind]}] ${m.content.slice(0, 80)}`)) return;
+  const doDelete = async (m: Memory) => {
+    const ok = await confirmDialog({
+      title: '删除记忆',
+      message: `[${KIND_LABEL[m.kind]}] ${m.content.slice(0, 80)}`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
     setDeletingMemoryId(m.id);
     window.setTimeout(() => {
       void (async () => {
@@ -158,30 +167,17 @@ export function MemoryPage() {
   };
 
   return (
-    <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-        <div>
-          <h1 style={{ fontSize: 20, fontWeight: 600, color: C.text, margin: '0 0 8px' }}>长期记忆</h1>
-          <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
-            跨会话保留的事实、偏好、目标与笔记；Agent 起手会按当前消息检索并注入相关条目。
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          style={{
-            border: 'none',
-            borderRadius: 10,
-            background: C.accentBtn,
-            color: C.accentBtnText,
-            cursor: 'pointer',
-            padding: '10px 14px',
-            fontWeight: 600,
-          }}
-        >
-          + 新建
-        </button>
-      </div>
+    <PageShell width="wide" fill>
+      <PageHeader
+        icon={<BrainCircuit size={19} strokeWidth={2} />}
+        title="长期记忆"
+        description="跨会话保留的事实、偏好、目标与笔记；Agent 起手会按当前消息检索并注入相关条目。"
+        actions={
+          <Button size="lg" variant="primary" icon={<Plus size={14} />} onClick={openCreate}>
+            新建
+          </Button>
+        }
+      />
 
       {/* 筛选栏 */}
       <div
@@ -463,7 +459,7 @@ export function MemoryPage() {
           </div>
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }
 

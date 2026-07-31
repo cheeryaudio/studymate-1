@@ -1,9 +1,12 @@
 // 研究工作区列表：创建 / 进入 / 删除工作区。
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Briefcase, Plus } from 'lucide-react';
 
 import { workspacesApi } from '../api/client';
+import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
+import { Button, PageHeader, PageShell } from '../components/ui';
 import { C } from '../theme/colors';
 import type { Workspace } from '../types';
 
@@ -98,7 +101,13 @@ export function ResearchPage() {
   };
 
   const onDelete = async (ws: Workspace) => {
-    if (!window.confirm(`确定删除工作区「${ws.name}」？\n关联的论文、笔记不会被删除，但工作区结构会清空。`)) return;
+    const ok = await confirmDialog({
+      title: '删除工作区',
+      message: `将删除「${ws.name}」。关联的论文与笔记不会被删除，但工作区结构会清空。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await workspacesApi.remove(ws.id);
       toast.success('已删除');
@@ -109,22 +118,21 @@ export function ResearchPage() {
   };
 
   return (
-    <div style={{ padding: 24, maxWidth: 880, margin: '0 auto', color: C.text }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-        <div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>研究工作区</h1>
-          <p style={{ margin: '6px 0 0', color: C.muted, fontSize: 13 }}>
-            一个工作区聚合一个研究任务的阅读、写作、实验设计与多媒体素材。
-          </p>
-        </div>
-        <button
-          type="button"
-          style={BTN_PRIMARY}
-          onClick={() => setShowForm((v) => !v)}
-        >
-          {showForm ? '取消' : '+ 新建工作区'}
-        </button>
-      </div>
+    <PageShell width="form">
+      <PageHeader
+        icon={<Briefcase size={19} strokeWidth={2} />}
+        title="研究工作区"
+        description="一个工作区聚合一个研究任务的阅读、写作、实验设计与多媒体素材。"
+        actions={
+          <Button
+            variant={showForm ? 'secondary' : 'primary'}
+            icon={showForm ? undefined : <Plus size={14} />}
+            onClick={() => setShowForm((v) => !v)}
+          >
+            {showForm ? '取消' : '新建工作区'}
+          </Button>
+        }
+      />
 
       {showForm && (
         <section style={{ ...CARD, marginBottom: 20 }}>
@@ -212,6 +220,6 @@ export function ResearchPage() {
           ))}
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

@@ -148,6 +148,21 @@ async def lifespan(app: FastAPI):
 
     start_scheduler()
 
+    # 工具分派表 vs TOOL_SPECS 对账：不一致以前只有 LLM 真去调那个工具时
+    # 才暴露成一句「未知工具」，启动时先喊出来。
+    try:
+        from app.agents.agent_executor import verify_tool_registry
+
+        drift = verify_tool_registry()
+        if any(drift.values()):
+            logger.warning(
+                "工具注册不一致：声明未实现=%s；实现未声明=%s",
+                drift["declared_not_implemented"],
+                drift["implemented_not_declared"],
+            )
+    except Exception as e:  # 对账本身不该拖垮启动
+        logger.warning("工具注册对账失败（已吞）：%s", e)
+
     # 启动 MCP 客户端：连接 mcp.json 配置的所有 MCP servers，把它们的工具
     # 合并到 agent_executor.TOOL_SPECS 让 Allen 可以原生 function-calling 调到。
     # 任何启动失败仅 warn，不阻塞 backend。

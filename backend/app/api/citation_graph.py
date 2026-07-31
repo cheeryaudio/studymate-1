@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.tasks import queue_download_task
 from app.database import get_db
 from app.models.paper import Paper, PaperSource, PaperStatus
+from app.rag.paper_identity import find_existing_paper_any_status
 from app.queue import enqueue_download
 from app.rag.paper_identity import (
     active_library_papers,
@@ -100,6 +101,19 @@ async def add_citation_to_library(
         raise HTTPException(status_code=400, detail="缺少标题与 DOI，无法入库")
 
     doi = (body.doi or "").strip() or None
+
+    # 判重先于 INSERT：原来先插一行再靠 queue_download_task 抛 409 回滚，
+    # 而它的判据不含 rejected —— 之前被判不相关的论文能从引文图谱里再入一遍，
+    # 文献库就出现两条同名记录。
+    dup = await find_existing_paper_any_status(
+        session, {"title": title, "doi": doi}
+    )
+    if dup is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"该文献已在库中（状态 {dup.status.value}），未重复入库",
+        )
+
     url = f"https://doi.org/{doi}" if doi else None
     paper = Paper(
         id=str(uuid.uuid4()),

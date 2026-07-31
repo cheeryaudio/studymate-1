@@ -2,6 +2,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { extractionsApi, papersApi } from '../api/client';
+import { Button, PageHeader, PageShell } from '../components/ui';
+import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 import type {
   ExtractionCell,
@@ -95,14 +97,19 @@ export function ExtractionsPage() {
   }, [loadList]);
 
   return (
-    <div style={{ padding: '20px 24px', maxWidth: 1200, margin: '0 auto', minHeight: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-        <Table2 size={20} />
-        <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>结构化抽取表</h1>
-      </div>
-      <p style={{ color: C.muted, fontSize: 13, margin: '4px 0 18px' }}>
-        选一组文献、定义要抽取的列（如样本量、方法、结论），系统逐篇 LLM 抽取并附原文证据。
-      </p>
+    <PageShell width="normal">
+      <PageHeader
+        icon={<Table2 size={19} strokeWidth={2} />}
+        title="结构化抽取表"
+        description="选一组文献、定义要抽取的列（如样本量、方法、结论），系统逐篇 LLM 抽取并附原文证据。"
+        actions={
+          selectedId || creating ? null : (
+            <Button variant="primary" icon={<Plus size={14} />} onClick={() => setCreating(true)}>
+              新建抽取表
+            </Button>
+          )
+        }
+      />
 
       {selectedId ? (
         <ExtractionDetail
@@ -127,9 +134,6 @@ export function ExtractionsPage() {
         />
       ) : (
         <>
-          <button style={{ ...primaryBtn, marginBottom: 16 }} onClick={() => setCreating(true)}>
-            <Plus size={15} /> 新建抽取表
-          </button>
           {list.length === 0 ? (
             <div style={{ ...card, padding: 28, textAlign: 'center', color: C.muted, fontSize: 13 }}>
               还没有抽取表。点「新建抽取表」开始。
@@ -167,7 +171,7 @@ export function ExtractionsPage() {
           )}
         </>
       )}
-    </div>
+    </PageShell>
   );
 }
 
@@ -428,7 +432,13 @@ function ExtractionDetail({
   };
 
   const remove = async () => {
-    if (!window.confirm(`删除抽取表「${table.name}」？`)) return;
+    const ok = await confirmDialog({
+      title: '删除抽取表',
+      message: `将删除「${table.name}」及其所有抽取结果。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await extractionsApi.remove(id);
       onDeleted();

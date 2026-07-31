@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 
 import { ttsConfigApi, voiceApi } from '../api/client';
+import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 import { C } from '../theme/colors';
 import type { TtsSettings } from '../types';
@@ -72,7 +73,13 @@ export function VoiceSettingsCard() {
   };
 
   const onDisable = async () => {
-    if (!window.confirm('关闭 TTS？保存的 API Key 会被清空。')) return;
+    const ok = await confirmDialog({
+      title: '关闭语音合成',
+      message: '关闭后已保存的 API Key 会被清空，重新启用需要再填一次。',
+      confirmText: '关闭',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await ttsConfigApi.update({ provider: 'none' });
       toast.success('已关闭');

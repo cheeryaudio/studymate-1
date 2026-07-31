@@ -1,5 +1,6 @@
 // 主题管理：列表筛选 + 详情编辑 + 合并 + 查看主题下的论文。
 import { useEffect, useMemo, useState } from 'react';
+import { Lightbulb, Plus } from 'lucide-react';
 
 import { SlideOutOnDelete } from '../components/SlideOutOnDelete';
 import { TopicBadge } from '../components/TopicBadge';
@@ -7,8 +8,10 @@ import { useLayoutShell } from '../components/Layout';
 import { useTopicStore } from '../stores/topicStore';
 import type { TopicSourceFilter } from '../stores/topicStore';
 import type { Topic } from '../api/topicApi';
+import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 
+import { Button, PageHeader, PageShell } from '../components/ui';
 import { C } from '../theme/colors';
 
 const TABS: { key: TopicSourceFilter; label: string }[] = [
@@ -123,9 +126,15 @@ export function TopicsPage() {
     });
   };
 
-  const doDelete = () => {
+  const doDelete = async () => {
     if (!selected) return;
-    if (!window.confirm(`删除主题「${selected.name}」？关联论文本身不会被删，仅丢失归属。`)) return;
+    const ok = await confirmDialog({
+      title: '删除主题',
+      message: `将删除「${selected.name}」。关联论文本身不会被删，仅丢失归属关系。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
     const id = selected.id;
     setDeletingTopicId(id);
     window.setTimeout(() => {
@@ -147,10 +156,13 @@ export function TopicsPage() {
     }
     const tgt = topics.find((t) => t.id === mergeTarget);
     if (!tgt) return;
-    if (!window.confirm(
-      `把「${selected.name}」合并到「${tgt.name}」？\n` +
-      `源主题的所有论文关联会迁移到目标主题，源主题会被删除。`,
-    )) return;
+    const ok = await confirmDialog({
+      title: '合并主题',
+      message: `把「${selected.name}」合并到「${tgt.name}」：源主题的论文关联会迁移到目标主题，源主题随后被删除。`,
+      confirmText: '合并',
+      danger: true,
+    });
+    if (!ok) return;
     const result = await mergeTopic(selected.id, mergeTarget);
     if (result) {
       setMergeTarget('');
@@ -159,16 +171,17 @@ export function TopicsPage() {
   };
 
   return (
-    <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-        <div>
-          <h1 style={{ fontSize: 20, fontWeight: 600, color: C.text, margin: '0 0 8px' }}>研究主题</h1>
-          <p style={{ margin: 0, color: C.muted, fontSize: 13 }}>
-            按领域分类的论文集合；Allen 在对话里也能新建/归类/合并，跟这里同步。
-          </p>
-        </div>
-        <button type="button" onClick={openCreate} style={btnPrimary}>+ 新建主题</button>
-      </div>
+    <PageShell width="wide" fill>
+      <PageHeader
+        icon={<Lightbulb size={19} strokeWidth={2} />}
+        title="研究主题"
+        description="按领域分类的论文集合；Allen 在对话里也能新建/归类/合并，跟这里同步。"
+        actions={
+          <Button size="lg" variant="primary" icon={<Plus size={14} />} onClick={openCreate}>
+            新建主题
+          </Button>
+        }
+      />
 
       {/* 筛选 */}
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}>
@@ -306,7 +319,7 @@ export function TopicsPage() {
           )}
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }
 

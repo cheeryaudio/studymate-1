@@ -50,6 +50,9 @@ packages = ["app"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# scripts/ 里放的是一次性运维脚本，有些名字带 test 前缀且在 import 期就 sys.exit，
+# 会把 pytest 的收集阶段直接打成 INTERNALERROR。显式排除，别再让它参与收集。
+norecursedirs = ["scripts", "alembic", "storage", ".venv", "evals/snapshots"]
 
 [tool.black]
 line-length = 88

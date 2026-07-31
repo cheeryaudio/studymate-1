@@ -10,6 +10,7 @@ import {
   OPENAI_COMPAT_LLM_IDS,
   type ConnectionMode,
 } from '../constants/providers';
+import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 import { C, themeCssVars } from '../theme/colors';
 import type { LLMPreset } from '../types';
@@ -195,7 +196,13 @@ export function LLMPresetsCard() {
   };
 
   const remove = async (p: LLMPreset) => {
-    if (!window.confirm(`删除预设「${p.name}」？`)) return;
+    const ok = await confirmDialog({
+      title: '删除预设',
+      message: `将删除「${p.name}」。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(p.id);
     try {
       await llmPresetsApi.remove(p.id);

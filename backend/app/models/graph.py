@@ -60,9 +60,19 @@ class GraphRelation(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
+    # source/target 与 GraphEntity.outgoing_relations/incoming_relations 是同一对外键的
+    # 两个方向。不声明 overlaps 时 SQLAlchemy 每次 configure_mappers() 都会警告「两个
+    # relationship 会写同一列」（每条测试、每次启动都刷一遍）。这两侧是只读导航，
+    # 写入只经 outgoing/incoming（带 cascade），故显式标注重叠而非改成 back_populates。
     source: Mapped[GraphEntity] = relationship(
-        "GraphEntity", foreign_keys=[source_id], lazy="joined"
+        "GraphEntity",
+        foreign_keys=[source_id],
+        lazy="joined",
+        overlaps="outgoing_relations",
     )
     target: Mapped[GraphEntity] = relationship(
-        "GraphEntity", foreign_keys=[target_id], lazy="joined"
+        "GraphEntity",
+        foreign_keys=[target_id],
+        lazy="joined",
+        overlaps="incoming_relations",
     )
