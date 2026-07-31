@@ -10,7 +10,7 @@ import type { Memory, MemoryKind } from '../api/memoryApi';
 import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 
-import { Button, PageHeader, PageShell } from '../components/ui';
+import { Button, EmptyState, PageHeader, PageShell } from '../components/ui';
 import { C } from '../theme/colors';
 
 const KIND_TABS: { key: MemoryKindFilter; label: string }[] = [
@@ -167,7 +167,7 @@ export function MemoryPage() {
   };
 
   return (
-    <PageShell width="wide" fill>
+    <PageShell width="normal" fill>
       <PageHeader
         icon={<BrainCircuit size={19} strokeWidth={2} />}
         title="长期记忆"
@@ -331,7 +331,16 @@ export function MemoryPage() {
         {isLoading && memories.length === 0 ? (
           <div style={{ color: C.muted, padding: 24 }}>加载中…</div>
         ) : filtered.length === 0 ? (
-          <div style={{ color: C.placeholder, padding: 24 }}>暂无记忆。让 Agent 在对话里说点你的偏好，或点右上角「新建」。</div>
+          <EmptyState
+            icon={<BrainCircuit size={28} strokeWidth={1.4} />}
+            title="还没有记忆条目"
+            description="在对话里告诉 Allen 你的偏好或研究目标，它会自己记下来；也可以在这里手动新建。"
+            action={
+              <Button variant="primary" icon={<Plus size={14} />} onClick={openCreate}>
+                新建记忆
+              </Button>
+            }
+          />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {filtered.map((m) => {
@@ -350,6 +359,8 @@ export function MemoryPage() {
                     gap: 8,
                   }}
                 >
+                  {/* 元信息与操作同处一行：操作按钮原本独占第三行，
+                      内容只有一句话时整张卡片有一半是空的 */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: C.muted }}>
                     <span
                       style={{
@@ -367,9 +378,26 @@ export function MemoryPage() {
                     ) : (
                       <span title="尚未索引" style={{ color: C.placeholder }}>○ 待索引</span>
                     )}
-                    <span style={{ marginLeft: 'auto', color: C.placeholder }}>
+                    <span style={{ marginLeft: 'auto', color: C.placeholder, whiteSpace: 'nowrap' }}>
                       更新于 {fmtDate(m.updated_at)}
                     </span>
+                    {!editing && (
+                      <span style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                        <Button size="sm" variant="ghost" onClick={() => startEdit(m)}>
+                          编辑
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void togglePin(m.id, !m.pinned)}
+                        >
+                          {m.pinned ? '取消固定' : '固定'}
+                        </Button>
+                        <Button size="sm" variant="danger" onClick={() => doDelete(m)}>
+                          删除
+                        </Button>
+                      </span>
+                    )}
                   </div>
 
                   {editing ? (
@@ -440,17 +468,6 @@ export function MemoryPage() {
                           ))}
                         </div>
                       )}
-                      <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                        <button type="button" onClick={() => startEdit(m)} style={btnGhost}>
-                          编辑
-                        </button>
-                        <button type="button" onClick={() => void togglePin(m.id, !m.pinned)} style={btnGhost}>
-                          {m.pinned ? '取消固定' : '固定'}
-                        </button>
-                        <button type="button" onClick={() => doDelete(m)} style={btnDanger}>
-                          删除
-                        </button>
-                      </div>
                     </>
                   )}
                 </SlideOutOnDelete>
@@ -508,12 +525,3 @@ const btnPrimary: React.CSSProperties = {
   fontWeight: 600,
 };
 
-const btnDanger: React.CSSProperties = {
-  padding: '6px 12px',
-  borderRadius: 8,
-  border: `1px solid ${C.err}`,
-  background: 'transparent',
-  color: C.muted,
-  cursor: 'pointer',
-  fontSize: 13,
-};

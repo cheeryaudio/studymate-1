@@ -243,7 +243,8 @@ export function CitationGraphPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       {/* 头 */}
-      <div style={{ padding: '14px 20px', borderBottom: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', gap: 12 }}>
+      {/* 右侧 44px：收起态的侧栏把手贴在视口右缘，否则会压住最右侧的图例计数 */}
+      <div style={{ padding: '14px 44px 14px 20px', borderBottom: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <button onClick={() => navigate(-1)} style={ghostBtn}>
           <ArrowLeft size={14} /> 返回
         </button>

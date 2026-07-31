@@ -1,5 +1,8 @@
 // 全局右下角「召回阅读器」浮动按钮：离开文章后可一键飞回上次在读的文献。
 // 用 logo 同款红箭头；点击时一张「页面」从按钮处带着箭头飞出，再跳转。
+//
+// 收成圆形 FAB：带标题的长条（最宽 260px）常驻右下角，会压住对话输入框的发送键、
+// 文献库分页条和右侧栏底部的任务卡。现在默认只有 40px 圆点，hover 才展开标题。
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -33,15 +36,20 @@ export function ReaderRecallButton() {
   const navigate = useNavigate();
   const location = useLocation();
   const [flying, setFlying] = useState(false);
+  const [hover, setHover] = useState(false);
 
   useEffect(() => {
     ensureKeyframes();
   }, []);
 
   if (!lastReader) return null;
-  // 已经在这篇的阅读器里就不显示
   const readerPath = `/papers/${lastReader.paperId}/read`;
-  if (location.pathname === readerPath) return null;
+  // 任何阅读器页面都不显示（不只是这一篇）——在读别的文献时它是纯干扰
+  if (/^\/papers\/[^/]+\/read$/.test(location.pathname)) return null;
+  // 底部有输入条的页面也不显示：对话页的发送键、工作区 Allen 面板的发送键
+  // 都钉在右下角，浮标会直接压在上面点不到。
+  if (location.pathname.startsWith('/chat')) return null;
+  if (/^\/research\/[^/]+/.test(location.pathname)) return null;
 
   const go = () => {
     const to = lastReader.ws ? `${readerPath}?ws=${encodeURIComponent(lastReader.ws)}` : readerPath;
@@ -60,37 +68,59 @@ export function ReaderRecallButton() {
         onClick={go}
         title={`继续阅读：${lastReader.title}`}
         aria-label="继续阅读上次的文献"
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        onFocus={() => setHover(true)}
+        onBlur={() => setHover(false)}
         style={{
           position: 'fixed',
-          right: 20,
-          bottom: 20,
+          right: 16,
+          bottom: 16,
           zIndex: 40,
-          maxWidth: 260,
+          height: 40,
+          maxWidth: hover ? 280 : 40,
           display: 'inline-flex',
           alignItems: 'center',
-          gap: 8,
-          padding: '10px 14px',
+          gap: hover ? 8 : 0,
+          padding: hover ? '0 16px 0 12px' : 0,
+          justifyContent: 'center',
           borderRadius: 999,
           border: `1px solid ${C.border}`,
-          background: 'rgba(20, 20, 20, 0.78)',
+          background: 'rgba(20, 20, 20, 0.82)',
           backdropFilter: 'blur(12px)',
           WebkitBackdropFilter: 'blur(12px)',
           color: C.text,
           cursor: 'pointer',
           boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
           fontSize: 13,
+          overflow: 'hidden',
+          whiteSpace: 'nowrap',
+          transition: 'max-width 220ms cubic-bezier(0.32,0.72,0,1), padding 220ms cubic-bezier(0.32,0.72,0,1), gap 220ms',
         }}
       >
-        <span style={{ animation: 'reader-arrow-nudge 1.6s ease-in-out infinite', display: 'inline-flex' }}>
-          <RedArrow size={16} direction="up" stroke />
-        </span>
-        <span style={{ color: C.muted, whiteSpace: 'nowrap' }}>继续阅读</span>
         <span
           style={{
-            maxWidth: 150,
+            animation: 'reader-arrow-nudge 1.6s ease-in-out infinite',
+            display: 'inline-flex',
+            flexShrink: 0,
+          }}
+        >
+          <RedArrow size={16} direction="up" stroke />
+        </span>
+        <span
+          style={{
+            display: hover ? 'inline' : 'none',
+            color: C.muted,
+          }}
+        >
+          继续阅读
+        </span>
+        <span
+          style={{
+            display: hover ? 'inline' : 'none',
+            maxWidth: 170,
             overflow: 'hidden',
             textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
             color: C.text,
           }}
         >

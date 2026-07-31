@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { extractionsApi, papersApi } from '../api/client';
-import { Button, PageHeader, PageShell } from '../components/ui';
+import { Button, EmptyState, PageHeader, PageShell } from '../components/ui';
 import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 import type {
@@ -135,9 +135,16 @@ export function ExtractionsPage() {
       ) : (
         <>
           {list.length === 0 ? (
-            <div style={{ ...card, padding: 28, textAlign: 'center', color: C.muted, fontSize: 13 }}>
-              还没有抽取表。点「新建抽取表」开始。
-            </div>
+            <EmptyState
+              icon={<Table2 size={28} strokeWidth={1.4} />}
+              title="还没有抽取表"
+              description="选一组文献、定义几列（样本量、方法、结论…），系统逐篇抽取并附原文证据。"
+              action={
+                <Button variant="primary" icon={<Plus size={14} />} onClick={() => setCreating(true)}>
+                  新建抽取表
+                </Button>
+              }
+            />
           ) : (
             <div style={{ display: 'grid', gap: 10 }}>
               {list.map((t) => (

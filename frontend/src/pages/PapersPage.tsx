@@ -19,7 +19,7 @@ import { librarySearchChatPrompt, paperChatPrompt } from '../utils/paperChatProm
 
 import { C } from '../theme/colors';
 import { Badge, type BadgeTone } from '../components/ui/Badge';
-import { Button, PageHeader, PageShell } from '../components/ui';
+import { Button, EmptyState, PageHeader, PageShell } from '../components/ui';
 import { Skeleton } from '../components/ui/Skeleton';
 
 type BusyKey = 'download' | 'analyze' | 'vectorize' | 'preprocess';
@@ -392,7 +392,11 @@ export function PapersPage() {
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div style={{ color: C.placeholder, padding: 32, textAlign: 'center' }}>暂无文献</div>
+          <EmptyState
+            icon={<Library size={28} strokeWidth={1.4} />}
+            title="这个筛选下没有文献"
+            description="换个状态或主题筛选，或者直接在对话里让 Allen 去外网检索并入库。"
+          />
         ) : (
           <div
             style={{

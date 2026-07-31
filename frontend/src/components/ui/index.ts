@@ -3,6 +3,7 @@ export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from './Button';
 export { Card, CardHeader, CARD_BASE, type CardHeaderProps, type CardProps } from './Card';
 export { DialogHost } from './DialogHost';
+export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { Field, Input, Textarea, type InputProps, type TextareaProps } from './Input';
 export { PageHeader, PageShell, type PageHeaderProps, type PageShellProps } from './PageShell';
 export { SegmentedTabs, type SegmentedTabsProps } from './SegmentedTabs';

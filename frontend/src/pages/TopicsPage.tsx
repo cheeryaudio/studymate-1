@@ -11,7 +11,7 @@ import type { Topic } from '../api/topicApi';
 import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 
-import { Button, PageHeader, PageShell } from '../components/ui';
+import { Button, EmptyState, PageHeader, PageShell } from '../components/ui';
 import { C } from '../theme/colors';
 
 const TABS: { key: TopicSourceFilter; label: string }[] = [
@@ -313,9 +313,16 @@ export function TopicsPage() {
               }}
             />
           ) : (
-            <div style={{ color: C.placeholder, padding: 24 }}>
-              选个主题看详情，或点右上「+ 新建主题」。
-            </div>
+            <EmptyState
+              icon={<Lightbulb size={28} strokeWidth={1.4} />}
+              title="选一个主题查看详情"
+              description="主题是按领域分类的论文集合，Allen 在对话里新建/归类/合并会同步到这里。"
+              action={
+                <Button variant="primary" icon={<Plus size={14} />} onClick={openCreate}>
+                  新建主题
+                </Button>
+              }
+            />
           )}
         </div>
       </div>

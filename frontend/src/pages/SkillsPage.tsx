@@ -10,7 +10,7 @@ import type { FinishFrom, PlaybookStep, Skill } from '../api/skillApi';
 import { confirmDialog } from '../stores/dialogStore';
 import { toast } from '../stores/toastStore';
 
-import { Button, PageHeader, PageShell } from '../components/ui';
+import { Button, EmptyState, PageHeader, PageShell } from '../components/ui';
 import { C } from '../theme/colors';
 
 const SOURCE_TABS: { key: SkillSourceFilter; label: string }[] = [
@@ -307,9 +307,16 @@ export function SkillsPage() {
         {/* 右：编辑器 */}
         <div style={{ flex: 1, overflowY: 'auto', minWidth: 0 }}>
           {!creating && !openId ? (
-            <div style={{ color: C.placeholder, padding: 24 }}>
-              选一个 skill 编辑，或点右上「+ 新建」。
-            </div>
+            <EmptyState
+              icon={<Wrench size={28} strokeWidth={1.4} />}
+              title="选一个技能查看或编辑"
+              description="技能是 Allen 的预设流程：命中触发词时按剧本走，而不是每次现想。"
+              action={
+                <Button variant="primary" icon={<Plus size={14} />} onClick={openCreate}>
+                  新建技能
+                </Button>
+              }
+            />
           ) : (
             <SkillEditor
               creating={creating}

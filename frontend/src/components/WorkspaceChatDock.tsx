@@ -27,7 +27,9 @@ interface ChatTurn {
   streaming?: boolean;
 }
 
-const DOCK_HEIGHT = 360;
+// 面板高度按视口收缩：写死 360px 时，800px 高的窗口有 45% 被面板吃掉，
+// 上面的论文列表只剩两行半。
+const DOCK_HEIGHT = 'min(360px, 42vh)';
 
 const BTN_PRIMARY: React.CSSProperties = {
   background: C.accentBtn,

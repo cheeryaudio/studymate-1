@@ -321,11 +321,20 @@ export function PaperReaderPage() {
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ minWidth: 0 }}>
-          <button type="button" onClick={() => navigate(-1)} style={ghostBtn(C.muted)}>
-            返回
+        {/* 返回键与标题同处一行：原本它独占标题上方一整条，白白吃掉一行高度，
+            而右侧的缩放/引文图谱按钮又跟标题对齐，视觉基线对不上。 */}
+        <div style={{ minWidth: 0, display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            style={{ ...ghostBtn(C.muted), flexShrink: 0, marginTop: 2 }}
+            title="返回"
+            aria-label="返回"
+          >
+            ← 返回
           </button>
-          <h1 style={{ margin: '8px 0 4px', color: C.text, fontSize: 18, lineHeight: 1.35 }}>
+          <div style={{ minWidth: 0 }}>
+          <h1 style={{ margin: '0 0 4px', color: C.text, fontSize: 18, lineHeight: 1.35 }}>
             {title}
           </h1>
           <div style={{ color: C.muted, fontSize: 12 }}>
@@ -334,6 +343,7 @@ export function PaperReaderPage() {
               : hasPdf
                 ? `PDF 原文 · 缩放 ${Math.round(scale * 100)}% · 划词可翻译或向 Agent 提问`
                 : '尚未下载 PDF，请先在文献库下载'}
+          </div>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
@@ -435,17 +445,11 @@ export function PaperReaderPage() {
                   </div>
                 ) : null}
               </div>
-              {paper.abstract ? (
-                <p style={{ margin: '10px 0 0', fontSize: 12, color: C.muted, lineHeight: 1.55, maxHeight: 120, overflowY: 'auto' }}>
-                  {paper.abstract}
-                </p>
-              ) : null}
+              {paper.abstract ? <CollapsibleText label="摘要" text={paper.abstract} /> : null}
               {paper.analysis_summary ? (
                 <div style={{ marginTop: 10 }}>
                   <div style={smallLabel()}>分析摘要</div>
-                  <p style={{ margin: '6px 0 0', fontSize: 12, color: C.text, lineHeight: 1.55, maxHeight: 140, overflowY: 'auto' }}>
-                    {paper.analysis_summary}
-                  </p>
+                  <AnalysisSummary raw={paper.analysis_summary} />
                 </div>
               ) : null}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
@@ -961,4 +965,117 @@ function linkBtn(): React.CSSProperties {
     border: `1px solid ${C.border}`,
     background: C.panel,
   };
+}
+
+
+/** 摘要/长文本：默认夹 5 行，点一下展开。原来是 maxHeight+overflow:auto，
+ *  外观上就是一段被切在句子中间的文字，看不出还能滚。 */
+function CollapsibleText({ label, text }: { label: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={smallLabel()}>{label}</div>
+      <p
+        style={{
+          margin: '6px 0 0',
+          fontSize: 12,
+          color: C.muted,
+          lineHeight: 1.55,
+          ...(open
+            ? {}
+            : {
+                display: '-webkit-box',
+                WebkitLineClamp: 5,
+                WebkitBoxOrient: 'vertical' as const,
+                overflow: 'hidden',
+              }),
+        }}
+      >
+        {text}
+      </p>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          marginTop: 4,
+          border: 'none',
+          background: 'transparent',
+          color: C.accent,
+          fontSize: 11,
+          cursor: 'pointer',
+          padding: 0,
+        }}
+      >
+        {open ? '收起' : '展开'}
+      </button>
+    </div>
+  );
+}
+
+/** 分析摘要在库里存的是 LLM 返回的 JSON 字符串（key_contributions / research_gap /
+ *  methodology…）。此前直接当纯文本渲染，侧栏里就是一坨带引号和方括号的原始 JSON。
+ *  能解析成对象就按字段排版，解析不了再回退纯文本。 */
+const SUMMARY_LABELS: Record<string, string> = {
+  key_contributions: '主要贡献',
+  contributions: '主要贡献',
+  research_gap: '研究空白',
+  gaps: '研究空白',
+  methodology: '方法',
+  methods: '方法',
+  limitations: '局限',
+  findings: '主要发现',
+  key_findings: '主要发现',
+  conclusion: '结论',
+  conclusions: '结论',
+  summary: '概述',
+  overview: '概述',
+  relevance: '相关性',
+  relevance_score: '相关性评分',
+  relevance_reason: '相关性理由',
+  potential_applications: '潜在应用',
+  applications: '潜在应用',
+  future_work: '后续工作',
+  datasets: '数据集',
+  keywords: '关键词',
+};
+
+/** 没有中文映射时把 snake_case 键名转成可读文案，别把原始字段名直接甩在界面上 */
+function prettyKey(k: string): string {
+  return SUMMARY_LABELS[k] ?? k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function AnalysisSummary({ raw }: { raw: string }) {
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const v = JSON.parse(raw);
+    if (v && typeof v === 'object' && !Array.isArray(v)) parsed = v as Record<string, unknown>;
+  } catch {
+    parsed = null;
+  }
+  if (!parsed) {
+    return <CollapsibleText label="" text={raw} />;
+  }
+  const entries = Object.entries(parsed).filter(
+    ([, v]) => v != null && (Array.isArray(v) ? v.length > 0 : String(v).trim() !== ''),
+  );
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
+      {entries.map(([k, v]) => (
+        <div key={k}>
+          <div style={{ fontSize: 11, color: C.muted, fontWeight: 600, marginBottom: 3 }}>
+            {prettyKey(k)}
+          </div>
+          {Array.isArray(v) ? (
+            <ul style={{ margin: 0, paddingLeft: 16, color: C.text, fontSize: 12, lineHeight: 1.55 }}>
+              {v.map((item, i) => (
+                <li key={i}>{String(item)}</li>
+              ))}
+            </ul>
+          ) : (
+            <div style={{ color: C.text, fontSize: 12, lineHeight: 1.55 }}>{String(v)}</div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
 }

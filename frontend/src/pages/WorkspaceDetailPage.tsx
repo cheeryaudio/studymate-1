@@ -247,40 +247,44 @@ export function WorkspaceDetailPage() {
           gap: 16,
         }}
       >
-        <div style={{ minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-            <button
-              type="button"
-              style={BTN_GHOST}
-              onClick={() => navigate('/research')}
-              title="返回工作区列表"
-            >
-              ← 返回
-            </button>
-            <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>{ws.name}</h1>
-            <button
-              type="button"
-              style={{ ...BTN_GHOST, padding: '4px 8px' }}
-              onClick={() => void onRename()}
-            >
-              重命名
-            </button>
-          </div>
-          <div
-            style={{ fontSize: 12, color: C.muted, marginTop: 6, display: 'flex', gap: 6 }}
+        <div style={{ minWidth: 0, display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+          <button
+            type="button"
+            style={{ ...BTN_GHOST, flexShrink: 0, marginTop: 1 }}
+            onClick={() => navigate('/research')}
+            title="返回工作区列表"
           >
-            <span>研究问题：</span>
-            <span style={{ color: C.text }}>
-              {ws.research_question || '（未设置）'}
-            </span>
-            <button
-              type="button"
-              onClick={() => void onEditQuestion()}
-              style={{ ...BTN_GHOST, padding: '2px 8px', fontSize: 11 }}
-            >
-              编辑
-            </button>
+            ← 返回
+          </button>
+          <div style={{ minWidth: 0 }}>
+            <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0, lineHeight: 1.3 }}>{ws.name}</h1>
+            <div style={{ fontSize: 12, color: C.muted, marginTop: 5 }}>
+              研究问题：
+              <span style={{ color: ws.research_question ? C.text : C.placeholder }}>
+                {ws.research_question || '（未设置）'}
+              </span>
+            </div>
           </div>
+        </div>
+        {/* 编辑动作收到右侧：原本「重命名」「编辑」以文字按钮插在标题和研究问题中间，
+            打断阅读，而 header 的整个右半边是空的。 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <button
+            type="button"
+            style={{ ...BTN_GHOST, padding: '6px 10px' }}
+            onClick={() => void onRename()}
+            title="重命名工作区"
+          >
+            重命名
+          </button>
+          <button
+            type="button"
+            style={{ ...BTN_GHOST, padding: '6px 10px' }}
+            onClick={() => void onEditQuestion()}
+            title="编辑研究问题"
+          >
+            改研究问题
+          </button>
         </div>
       </header>
 
