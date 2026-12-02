@@ -105,11 +105,12 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
     setPickerOpen(false);
   };
 
-  const refreshActiveDoc = useCallback(async () => {
-    if (!activeDoc) return;
+  const refreshWriting = useCallback(async () => {
     try {
-      const fresh = await documentsApi.get(activeDoc.id);
-      setActiveDoc(fresh);
+      if (activeDoc) {
+        const fresh = await documentsApi.get(activeDoc.id);
+        setActiveDoc(fresh);
+      }
       await refreshList();
     } catch {
       /* 拦截器已提示 */
@@ -119,8 +120,8 @@ export function WritingWorkspace({ workspaceId, onContextChange }: WritingWorksp
   // 推送当前写作上下文给共享的 Allen 对话框
   useEffect(() => {
     if (!onContextChange) return;
-    onContextChange(buildWritingContext(workspaceId, activeDoc, refreshActiveDoc));
-  }, [activeDoc, workspaceId, refreshActiveDoc, onContextChange]);
+    onContextChange(buildWritingContext(workspaceId, activeDoc, refreshWriting));
+  }, [activeDoc, workspaceId, refreshWriting, onContextChange]);
 
   /** 直接创建并打开文档；不再弹 prompt，标题用默认值，用户可在头部重命名。 */
   const createDocument = async (useTemplate: boolean, title?: string) => {
